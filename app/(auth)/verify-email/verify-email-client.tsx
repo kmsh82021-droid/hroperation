@@ -1,35 +1,39 @@
-﻿"use client"
+"use client"
 
 import { useState, useTransition } from "react"
 import Link from "next/link"
-import { useSearchParams } from "next/navigation"
+import { useSearchParams, useRouter } from "next/navigation"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Mail, RefreshCw, Loader2, AlertCircle, CheckCircle2 } from "lucide-react"
-import { resendVerificationEmail } from "@/lib/actions/auth"
+import { verifyOtp, resendVerificationEmail } from "@/lib/actions/auth"
 
 export default function VerifyEmailClient() {
+  const router = useRouter()
   const searchParams = useSearchParams()
   const urlError = searchParams.get("error")
 
   const [email, setEmail] = useState("")
-  const [sent, setSent] = useState(false)
+  const [otp, setOtp] = useState("")
+  const [success, setSuccess] = useState(false)
   const [error, setError] = useState<string | null>(urlError)
   const [isPending, startTransition] = useTransition()
 
-  const handleResend = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleVerify = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     setError(null)
-    setSent(false)
     const formData = new FormData(e.currentTarget)
     startTransition(async () => {
-      const result = await resendVerificationEmail(formData)
+      const result = await verifyOtp(formData)
       if (result?.error) {
         setError(result.error)
       } else {
-        setSent(true)
+        setSuccess(true)
+        setTimeout(() => {
+            router.push('/login?message=Email verified. Please wait for admin approval.')
+        }, 3000)
       }
     })
   }
@@ -48,8 +52,8 @@ export default function VerifyEmailClient() {
         <div className="text-center space-y-1">
           <h1 className="text-xl font-bold text-foreground">Verify your email</h1>
           <p className="text-sm text-muted-foreground">
-            We&apos;ve sent a verification link to your <strong>@yourcompany.com</strong> inbox.
-            Click the link in the email to activate your account.
+            We&apos;ve sent a 6-digit OTP to your inbox.
+            Enter it below to verify your account.
           </p>
         </div>
       </CardHeader>
@@ -62,18 +66,18 @@ export default function VerifyEmailClient() {
           </div>
         )}
 
-        {sent && (
+        {success && (
           <div className="flex items-start gap-3 rounded-xl border border-green-500/30 bg-green-500/5 p-3">
             <CheckCircle2 className="h-5 w-5 shrink-0 text-green-600 mt-0.5" />
             <p className="text-sm text-green-700 dark:text-green-400">
-              Verification email sent! Check your inbox.
+              Email verified! Redirecting to login...
             </p>
           </div>
         )}
 
-        <form onSubmit={handleResend} className="space-y-3">
+        <form onSubmit={handleVerify} className="space-y-3">
           <div className="space-y-1.5">
-            <Label htmlFor="email">Your @yourcompany.com email</Label>
+            <Label htmlFor="email">Your email address</Label>
             <Input
               id="email"
               name="email"
@@ -85,18 +89,30 @@ export default function VerifyEmailClient() {
               required
             />
           </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="otp">6-Digit OTP</Label>
+            <Input
+              id="otp"
+              name="otp"
+              type="text"
+              placeholder="123456"
+              maxLength={6}
+              value={otp}
+              onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+              className="rounded-xl h-11 tracking-widest text-lg font-semibold"
+              required
+            />
+          </div>
           <Button
             type="submit"
-            variant="outline"
             className="w-full rounded-xl h-11 gap-2"
-            disabled={isPending}
+            disabled={isPending || success}
           >
-            {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-            Resend verification email
+            {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Verify OTP"}
           </Button>
         </form>
 
-        <div className="text-center">
+        <div className="text-center mt-4">
           <Link href="/login" className="text-sm text-muted-foreground hover:text-foreground">
             Back to login
           </Link>

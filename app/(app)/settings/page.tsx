@@ -28,13 +28,13 @@ export default async function SettingsPage() {
     // Current user's approvers with their profile info
     supabase
       .from("user_approvers")
-      .select("approver_id, priority, approver:user_profiles!user_approvers_approver_id_fkey(id, full_name, display_name, job_title)")
+      .select("approver_id, priority, approver:user_profiles!user_approvers_approver_id_fkey(id, full_name, display_name, job_title:designation)")
       .eq("user_id", user.id)
       .order("priority"),
     // All active users for the approver picker (excluding self)
     supabase
       .from("user_profiles")
-      .select("id, full_name, display_name, job_title")
+      .select("id, full_name, display_name, job_title:designation")
       .eq("is_active", true)
       .neq("id", user.id)
       .order("full_name"),

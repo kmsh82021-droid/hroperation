@@ -368,7 +368,7 @@ export async function createUser(data: {
         is_active: data.is_active,
     }
     if (data.display_name?.trim()) profileInsert.display_name = data.display_name.trim()
-    if (data.job_title?.trim()) profileInsert.job_title = data.job_title.trim()
+    if (data.job_title?.trim()) profileInsert.designation = data.job_title.trim()
     if (data.phone?.trim()) profileInsert.phone = data.phone.trim()
     if (data.department_id?.trim()) profileInsert.department_id = data.department_id.trim()
     if (data.kiosk_pin?.trim()) profileInsert.kiosk_pin = data.kiosk_pin.trim()
@@ -470,15 +470,20 @@ export async function updateUserProfile(
         job_title?: string
         phone?: string
         department_id?: string | null
-        exclude_from_reminders?: boolean
     }
 ): Promise<{ success: boolean; error?: string }> {
     const ctx = await requireAdmin()
     if (!ctx) return { success: false, error: 'Unauthorized' }
 
+    const updatePayload: any = { ...data }
+    if (updatePayload.job_title !== undefined) {
+        updatePayload.designation = updatePayload.job_title
+        delete updatePayload.job_title
+    }
+
     const { error } = await supabaseAdmin
         .from('user_profiles')
-        .update(data)
+        .update(updatePayload)
         .eq('id', userId)
 
     if (error) return { success: false, error: error.message }
@@ -551,3 +556,24 @@ export async function getAllEmployeesTimesheetData(weeksBack = 4): Promise<{ err
     if (error) return { error: error.message }
     return { data: data ?? [] }
 }
+
+export async function deleteUserAccount(userId: string): Promise<{ success: boolean; error?: string }> {
+    const ctx = await requireAdmin()
+    if (!ctx) return { success: false, error: 'Unauthorized' }
+
+    const { error } = await supabaseAdmin.auth.admin.deleteUser(userId)
+    if (error) return { success: false, error: error.message }
+
+    await writeAuditLog({
+        actorId: ctx.user.id,
+        actorEmail: ctx.user.email ?? '',
+        action: 'user_deleted',
+        entityTable: 'user_profiles',
+        entityId: userId,
+    })
+
+    const { revalidatePath } = await import('next/cache')
+    revalidatePath('/admin/users')
+    return { success: true }
+}
+

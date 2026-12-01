@@ -14,7 +14,7 @@ import {
 import { toast } from "sonner"
 import {
     assignRole, removeRole, toggleUserActive, updateUserProfile,
-    createDepartment, deleteDepartment, createLocation, deleteLocation,
+    createDepartment, deleteDepartment, createLocation, deleteLocation, deleteUserAccount,
 } from "@/lib/actions/admin"
 import { saveWorkScheduleForUser } from "@/lib/actions/schedule"
 import { CreateUserModal } from "./create-user-modal"
@@ -91,6 +91,15 @@ function EditUserModal({
             const next = new Set(prev)
             if (next.has(d)) next.delete(d); else next.add(d)
             return next
+        })
+    }
+
+    const handleDeleteUser = () => {
+        if (!confirm(`Are you absolutely sure you want to permanently delete ${profile.full_name}? This will remove all their records, attendance, and leave history. This cannot be undone.`)) return
+        startTransition(async () => {
+            const result = await deleteUserAccount(profile.id)
+            if (result.success) { toast.success("User account deleted"); onClose() }
+            else toast.error(result.error ?? "Failed to delete user")
         })
     }
 
@@ -206,11 +215,16 @@ function EditUserModal({
                                 </button>
                             </div>
                         </div>
-                        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-border">
-                            <Button variant="outline" onClick={onClose} disabled={isPending} className="rounded-xl">Cancel</Button>
-                            <Button onClick={handleSaveProfile} disabled={isPending} className="rounded-xl">
-                                {isPending ? "Saving…" : "Save Changes"}
+                        <div className="flex items-center justify-between px-6 py-4 border-t border-border">
+                            <Button variant="destructive" onClick={handleDeleteUser} disabled={isPending} className="rounded-xl bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                                Delete Account
                             </Button>
+                            <div className="flex items-center gap-3">
+                                <Button variant="outline" onClick={onClose} disabled={isPending} className="rounded-xl">Cancel</Button>
+                                <Button onClick={handleSaveProfile} disabled={isPending} className="rounded-xl">
+                                    {isPending ? "Saving…" : "Save Changes"}
+                                </Button>
+                            </div>
                         </div>
                     </>
                 )}

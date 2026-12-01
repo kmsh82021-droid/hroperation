@@ -1,4 +1,4 @@
-﻿"use client"
+"use client"
 
 import { useAuth, useDisplayName } from "@/lib/providers"
 import { signOut } from "@/lib/actions/auth"
@@ -78,7 +78,7 @@ export function Topbar() {
     .slice(0, 2)
 
   const primaryRole = roles.includes("admin")
-    ? "Employee"
+    ? "Admin"
     : roles.includes("director")
       ? "Director"
       : roles.includes("accounts")

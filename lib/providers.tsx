@@ -9,6 +9,7 @@
 import React, { createContext, useContext, useEffect, useState } from "react"
 import { usePathname } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
+import { getMyProfileAndRoles } from "@/lib/actions/auth"
 import type { User, Session } from "@supabase/supabase-js"
 import type { UserRole } from "@/types/database"
 
@@ -61,19 +62,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true)
 
   const loadProfile = async (userId: string) => {
-    const { data: profileData } = await supabase
-      .from("user_profiles")
-      .select("id, email, full_name, display_name, job_title, department_id, location_id, desk_extension, avatar_url, is_active")
-      .eq("id", userId)
-      .single()
-
-    const { data: rolesData } = await supabase
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", userId)
-
-    if (profileData) setProfile(profileData as UserProfile)
-    if (rolesData) setRoles((rolesData as { role: UserRole }[]).map(r => r.role))
+    try {
+      const { profile: profileData, roles: rolesData } = await getMyProfileAndRoles(userId)
+      if (profileData) setProfile(profileData as UserProfile)
+      if (rolesData) setRoles((rolesData as { role: UserRole }[]).map(r => r.role))
+    } catch (e) {
+      console.error("Failed to load profile:", e)
+    }
   }
 
   useEffect(() => {

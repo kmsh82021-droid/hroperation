@@ -1,19 +1,49 @@
-﻿// ============================================================
-// Resend Email Client — Server-side only
+// ============================================================
+// Lark Mail SMTP + Lark Bot Notification Client — Server-side only
 // All email sending goes through this module.
 // NEVER import in client components.
 // ============================================================
 
-import { Resend } from 'resend'
+import nodemailer from 'nodemailer'
 import PDFDocument from 'pdfkit'
+import { isLarkConfigured, sendLarkBotCardToEmail } from '@/lib/lark'
 
-if (!process.env.RESEND_API_KEY) {
-    console.warn('[Email] RESEND_API_KEY is not set — emails will be silently skipped.')
+function getSmtpTransporter() {
+    const user = process.env.SMTP_USER?.trim()
+    const pass = process.env.SMTP_PASS?.trim()
+    if (!user || !pass) return null
+
+    const host = process.env.SMTP_HOST?.trim() || 'smtp.larksuite.com'
+    const port = Number(process.env.SMTP_PORT || 465)
+
+    return nodemailer.createTransport({
+        host,
+        port,
+        secure: port === 465,
+        auth: { user, pass },
+    })
 }
 
-const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null
+function getFromEmail(): string {
+    return process.env.SMTP_FROM?.trim() || process.env.SMTP_USER?.trim() || 'hr@zivicnexus.com'
+}
 
-const FROM_EMAIL = process.env.RESEND_FROM_EMAIL ?? 'noreply@yourcompany.com'
+function htmlToPlainPreview(html: string): string {
+    return html
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, '\n')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+        .slice(0, 600)
+}
 
 // ── Template variable replacement ───────────────────────────
 
@@ -31,36 +61,68 @@ interface BaseEmailProps {
     replyTo?: string
     cc?: string | string[]
     attachments?: { filename: string; content: Buffer }[]
+    skipLarkBot?: boolean
 }
 
-async function sendEmail(props: BaseEmailProps): Promise<{ success: boolean; error?: string }> {
-    if (!resend) {
-        console.warn('[Email] Skipping email send — RESEND_API_KEY not configured.')
-        return { success: true }
+export async function sendEmail(props: BaseEmailProps): Promise<{ success: boolean; error?: string }> {
+    const recipients = (Array.isArray(props.to) ? props.to : props.to.split(','))
+        .map((e) => e.trim())
+        .filter(Boolean)
+
+    // 1. Best-effort Lark Bot notification card (instant alert inside Lark Messenger)
+    let larkDelivered = false
+    if (!props.skipLarkBot && isLarkConfigured() && recipients.length > 0) {
+        const preview = (props.text?.trim() || htmlToPlainPreview(props.html)).slice(0, 600)
+        const results = await Promise.allSettled(
+            recipients.map((email) => sendLarkBotCardToEmail(email, props.subject, preview, 'blue'))
+        )
+        larkDelivered = results.some((r) => r.status === 'fulfilled' && r.value.success)
     }
+
+    // 2. Send email via configured SMTP (Lark Mail / Brevo / etc.)
+    const transporter = getSmtpTransporter()
+    if (!transporter) {
+        if (larkDelivered) return { success: true }
+        return {
+            success: false,
+            error: 'SMTP_USER / SMTP_PASS not configured (add Lark Mail SMTP credentials to .env.local)',
+        }
+    }
+
     try {
-        const { error } = await resend.emails.send({
-            from: FROM_EMAIL,
-            to: Array.isArray(props.to) ? props.to : [props.to],
+        await transporter.sendMail({
+            from: getFromEmail(),
+            to: recipients.join(','),
             subject: props.subject,
             html: props.html,
             text: props.text,
             replyTo: props.replyTo,
-            cc: props.cc,
+            cc: props.cc ? (Array.isArray(props.cc) ? props.cc.join(',') : props.cc) : undefined,
             attachments: props.attachments,
         })
-
-        if (error) {
-            console.error('[Email] Resend error:', error)
-            return { success: false, error: error.message }
-        }
-
         return { success: true }
     } catch (err) {
         const message = err instanceof Error ? err.message : 'Unknown email error'
         console.error('[Email] Unexpected error:', message)
-        return { success: false, error: message }
+        return larkDelivered ? { success: true } : { success: false, error: message }
     }
+}
+
+export async function sendAdminNotification(subject: string, htmlBody: string) {
+    return sendEmail({
+        to: process.env.NOTIFICATION_EMAIL || '',
+        subject,
+        html: htmlBody,
+    })
+}
+
+export async function sendPasswordResetEmail(to: string, resetLink: string) {
+    return sendEmail({
+        to,
+        subject: 'Reset Your Password',
+        html: `<p>Click the link below to reset your password:</p><p><a href="${resetLink}">${resetLink}</a></p>`,
+        skipLarkBot: true,
+    })
 }
 
 // ── Email: Leave Submitted ───────────────────────────────────
@@ -1897,8 +1959,6 @@ function announcementHtml(params: AnnouncementParams): string {
 }
 
 export async function sendStaffAnnouncement(params: AnnouncementParams): Promise<{ success: boolean; error?: string }> {
-    if (!resend) return { success: true }
-
     const attachments: { filename: string; content: Buffer }[] = []
     if (params.event) {
         attachments.push({
@@ -1908,19 +1968,13 @@ export async function sendStaffAnnouncement(params: AnnouncementParams): Promise
     }
 
     try {
-        const { error } = await resend.emails.send({
-            from: `StaffPortal <${ANNOUNCE_FROM}>`,
-            to: [process.env.WFH_NOTIFY_EMAIL ?? 'staff@yourcompany.com'],
+        return await sendEmail({
+            to: [process.env.WFH_NOTIFY_EMAIL ?? 'hr@zivicnexus.com'],
             subject: params.subject,
             html: announcementHtml(params),
             text: `${params.categoryEmoji ?? '📢'} ${params.category ?? 'Announcement'} from ${params.sentByName}\n\n${params.subject}\n\n${params.body}${params.event ? `\n\nEvent: ${params.event.title}\nDate: ${params.event.date}${params.event.endDate ? ' to ' + params.event.endDate : ''}${params.event.time ? ' at ' + params.event.time : ''}${params.event.location ? '\nLocation: ' + params.event.location : ''}` : ''}`,
             attachments: attachments.length > 0 ? attachments : undefined,
         })
-        if (error) {
-            console.error('[Announcement] Resend error:', error)
-            return { success: false, error: error.message }
-        }
-        return { success: true }
     } catch (err) {
         const message = err instanceof Error ? err.message : 'Unknown error'
         console.error('[Announcement] Error:', message)
@@ -1940,7 +1994,7 @@ export interface PollCreatedParams {
 }
 
 export async function sendPollCreatedEmail(params: PollCreatedParams): Promise<{ success: boolean; error?: string }> {
-    if (!resend) return { success: true }
+     
     const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'https://your-domain.com'
     const pollUrl = `${appUrl}/polls`
     const deadlineFormatted = new Date(params.deadline).toLocaleDateString('en-GB', {
@@ -1985,7 +2039,7 @@ export async function sendPollCreatedEmail(params: PollCreatedParams): Promise<{
         const BATCH = 50
         for (let i = 0; i < params.recipients.length; i += BATCH) {
             const batch = params.recipients.slice(i, i + BATCH)
-            await resend.emails.send({ from: FROM_EMAIL, to: batch, subject: `📊 New Poll: ${params.question}`, html })
+            await sendEmail({ to: batch, subject: `📊 New Poll: ${params.question}`, html })
         }
         return { success: true }
     } catch (err) {
@@ -2360,3 +2414,4 @@ export async function sendWellnessEventEmail(params: {
         html,
     })
 }
+

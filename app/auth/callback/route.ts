@@ -86,9 +86,23 @@ export async function GET(request: NextRequest) {
             return redirectTo(`/verify-email?error=${encodeURIComponent(verifyError.message)}`)
         }
 
-        // Mark email verified in profile
+        // Mark email verified in profile and send Admin Alert if it's their first verification!
         const { data: { user } } = await supabase.auth.getUser()
         if (user) {
+            const { data: profileCheck } = await supabaseAdmin.from('user_profiles').select('is_email_verified, full_name').eq('id', user.id).single()
+            
+            if (!profileCheck?.is_email_verified) {
+                const { sendAdminNotification } = await import('@/lib/email')
+                sendAdminNotification(
+                    'New Verified Portal User',
+                    `<p>A new user has just verified their email and logged in to the Staff Portal:</p>
+                     <ul>
+                       <li><strong>Name:</strong> ${profileCheck?.full_name || 'Unknown'}</li>
+                       <li><strong>Email:</strong> ${user.email}</li>
+                     </ul>`
+                ).catch(console.error)
+            }
+
             await supabase
                 .from('user_profiles')
                 .update({ is_email_verified: true })
@@ -113,9 +127,23 @@ export async function GET(request: NextRequest) {
             return redirectTo(`/verify-email?error=${encodeURIComponent(exchangeError.message)}`)
         }
 
-        // Mark email verified in profile
+        // Mark email verified in profile and send Admin Alert if it's their first verification!
         const { data: { user } } = await supabase.auth.getUser()
         if (user) {
+            const { data: profileCheck } = await supabaseAdmin.from('user_profiles').select('is_email_verified, full_name').eq('id', user.id).single()
+            
+            if (!profileCheck?.is_email_verified) {
+                const { sendAdminNotification } = await import('@/lib/email')
+                sendAdminNotification(
+                    'New Verified Portal User',
+                    `<p>A new user has just verified their email and logged in to the Staff Portal:</p>
+                     <ul>
+                       <li><strong>Name:</strong> ${profileCheck?.full_name || 'Unknown'}</li>
+                       <li><strong>Email:</strong> ${user.email}</li>
+                     </ul>`
+                ).catch(console.error)
+            }
+
             await supabase
                 .from('user_profiles')
                 .update({ is_email_verified: true })

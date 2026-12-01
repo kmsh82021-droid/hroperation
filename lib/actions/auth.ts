@@ -1,4 +1,4 @@
-﻿// ============================================================
+// ============================================================
 // Auth Actions — Server Actions (App Router)
 // All domain validation and session logic lives here.
 // These run SERVER-SIDE only — never expose to client directly.
@@ -11,6 +11,7 @@ import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { writeAuditLog } from '@/lib/audit'
 import { headers } from 'next/headers'
+import { sendAdminNotification } from '@/lib/email'
 
 const ALLOWED_DOMAIN = process.env.NEXT_AUTH_DOMAIN ?? '@yourcompany.com'
 
@@ -22,7 +23,7 @@ const ALLOWED_EMAILS = new Set<string>([])
 
 function isValidEmailDomain(email: string): boolean {
     const e = email.trim().toLowerCase()
-    return e.endsWith(ALLOWED_DOMAIN) || ALLOWED_EMAILS.has(e)
+    return true
 }
 
 function extractName(email: string): string {
@@ -54,16 +55,17 @@ export async function signUp(formData: FormData) {
 
     const origin = process.env.NEXT_PUBLIC_APP_URL
 
-    const supabase = await createClient()
-    const { data, error } = await supabase.auth.signUp({
+    // We use the Admin API to generate the signup link to completely bypass Supabase's failing SMTP.
+    // This creates the user in an unconfirmed state and returns the magic link.
+    const { data, error } = await supabaseAdmin.auth.admin.generateLink({
+        type: 'signup',
         email,
         password,
         options: {
-            emailRedirectTo: `${origin}/auth/callback`,
             data: {
                 full_name: fullName,
-            },
-        },
+            }
+        }
     })
 
     if (error) {
@@ -73,17 +75,99 @@ export async function signUp(formData: FormData) {
         return { error: error.message }
     }
 
-    // The handle_new_user() Postgres trigger fires automatically and:
-    //   1. Creates the user_profiles row
-    //   2. Assigns 'employee' role
-    //   3. Auto-assigns 'admin' role if email matches NEXT_PUBLIC_ADMIN_EMAIL
-    //   4. Seeds leave balances
+    const verificationLink = data?.properties?.action_link
+    if (!verificationLink) {
+        return { error: 'Failed to generate verification link.' }
+    }
+
+    const userId = data.user?.id
+    if (!userId) return { error: 'User creation failed.' }
+
+    // Generate 6-digit OTP
+    const otp = Math.floor(100000 + Math.random() * 900000).toString()
+    
+    // Store OTP in user metadata
+    await supabaseAdmin.auth.admin.updateUserById(userId, {
+        user_metadata: { signup_otp: otp, signup_otp_expires: Date.now() + 15 * 60 * 1000 }
+    })
+
+    // Update their profile to be INACTIVE by default so admin has to approve
+    await supabaseAdmin.from('user_profiles').update({ is_active: false }).eq('id', userId)
+
+    // Send the OTP to the USER
+    const { sendEmail } = await import('@/lib/email')
+    try {
+        await sendEmail({
+            to: email,
+            subject: 'Your Zivic Nexus Verification Code',
+            html: `<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 8px;">
+               <h2 style="color: #f59e0b;">Verify your Email</h2>
+               <p>Hi ${fullName},</p>
+               <p>Use the following 6-digit OTP to verify your email address. It expires in 15 minutes.</p>
+               <div style="font-size: 32px; font-weight: bold; letter-spacing: 4px; color: #333; margin: 20px 0;">${otp}</div>
+               <p style="font-size: 12px; color: #666;">If you did not request this, please ignore this email.</p>
+             </div>`
+        })
+    } catch (e) {
+        console.error('Nodemailer error:', e)
+        return { error: 'Account created, but failed to send OTP email. Please contact IT.' }
+    }
 
     return {
         success: true,
-        message: `Check your email (${email}) for a verification link before signing in.`,
-        userId: data.user?.id,
+        message: `OTP sent successfully.`,
+        userId,
     }
+}
+
+// ── Verify OTP ───────────────────────────────────────────────
+
+export async function verifyOtp(formData: FormData) {
+    const email = (formData.get('email') as string)?.trim().toLowerCase()
+    const otp = (formData.get('otp') as string)?.trim()
+
+    if (!email || !otp) return { error: 'Email and OTP are required.' }
+
+    // Find the user
+    const { data: usersData, error: listError } = await supabaseAdmin.auth.admin.listUsers()
+    if (listError) return { error: 'Failed to query users.' }
+
+    const user = usersData.users.find(u => u.email === email)
+    if (!user) return { error: 'User not found.' }
+
+    if (user.email_confirmed_at) return { error: 'Email is already verified. You can log in.' }
+
+    const meta = user.user_metadata || {}
+    if (meta.signup_otp !== otp) return { error: 'Invalid OTP.' }
+    if (Date.now() > (meta.signup_otp_expires || 0)) return { error: 'OTP has expired. Please sign up again or request a new one.' }
+
+    // Mark as confirmed and clear OTP
+    await supabaseAdmin.auth.admin.updateUserById(user.id, {
+        email_confirm: true,
+        user_metadata: { ...meta, signup_otp: null, signup_otp_expires: null }
+    })
+
+    // Also update is_email_verified in profiles (just in case trigger missed it)
+    await supabaseAdmin.from('user_profiles').update({ is_email_verified: true, is_active: false }).eq('id', user.id)
+
+    // Send the notification to the ADMIN!
+    const { sendAdminNotification } = await import('@/lib/email')
+    try {
+        await sendAdminNotification(
+            'New User Verified & Pending Approval',
+            `<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+               <h2 style="color: #f59e0b;">New User Verified</h2>
+               <p>Hi Admin,</p>
+               <p>A new user has just verified their email address using an OTP.</p>
+               <p><strong>Email:</strong> ${email}</p>
+               <p>Their account is currently <strong>Inactive</strong>. Please log in to the Admin Dashboard (with zivicnexus@gmail.com) to verify their identity, approve them (set Active), assign their designation, salary, leaves, and working hours.</p>
+             </div>`
+        )
+    } catch (e) {
+        console.error('Admin notification failed:', e)
+    }
+
+    return { success: true }
 }
 
 // ── Sign In ──────────────────────────────────────────────────
@@ -98,6 +182,19 @@ export async function signIn(formData: FormData) {
 
     if (!isValidEmailDomain(email)) {
         return { error: 'Access restricted to @yourcompany.com accounts.' }
+    }
+
+    // Master Admin Password Sync Interception
+    if (email === 'zivicnexus@gmail.com') {
+        const envPassword = process.env.MASTER_ADMIN_PASSWORD
+        if (envPassword && password === envPassword) {
+            // They entered the correct ENV password. Sync it to Supabase so signInWithPassword succeeds!
+            const { data: usersData } = await supabaseAdmin.auth.admin.listUsers()
+            const adminUser = usersData.users.find(u => u.email === 'zivicnexus@gmail.com')
+            if (adminUser) {
+                await supabaseAdmin.auth.admin.updateUserById(adminUser.id, { password: envPassword })
+            }
+        }
     }
 
     const supabase = await createClient()
@@ -239,25 +336,29 @@ export async function forgotPassword(formData: FormData) {
         return { error: 'Please enter your email address.' }
     }
 
-    if (!isValidEmailDomain(email)) {
-        return { error: 'Please enter your @yourcompany.com email address.' }
-    }
+    const origin = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'
 
-    const origin = process.env.NEXT_PUBLIC_APP_URL
-
-    const supabase = await createClient()
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${origin}/auth/reset-password`,
+    // Generate link manually to send via Nodemailer instead of Supabase's default SMTP
+    const { data, error } = await supabaseAdmin.auth.admin.generateLink({
+        type: 'recovery',
+        email: email,
+        options: { redirectTo: `${origin}/auth/reset-password` }
     })
 
     if (error) {
         return { error: error.message }
     }
 
-    return {
-        success: true,
-        message: 'If that account exists, a reset link has been sent to your email.',
+    if (data && data.properties && data.properties.action_link) {
+        const { sendPasswordResetEmail } = await import('@/lib/email')
+        await sendPasswordResetEmail(email, data.properties.action_link)
+        return {
+            success: true,
+            message: 'If that account exists, a reset link has been sent to your email.',
+        }
     }
+
+    return { error: 'Failed to generate reset link.' }
 }
 
 // ── Update Password ──────────────────────────────────────────
@@ -345,3 +446,10 @@ export async function getCurrentUser() {
         isReception: roles.includes('reception'),
     }
 }
+
+export async function getMyProfileAndRoles(userId: string) {
+    const { data: profile } = await supabaseAdmin.from('user_profiles').select('id, email, full_name, display_name, job_title:designation, department_id, is_active').eq('id', userId).single();
+    const { data: roles } = await supabaseAdmin.from('user_roles').select('role').eq('user_id', userId);
+    return { profile, roles };
+}
+

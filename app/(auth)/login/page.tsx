@@ -1,4 +1,4 @@
-﻿"use client"
+"use client"
 
 import { useState, useTransition } from "react"
 import Link from "next/link"
@@ -48,48 +48,34 @@ export default function LoginPage() {
     <div className="fixed inset-0 flex">
 
       {/* ── Left brand panel ──────────────────────────────── */}
-      <div className="hidden lg:flex lg:w-[55%] relative flex-col overflow-hidden" style={{ background: '#0f1623' }}>
+      <div 
+        className="hidden lg:flex lg:w-[60%] relative flex-col overflow-hidden items-center justify-center bg-black bg-cover bg-center"
+        style={{ backgroundImage: "url('https://images.pexels.com/photos/3747446/pexels-photo-3747446.jpeg?auto=compress&cs=tinysrgb&w=1920')" }}
+      >
+        
+        {/* Dark cinematic gradient overlay */}
+        <div className="absolute inset-0 bg-gradient-to-br from-black/95 via-black/80 to-[#f59e0b]/10 z-0 backdrop-blur-[2px]" />
+
+        {/* Elite glowing orb in background to make logo pop */}
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] rounded-full blur-[140px] opacity-40 pointer-events-none z-0" style={{ background: 'radial-gradient(circle, #f59e0b 0%, transparent 70%)' }} />
 
         {/* Content */}
-        <div className="relative z-10 flex flex-col h-full p-12">
-
-          {/* Logo */}
-          <img
-            src="/logo.png"
-            alt="StaffPortal"
-            className="h-9 w-auto object-contain self-start brightness-0 invert"
+        <div className="relative z-10 flex flex-col items-center justify-center w-full max-w-3xl px-12 text-center">
+          
+          {/* MASSIVE Zivic Nexus Text Logo */}
+          <img 
+            src="/zivicnexustext.png" 
+            alt="Zivic Nexus" 
+            className="w-[600px] max-w-full mb-12 object-contain drop-shadow-2xl" 
           />
-
-          {/* Hero text */}
-          <div className="mt-auto">
-            <div className="inline-flex items-center gap-2 rounded-full px-4 py-1.5 mb-6 border border-white/10" style={{ background: 'rgba(245,158,11,0.12)' }}>
-              <span className="h-2 w-2 rounded-full" style={{ background: '#f59e0b' }} />
-              <span className="text-xs font-bold tracking-widest uppercase" style={{ color: '#f59e0b' }}>StaffPortal</span>
-            </div>
-
-            <h1 className="text-5xl font-black leading-tight tracking-tight mb-4 text-white">
-              Your team,<br />
-              <span style={{ color: '#f59e0b' }}>beautifully</span><br />
-              managed.
-            </h1>
-            <p className="text-sm leading-relaxed max-w-sm" style={{ color: '#64748b' }}>
-              Attendance, leave, timesheets and more, all in one place for your team.
-            </p>
-
-            {/* Stats */}
-            <div className="mt-10 grid grid-cols-3 gap-4">
-              {[
-                { value: "100%", label: "Paperless" },
-                { value: "Real-time", label: "Attendance" },
-                { value: "One place", label: "Everything" },
-              ].map((s) => (
-                <div key={s.label} className="rounded-2xl p-4 border" style={{ background: '#1e2d3d', borderColor: '#2d3f52' }}>
-                  <p className="text-lg font-black text-white">{s.value}</p>
-                  <p className="text-xs mt-0.5 font-medium" style={{ color: '#64748b' }}>{s.label}</p>
-                </div>
-              ))}
-            </div>
-          </div>
+          
+          <p className="text-[13px] font-bold tracking-[0.4em] uppercase text-white/50 mb-5">
+            Unified Staff Portal
+          </p>
+          <div className="h-px w-16 bg-white/20 mb-6 mx-auto" />
+          <p className="text-[11px] font-bold text-[#f59e0b]/90 tracking-[0.25em] uppercase drop-shadow-md">
+            Attendance &middot; Leaves &middot; Payroll
+          </p>
         </div>
       </div>
 
@@ -111,20 +97,19 @@ export default function LoginPage() {
           {/* Mobile: logo above card */}
           <div className="lg:hidden mb-8 text-center">
             <img
-              src="/logo.png"
-              alt="StaffPortal"
-              className="h-10 mx-auto"
+              src="/zivicnexustext.png"
+              alt="Zivic Nexus Staff Portal"
+              className="h-12 mx-auto"
             />
-            <p className="text-white/60 text-sm mt-3">Your team, beautifully managed.</p>
           </div>
 
           <div className="w-full max-w-sm">
 
             {/* Heading */}
             <div className="mb-8">
-              <h2 className="text-3xl font-black" style={{ color: '#0f1623' }}>Welcome back</h2>
+              <h2 className="text-3xl font-black" style={{ color: '#000000' }}>Welcome back</h2>
               <p className="text-sm mt-1" style={{ color: '#64748b' }}>
-                Sign in to your StaffPortal account
+                Sign in to your Zivic Nexus Staff Portal account
               </p>
             </div>
 
@@ -152,7 +137,7 @@ export default function LoginPage() {
                   id="email"
                   name="email"
                   type="email"
-                  placeholder="you@yourcompany.com"
+                  placeholder="employee@email.com"
                   className="h-11 rounded-xl border-[1.5px] focus:border-amber-400 bg-white"
                   required
                   autoComplete="email"
@@ -189,7 +174,7 @@ export default function LoginPage() {
               <Button
                 type="submit"
                 className="w-full h-11 rounded-xl font-bold gap-2 text-white"
-                style={{ background: '#0f1623' }}
+                style={{ background: '#000000' }}
                 disabled={isPending}
               >
                 {isPending
@@ -211,7 +196,7 @@ export default function LoginPage() {
               <p className="text-xs" style={{ color: '#94a3b8' }}>
                 Only{" "}
                 <span className="font-semibold rounded px-1 py-0.5" style={{ background: '#fef3c7', color: '#92400e' }}>
-                  @yourcompany.com
+                  registered
                 </span>{" "}
                 accounts are permitted
               </p>
@@ -229,13 +214,13 @@ export default function LoginPage() {
         <p className="text-center text-xs pb-6 bg-[#f8fafc]" style={{ color: '#94a3b8' }}>
           Designed and developed by{" "}
           <a
-            href="https://sarmalinux.com"
+            href="https://zivicnexus.com"
             target="_blank"
             rel="noopener noreferrer"
             className="font-medium underline underline-offset-4 hover:opacity-75 transition-colors"
-            style={{ color: '#0f1623' }}
+            style={{ color: '#000000' }}
           >
-            Sarma Linux
+            Zivic Nexus
           </a>
         </p>
       </div>

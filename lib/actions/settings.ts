@@ -84,9 +84,8 @@ export async function updateProfile(formData: FormData): Promise<{ success: bool
             full_name: fullName,
             display_name: displayName,
             phone,
-            job_title: jobTitle,
+            designation: jobTitle,
             gender: gender,
-            desk_extension: deskExtension,
             department_id: departmentId,
             birthday: birthday as any
         })

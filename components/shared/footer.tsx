@@ -4,12 +4,12 @@ export function Footer() {
       <p className="text-xs text-muted-foreground text-center">
         Designed and Developed by{" "}
         <a
-          href="https://sarmalinux.com"
+          href="https://zivicnexus.com"
           target="_blank"
           rel="noopener noreferrer"
           className="font-medium text-foreground underline underline-offset-4 transition-colors hover:text-brand-taupe"
         >
-          Sarma Linux
+          Zivic Nexus
         </a>
       </p>
     </footer>
