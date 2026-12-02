@@ -19,8 +19,12 @@ export async function updateSession(request: NextRequest) {
                     request.cookies.set(name, value)
                 )
                 supabaseResponse = NextResponse.next({ request })
+                const isHttps = request.nextUrl.protocol === 'https:'
                 cookiesToSet.forEach(({ name, value, options }) =>
-                    supabaseResponse.cookies.set(name, value, options)
+                    supabaseResponse.cookies.set(name, value, {
+                        ...options,
+                        ...(isHttps ? { sameSite: 'none' as const, secure: true } : {}),
+                    })
                 )
             },
         },

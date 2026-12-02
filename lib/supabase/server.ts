@@ -17,8 +17,12 @@ export async function createClient() {
             },
             setAll(cookiesToSet) {
                 try {
+                    const isProd = process.env.NODE_ENV === 'production'
                     cookiesToSet.forEach(({ name, value, options }) =>
-                        cookieStore.set(name, value, options)
+                        cookieStore.set(name, value, {
+                            ...options,
+                            ...(isProd ? { sameSite: 'none' as const, secure: true } : {}),
+                        })
                     )
                 } catch {
                     // setAll is called from Server Component — safe to ignore

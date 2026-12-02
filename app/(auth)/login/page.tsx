@@ -27,6 +27,7 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [hint, setHint] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
+  const [larkAuthHref, setLarkAuthHref] = useState("/api/auth/lark/start")
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -34,6 +35,12 @@ export default function LoginPage() {
     const oauthError = params.get("error")
     if (oauthError) {
       setError(oauthError)
+    }
+    // If embedded inside zivicnexus.com/company iframe, return there after Lark OAuth
+    if (window.self !== window.top) {
+      setLarkAuthHref(
+        "/api/auth/lark/start?returnTo=" + encodeURIComponent("https://zivicnexus.com/company")
+      )
     }
   }, [])
 
@@ -298,7 +305,7 @@ export default function LoginPage() {
 
             <div className="space-y-2.5">
               <a
-                href="/api/auth/lark/start"
+                href={larkAuthHref}
                 target="_top"
                 className="flex w-full h-11 items-center justify-center gap-2.5 rounded-xl border border-orange-200 bg-orange-50/70 hover:bg-orange-100/80 hover:border-orange-300 text-sm font-bold text-orange-800 transition-all shadow-xs"
               >

@@ -232,8 +232,24 @@ export async function GET(request: NextRequest) {
       entityId: userId,
     })
 
-    const response = NextResponse.redirect(`${origin}/`)
+    const rawReturnTo = request.cookies.get('lark_oauth_return_to')?.value
+    let redirectTarget = `${origin}/`
+    if (rawReturnTo) {
+      try {
+        const parsed = new URL(rawReturnTo)
+        if (
+          (parsed.origin === 'https://zivicnexus.com' ||
+            parsed.origin === 'https://www.zivicnexus.com') &&
+          parsed.pathname.startsWith('/company')
+        ) {
+          redirectTarget = `${parsed.origin}${parsed.pathname}`
+        }
+      } catch {}
+    }
+
+    const response = NextResponse.redirect(redirectTarget)
     response.cookies.delete('lark_oauth_state')
+    response.cookies.delete('lark_oauth_return_to')
     return response
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Lark sign-in failed'
