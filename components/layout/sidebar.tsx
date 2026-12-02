@@ -10,7 +10,7 @@ import {
   Monitor, Tablet, ClipboardList, ChevronLeft, ChevronRight, ShieldAlert, Contact,
   FileText, Bell, BarChart2, Server, LogOut, HelpCircle, TableProperties,
   Receipt, Megaphone, Building2, BarChart3, Pin, Ticket, Heart,
-  KeyRound, CalendarClock, ScrollText,
+  KeyRound, CalendarClock, ScrollText, Briefcase,
 } from "lucide-react"
 import { useState } from "react"
 
@@ -69,6 +69,7 @@ const navGroups: NavGroup[] = [
   {
     label: "ADMIN",
     items: [
+      { href: "/admin/applicants",          label: "Hiring & Applicants",  icon: Briefcase,       roles: ["admin", "director", "manager"] },
       { href: "/admin/leave",               label: "Allowances",           icon: CalendarDays,    roles: ["director", "accounts"] },
       { href: "/admin/leave-accrual",       label: "Leave Accruals",       icon: CalendarClock,   roles: ["accounts"] },
       { href: "/admin/leave-records",       label: "Leave Records",        icon: FileText,        roles: ["director", "accounts"] },
