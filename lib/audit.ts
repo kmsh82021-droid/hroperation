@@ -142,3 +142,25 @@ export async function readRecentAuditLogs(limit = 100): Promise<AuditLogRow[]> {
 
   return (data ?? []) as AuditLogRow[]
 }
+
+export async function deleteAuditLog(id: string): Promise<void> {
+  if (getCloudflareD1Config()) {
+    try {
+      await queryCloudflareD1(`DELETE FROM audit_logs WHERE id = ?`, [id])
+    } catch (err) {
+      console.error('[AuditLog] Cloudflare D1 delete failed:', err)
+    }
+  }
+  await supabaseAdmin.from('audit_logs').delete().eq('id', id)
+}
+
+export async function clearAllAuditLogs(): Promise<void> {
+  if (getCloudflareD1Config()) {
+    try {
+      await queryCloudflareD1(`DELETE FROM audit_logs`)
+    } catch (err) {
+      console.error('[AuditLog] Cloudflare D1 clear failed:', err)
+    }
+  }
+  await supabaseAdmin.from('audit_logs').delete().neq('id', '00000000-0000-0000-0000-000000000000')
+}
