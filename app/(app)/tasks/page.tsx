@@ -1,0 +1,618 @@
+"use client"
+
+import { useEffect, useMemo, useState } from "react"
+import {
+  CheckSquare,
+  Plus,
+  RefreshCw,
+  CheckCircle2,
+  Clock,
+  Send,
+  RotateCcw,
+  Trash2,
+  ExternalLink,
+  AlertCircle,
+  Play,
+  Calendar,
+} from "lucide-react"
+
+interface TaskItem {
+  id: string
+  title: string
+  description: string | null
+  assigned_to: string
+  assigned_to_name: string
+  assigned_to_email: string
+  assigned_by: string
+  assigned_by_name: string
+  period_type: "daily" | "weekly" | "custom"
+  priority: "low" | "medium" | "high" | "urgent"
+  start_date: string
+  due_date: string
+  status: "assigned" | "in_progress" | "submitted" | "completed"
+  submission_note: string | null
+  proof_url: string | null
+  review_note: string | null
+  created_at: string
+}
+
+interface EmployeeOption {
+  id: string
+  name: string
+  email: string
+}
+
+const PRIORITY_STYLES: Record<string, string> = {
+  low: "bg-slate-500/15 text-slate-400",
+  medium: "bg-blue-500/15 text-blue-500",
+  high: "bg-orange-500/15 text-orange-500",
+  urgent: "bg-red-500/15 text-red-500",
+}
+
+const STATUS_STYLES: Record<string, { label: string; cls: string }> = {
+  assigned: { label: "Assigned", cls: "bg-slate-500/15 text-slate-400" },
+  in_progress: { label: "In Progress", cls: "bg-blue-500/15 text-blue-500" },
+  submitted: { label: "Awaiting Admin Approval", cls: "bg-amber-500/15 text-amber-500" },
+  completed: { label: "Approved ✓", cls: "bg-emerald-500/15 text-emerald-500" },
+}
+
+export default function TasksPage() {
+  const today = new Date().toISOString().split("T")[0]
+  const [tasks, setTasks] = useState<TaskItem[]>([])
+  const [employees, setEmployees] = useState<EmployeeOption[]>([])
+  const [canManage, setCanManage] = useState(false)
+  const [currentUserId, setCurrentUserId] = useState("")
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [filterStatus, setFilterStatus] = useState("ALL")
+  const [filterAssignee, setFilterAssignee] = useState("ALL")
+
+  // Create task form (Admin/Manager)
+  const [title, setTitle] = useState("")
+  const [description, setDescription] = useState("")
+  const [assignedTo, setAssignedTo] = useState("")
+  const [periodType, setPeriodType] = useState<"daily" | "weekly" | "custom">("daily")
+  const [priority, setPriority] = useState<"low" | "medium" | "high" | "urgent">("medium")
+  const [startDate, setStartDate] = useState(today)
+  const [dueDate, setDueDate] = useState(today)
+  const [creating, setCreating] = useState(false)
+
+  // Employee submit proof inline state
+  const [submittingTaskId, setSubmittingTaskId] = useState<string | null>(null)
+  const [proofUrl, setProofUrl] = useState("")
+  const [submissionNote, setSubmissionNote] = useState("")
+
+  async function loadTasks() {
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await fetch("/api/tasks", { cache: "no-store" })
+      const data = await res.json()
+      if (!res.ok) {
+        setError(data.error || "Could not load tasks.")
+      } else {
+        setTasks(data.tasks || [])
+        setEmployees(data.employees || [])
+        setCanManage(Boolean(data.canManage))
+        setCurrentUserId(data.currentUserId || "")
+        if (!assignedTo && data.employees?.length > 0) {
+          setAssignedTo(data.employees[0].id)
+        }
+      }
+    } catch {
+      setError("Network error while loading tasks.")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadTasks()
+  }, [])
+
+  function handlePeriodChange(next: "daily" | "weekly" | "custom") {
+    setPeriodType(next)
+    const start = new Date(startDate + "T12:00:00")
+    if (next === "daily") {
+      setDueDate(startDate)
+    } else if (next === "weekly") {
+      start.setDate(start.getDate() + 6)
+      setDueDate(start.toISOString().split("T")[0])
+    }
+  }
+
+  async function handleCreateTask(e: React.FormEvent) {
+    e.preventDefault()
+    if (!title.trim() || !assignedTo) return
+    setCreating(true)
+    setError(null)
+    try {
+      const res = await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: title.trim(),
+          description: description.trim(),
+          assigned_to: assignedTo,
+          period_type: periodType,
+          priority,
+          start_date: startDate,
+          due_date: dueDate,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setError(data.error || "Could not assign task.")
+      } else {
+        setTitle("")
+        setDescription("")
+        await loadTasks()
+      }
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  async function handleAction(
+    id: string,
+    action: "start" | "submit" | "approve" | "send_back",
+    extra?: { proof_url?: string; submission_note?: string; review_note?: string }
+  ) {
+    setBusyId(id)
+    try {
+      const res = await fetch("/api/tasks", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, action, ...extra }),
+      })
+      if (res.ok) {
+        setSubmittingTaskId(null)
+        setProofUrl("")
+        setSubmissionNote("")
+        await loadTasks()
+      }
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleDelete(id: string) {
+    setBusyId(id)
+    try {
+      const res = await fetch(`/api/tasks?id=${encodeURIComponent(id)}`, { method: "DELETE" })
+      if (res.ok) {
+        setTasks((prev) => prev.filter((t) => t.id !== id))
+      }
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const pendingApprovals = useMemo(
+    () => tasks.filter((t) => t.status === "submitted"),
+    [tasks]
+  )
+
+  const filteredTasks = useMemo(() => {
+    return tasks.filter((t) => {
+      if (filterStatus !== "ALL" && t.status !== filterStatus) return false
+      if (filterAssignee !== "ALL" && t.assigned_to !== filterAssignee) return false
+      return true
+    })
+  }, [tasks, filterStatus, filterAssignee])
+
+  return (
+    <div className="space-y-6 p-4 sm:p-6 max-w-7xl mx-auto">
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight flex items-center gap-2.5">
+            <CheckSquare className="h-7 w-7 text-orange-500" />
+            {canManage ? "Task Assignment & Approvals" : "My Tasks"}
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            {canManage
+              ? "Assign daily or weekly tasks, review submitted proof, and approve completions (updates live monthly efficiency)."
+              : "Track your assigned tasks, submit proof when done, and build your monthly efficiency score."}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={loadTasks}
+          disabled={loading}
+          className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-xs font-semibold hover:bg-accent transition-colors cursor-pointer w-fit"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          Refresh
+        </button>
+      </div>
+
+      {error && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-500">
+          <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* Admin / Manager: Pending Approval Queue */}
+      {canManage && pendingApprovals.length > 0 && (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/5 p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-extrabold uppercase tracking-wider text-amber-500 flex items-center gap-2">
+              <Clock className="h-4 w-4" />
+              Pending Your Approval ({pendingApprovals.length})
+            </h2>
+            <span className="text-xs text-muted-foreground">
+              Approving increments their monthly completed count (m)
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            {pendingApprovals.map((t) => (
+              <div
+                key={t.id}
+                className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-border bg-card p-4"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-foreground">{t.title}</span>
+                    <span className="rounded-full bg-orange-500/15 px-2 py-0.5 text-[10px] font-bold text-orange-500">
+                      {t.assigned_to_name}
+                    </span>
+                    <span className="text-xs text-muted-foreground">Due {t.due_date}</span>
+                  </div>
+                  {t.submission_note && (
+                    <p className="text-xs text-muted-foreground">Note: {t.submission_note}</p>
+                  )}
+                  {t.proof_url && (
+                    <a
+                      href={t.proof_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-orange-500 hover:underline"
+                    >
+                      <span>View Proof Link</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyId === t.id}
+                    onClick={() => handleAction(t.id, "approve")}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Approve ✓
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === t.id}
+                    onClick={() => handleAction(t.id, "send_back")}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background hover:bg-accent px-3 py-2 text-xs font-semibold cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Send Back
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Admin / Manager: Assign New Task Form */}
+      {canManage && (
+        <form
+          onSubmit={handleCreateTask}
+          className="rounded-2xl border border-border bg-card p-5 space-y-4"
+        >
+          <h2 className="text-base font-bold flex items-center gap-2">
+            <Plus className="h-4 w-4 text-orange-500" />
+            Assign New Task
+          </h2>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <input
+              type="text"
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Task title (e.g. Create 3 Instagram Reels for Lucknow campaign)"
+              className="h-10 rounded-xl border border-border bg-background px-3.5 text-sm sm:col-span-2 focus:border-orange-500 focus:outline-none"
+            />
+            <select
+              required
+              value={assignedTo}
+              onChange={(e) => setAssignedTo(e.target.value)}
+              className="h-10 rounded-xl border border-border bg-background px-3 text-sm"
+            >
+              <option value="">Select Employee / Intern</option>
+              {employees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.name} ({emp.email})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <select
+              value={periodType}
+              onChange={(e) => handlePeriodChange(e.target.value as "daily" | "weekly" | "custom")}
+              className="h-10 rounded-xl border border-border bg-background px-3 text-sm"
+            >
+              <option value="daily">Daily Task</option>
+              <option value="weekly">Weekly Task (7 days)</option>
+              <option value="custom">Custom Range</option>
+            </select>
+
+            <select
+              value={priority}
+              onChange={(e) => setPriority(e.target.value as "low" | "medium" | "high" | "urgent")}
+              className="h-10 rounded-xl border border-border bg-background px-3 text-sm"
+            >
+              <option value="low">Low Priority</option>
+              <option value="medium">Medium Priority</option>
+              <option value="high">High Priority</option>
+              <option value="urgent">Urgent</option>
+            </select>
+
+            <label className="flex flex-col text-[10px] font-semibold uppercase text-muted-foreground">
+              Start Date
+              <input
+                type="date"
+                required
+                value={startDate}
+                onChange={(e) => {
+                  setStartDate(e.target.value)
+                  if (periodType === "daily") setDueDate(e.target.value)
+                }}
+                className="h-8 rounded-lg border border-border bg-background px-2 text-xs text-foreground"
+              />
+            </label>
+
+            <label className="flex flex-col text-[10px] font-semibold uppercase text-muted-foreground">
+              Close Date (Due)
+              <input
+                type="date"
+                required
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className="h-8 rounded-lg border border-border bg-background px-2 text-xs text-foreground"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-3">
+            <input
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Optional instructions / deliverables..."
+              className="flex-1 h-10 rounded-xl border border-border bg-background px-3.5 text-sm focus:border-orange-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={creating}
+              className="h-10 rounded-xl bg-gradient-to-r from-red-600 to-orange-500 hover:opacity-95 px-6 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-60 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              {creating ? "Assigning..." : "Assign Task"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {["ALL", "assigned", "in_progress", "submitted", "completed"].map((st) => (
+            <button
+              key={st}
+              type="button"
+              onClick={() => setFilterStatus(st)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
+                filterStatus === st
+                  ? "border-orange-500 bg-orange-500/15 text-orange-500"
+                  : "border-border bg-card text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {st === "ALL" ? "All" : STATUS_STYLES[st]?.label || st}
+            </button>
+          ))}
+        </div>
+
+        {canManage && employees.length > 0 && (
+          <select
+            value={filterAssignee}
+            onChange={(e) => setFilterAssignee(e.target.value)}
+            className="h-9 rounded-lg border border-border bg-card px-3 text-xs font-semibold"
+          >
+            <option value="ALL">All Employees</option>
+            {employees.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {/* Tasks List */}
+      <div className="space-y-3">
+        {loading ? (
+          <div className="rounded-2xl border border-border bg-card p-10 text-center text-sm text-muted-foreground">
+            Loading tasks from Supabase 2...
+          </div>
+        ) : filteredTasks.length === 0 ? (
+          <div className="rounded-2xl border border-border bg-card p-10 text-center text-sm text-muted-foreground">
+            No tasks found for this filter.
+          </div>
+        ) : (
+          filteredTasks.map((t) => {
+            const st = STATUS_STYLES[t.status] || STATUS_STYLES.assigned
+            const isOverdue = t.status !== "completed" && t.due_date < today
+            const isMine = t.assigned_to === currentUserId
+
+            return (
+              <div
+                key={t.id}
+                className="rounded-2xl border border-border bg-card p-4 space-y-3"
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-foreground">{t.title}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${st.cls}`}>
+                        {st.label}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${PRIORITY_STYLES[t.priority]}`}
+                      >
+                        {t.priority}
+                      </span>
+                      <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase text-muted-foreground">
+                        {t.period_type}
+                      </span>
+                      {isOverdue && (
+                        <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-500">
+                          OVERDUE
+                        </span>
+                      )}
+                    </div>
+
+                    {t.description && (
+                      <p className="text-xs text-muted-foreground">{t.description}</p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground pt-1">
+                      <span>
+                        Assignee: <strong className="text-foreground">{t.assigned_to_name}</strong>
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar className="h-3.5 w-3.5 text-orange-500" />
+                        {t.start_date} → {t.due_date}
+                      </span>
+                      <span>Assigned by {t.assigned_by_name}</span>
+                    </div>
+
+                    {t.review_note && t.status !== "completed" && (
+                      <p className="text-xs text-amber-500 font-medium pt-1">
+                        Reviewer feedback: {t.review_note}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Action Buttons */}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {(isMine || canManage) && t.status === "assigned" && (
+                      <button
+                        type="button"
+                        disabled={busyId === t.id}
+                        onClick={() => handleAction(t.id, "start")}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 text-xs font-bold text-blue-500 hover:bg-blue-500/20 cursor-pointer"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        Start
+                      </button>
+                    )}
+
+                    {(isMine || canManage) &&
+                      (t.status === "assigned" || t.status === "in_progress") && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSubmittingTaskId(submittingTaskId === t.id ? null : t.id)
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-red-600 to-orange-500 px-3.5 py-1.5 text-xs font-bold text-white cursor-pointer"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          Submit for Approval
+                        </button>
+                      )}
+
+                    {canManage && t.status === "submitted" && (
+                      <button
+                        type="button"
+                        disabled={busyId === t.id}
+                        onClick={() => handleAction(t.id, "approve")}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Approve ✓
+                      </button>
+                    )}
+
+                    {canManage && (
+                      <button
+                        type="button"
+                        disabled={busyId === t.id}
+                        onClick={() => handleDelete(t.id)}
+                        title="Delete task"
+                        className="p-1.5 rounded-lg text-muted-foreground hover:text-red-500 hover:bg-red-500/10 cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Inline Submit Proof Drawer */}
+                {submittingTaskId === t.id && (
+                  <div className="rounded-xl border border-orange-500/30 bg-orange-500/5 p-3.5 space-y-2.5">
+                    <p className="text-xs font-bold text-orange-500">
+                      Submit Work for Admin Approval
+                    </p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        type="url"
+                        value={proofUrl}
+                        onChange={(e) => setProofUrl(e.target.value)}
+                        placeholder="Proof link (Google Doc, GitHub, Drive, Reel URL)"
+                        className="h-9 rounded-lg border border-border bg-background px-3 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={submissionNote}
+                        onChange={(e) => setSubmissionNote(e.target.value)}
+                        placeholder="Short completion note..."
+                        className="h-9 rounded-lg border border-border bg-background px-3 text-xs"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSubmittingTaskId(null)}
+                        className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === t.id}
+                        onClick={() =>
+                          handleAction(t.id, "submit", {
+                            proof_url: proofUrl,
+                            submission_note: submissionNote,
+                          })
+                        }
+                        className="rounded-lg bg-gradient-to-r from-red-600 to-orange-500 px-4 py-1.5 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Confirm Submit
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })
+        )}
+      </div>
+    </div>
+  )
+}

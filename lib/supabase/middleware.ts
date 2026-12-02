@@ -35,7 +35,7 @@ export async function updateSession(request: NextRequest) {
     const { data: { user } } = await supabase.auth.getUser()
 
     // Protected routes — redirect to login if unauthenticated
-    const protectedPaths = ['/dashboard', '/attendance', '/leave', '/calendar', '/visitors',
+    const protectedPaths = ['/dashboard', '/attendance', '/tasks', '/performance', '/leave', '/calendar', '/visitors',
         '/reception', '/directory', '/diary', '/feedback', '/complaints', '/admin',
         '/settings', '/timesheets', '/corrections', '/manager',
         '/office', '/polls', '/notice-board', '/announcements', '/expenses',

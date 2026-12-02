@@ -2,10 +2,11 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { supabaseAdmin } from "@/lib/supabase/admin"
+import { getSupabase2Admin } from "@/lib/supabase/admin2"
 
 export type NotificationItem = {
   id: string
-  kind: "leave_approved" | "leave_rejected" | "leave_pending" | "team_leave_pending" | "visitor_checkin" | "expense_approved" | "expense_rejected" | "expense_pending" | "expense_pending_approval" | "pr_approved" | "pr_rejected" | "pr_pending" | "pr_submitted"
+  kind: "leave_approved" | "leave_rejected" | "leave_pending" | "team_leave_pending" | "visitor_checkin" | "expense_approved" | "expense_rejected" | "expense_pending" | "expense_pending_approval" | "pr_approved" | "pr_rejected" | "pr_pending" | "pr_submitted" | "task_assigned" | "task_pending_approval" | "task_approved"
   label: string
   sub?: string
   timestamp: string
@@ -242,8 +243,67 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
     })
   }
 
+  // Task notifications from Supabase 2 (in-app only, zero email spam)
+  const sb2 = getSupabase2Admin()
+  if (sb2) {
+    try {
+      const { data: myTasks } = await sb2
+        .from("employee_tasks")
+        .select("id, title, status, due_date, updated_at, assigned_by_name")
+        .eq("assigned_to", user.id)
+        .in("status", ["assigned", "completed"])
+        .gte("updated_at", thirtyDaysAgoStr)
+        .order("updated_at", { ascending: false })
+        .limit(6)
+
+      for (const t of myTasks ?? []) {
+        if (t.status === "assigned") {
+          notifications.push({
+            id: `ta-${t.id}`,
+            kind: "task_assigned",
+            label: `New task: ${t.title}`,
+            sub: `Due ${fmtDate(t.due_date)} · by ${t.assigned_by_name}`,
+            timestamp: t.updated_at,
+            link: "/tasks",
+          })
+        } else if (t.status === "completed") {
+          notifications.push({
+            id: `tc-${t.id}`,
+            kind: "task_approved",
+            label: `Task approved: ${t.title}`,
+            sub: `Counted toward your monthly efficiency`,
+            timestamp: t.updated_at,
+            link: "/performance",
+          })
+        }
+      }
+
+      if (canApproveExpenses) {
+        const { data: pendingTasks } = await sb2
+          .from("employee_tasks")
+          .select("id, title, assigned_to_name, due_date, submitted_at, updated_at")
+          .eq("status", "submitted")
+          .order("updated_at", { ascending: false })
+          .limit(8)
+
+        for (const t of pendingTasks ?? []) {
+          notifications.push({
+            id: `tp-${t.id}`,
+            kind: "task_pending_approval",
+            label: `${t.assigned_to_name} submitted a task for approval`,
+            sub: `${t.title} · Due ${fmtDate(t.due_date)}`,
+            timestamp: t.submitted_at || t.updated_at,
+            link: "/tasks",
+          })
+        }
+      }
+    } catch {
+      // Ignore if employee_tasks table is not yet initialized in Supabase 2
+    }
+  }
+
   notifications.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
-  const top = notifications.slice(0, 8)
+  const top = notifications.slice(0, 10)
 
   // Badge count = items needing action or attention
   const badgeCount = top.filter(n =>
@@ -255,7 +315,10 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
     n.kind === "expense_rejected" ||
     n.kind === "pr_submitted" ||
     n.kind === "pr_approved" ||
-    n.kind === "pr_rejected"
+    n.kind === "pr_rejected" ||
+    n.kind === "task_assigned" ||
+    n.kind === "task_pending_approval" ||
+    n.kind === "task_approved"
   ).length
 
   return { notifications: top, badgeCount }
