@@ -3,6 +3,7 @@ import { redirect } from "next/navigation"
 import { EmptyState } from "@/components/shared/empty-state"
 import { Shield, LogIn, LogOut, Plus, Pencil, Trash2, Settings } from "lucide-react"
 import { getCurrentUser } from "@/lib/actions/auth"
+import { readRecentAuditLogs } from "@/lib/audit"
 
 const ACTION_CONFIG: Record<string, { label: string; icon: any; bg: string; text: string; dot: string }> = {
   login:        { label: "Login",        icon: LogIn,   bg: "bg-emerald-100 dark:bg-emerald-900/30", text: "text-emerald-700 dark:text-emerald-400", dot: "bg-emerald-500" },
@@ -36,11 +37,7 @@ export default async function AdminAuditPage() {
   const roles = (rolesData ?? []).map((r: { role: string }) => r.role)
   if (!roles.includes("admin")) redirect("/")
 
-  const { data: logs } = await supabaseAdmin
-    .from("audit_logs")
-    .select("*")
-    .order("created_at", { ascending: false })
-    .limit(100)
+  const logs = await readRecentAuditLogs(100)
 
   const grouped = groupByDate(logs ?? [])
   const totalEvents = logs?.length ?? 0
