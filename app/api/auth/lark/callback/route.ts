@@ -83,8 +83,83 @@ async function fetchLarkUserInfo(userAccessToken: string) {
   return data.data
 }
 
-async function findOrCreateSupabaseUser(email: string, fullName: string, avatarUrl?: string) {
-  // 1. Check existing profile by email first (fast path)
+async function fetchLarkContactDetail(userAccessToken: string, openId?: string) {
+  if (!openId) return null
+  try {
+    const res = await fetch(
+      `${LARK_API_BASE}/contact/v3/users/${encodeURIComponent(openId)}?user_id_type=open_id`,
+      {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${userAccessToken}` },
+        cache: 'no-store',
+      }
+    )
+    const data = (await res.json()) as {
+      code: number
+      data?: {
+        user?: {
+          name?: string
+          en_name?: string
+          job_title?: string
+          mobile?: string
+          avatar?: { avatar_origin?: string; avatar_240?: string }
+        }
+      }
+    }
+    if (!res.ok || data.code !== 0) return null
+    return data.data?.user ?? null
+  } catch {
+    return null
+  }
+}
+
+function resolveRolesFromLark(email: string, jobTitle?: string): string[] {
+  const e = email.trim().toLowerCase()
+  const title = (jobTitle || '').trim().toLowerCase()
+
+  const roles = new Set<string>(['employee'])
+
+  if (
+    e === 'founder@team.zivicnexus.com' ||
+    e === 'contact@zivicnexus.com' ||
+    e === 'zivicnexus@gmail.com' ||
+    /\b(founder|co-founder|ceo|director|admin|hr head|head of hr)\b/.test(title) ||
+    e === 'hr@team.zivicnexus.com'
+  ) {
+    roles.add('admin')
+    roles.add('manager')
+  } else if (/\b(manager|lead|head|hrbp|supervisor)\b/.test(title)) {
+    roles.add('manager')
+  }
+
+  return Array.from(roles)
+}
+
+async function syncUserRoles(userId: string, desiredRoles: string[]) {
+  const { data: currentRows } = await supabaseAdmin
+    .from('user_roles')
+    .select('role')
+    .eq('user_id', userId)
+
+  const existing = new Set((currentRows || []).map((r: { role: string }) => r.role))
+  for (const role of desiredRoles) {
+    if (!existing.has(role)) {
+      await supabaseAdmin.from('user_roles').insert({ user_id: userId, role: role as never })
+    }
+  }
+}
+
+async function findOrCreateSupabaseUser(params: {
+  email: string
+  fullName: string
+  avatarUrl?: string
+  jobTitle?: string
+  phone?: string
+}) {
+  const { email, fullName, avatarUrl, jobTitle, phone } = params
+  const desiredRoles = resolveRolesFromLark(email, jobTitle)
+
+  // 1. Check existing profile by email first (fast path + dynamic sync from Lark)
   const { data: existingProfile } = await supabaseAdmin
     .from('user_profiles')
     .select('id, is_active')
@@ -95,6 +170,16 @@ async function findOrCreateSupabaseUser(email: string, fullName: string, avatarU
     if (existingProfile.is_active === false) {
       throw new Error('Your staff account is inactive. Please contact HR.')
     }
+    await supabaseAdmin
+      .from('user_profiles')
+      .update({
+        full_name: fullName,
+        display_name: fullName,
+        ...(avatarUrl ? { avatar_url: avatarUrl } : {}),
+        ...(phone ? { phone } : {}),
+      })
+      .eq('id', existingProfile.id)
+    await syncUserRoles(existingProfile.id, desiredRoles)
     return existingProfile.id
   }
 
@@ -113,6 +198,7 @@ async function findOrCreateSupabaseUser(email: string, fullName: string, avatarU
       user_metadata: {
         full_name: fullName,
         avatar_url: avatarUrl ?? null,
+        job_title: jobTitle ?? null,
         provider: 'lark',
       },
     })
@@ -122,7 +208,7 @@ async function findOrCreateSupabaseUser(email: string, fullName: string, avatarU
     userId = created.user.id
   }
 
-  // 3. Ensure user_profiles row exists
+  // 3. Ensure user_profiles row exists and reflects latest Lark profile
   const { data: profileCheck } = await supabaseAdmin
     .from('user_profiles')
     .select('id')
@@ -136,12 +222,26 @@ async function findOrCreateSupabaseUser(email: string, fullName: string, avatarU
       full_name: fullName,
       display_name: fullName,
       avatar_url: avatarUrl ?? null,
+      phone: phone ?? null,
       is_active: true,
       is_email_verified: true,
     })
+  } else {
+    await supabaseAdmin
+      .from('user_profiles')
+      .update({
+        full_name: fullName,
+        display_name: fullName,
+        ...(avatarUrl ? { avatar_url: avatarUrl } : {}),
+        ...(phone ? { phone } : {}),
+      })
+      .eq('id', userId)
   }
 
-  // 4. Ensure standard leave balances exist for the current year
+  // 4. Sync roles dynamically based on Lark job title / email
+  await syncUserRoles(userId, desiredRoles)
+
+  // 5. Ensure standard leave balances exist for the current year
   const currentYear = new Date().getFullYear()
   const { data: balances } = await supabaseAdmin
     .from('leave_balances')
@@ -183,6 +283,7 @@ export async function GET(request: NextRequest) {
     const appAccessToken = await getLarkAppAccessToken()
     const userAccessToken = await exchangeCodeForUserAccessToken(appAccessToken, code)
     const larkUser = await fetchLarkUserInfo(userAccessToken)
+    const larkContact = await fetchLarkContactDetail(userAccessToken, larkUser.open_id)
 
     const email = (larkUser.enterprise_email || larkUser.email || '').trim().toLowerCase()
     if (!email) {
@@ -193,6 +294,8 @@ export async function GET(request: NextRequest) {
     }
 
     const fullName =
+      larkContact?.name ||
+      larkContact?.en_name ||
       larkUser.name ||
       larkUser.en_name ||
       email
@@ -201,7 +304,18 @@ export async function GET(request: NextRequest) {
         .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
         .join(' ')
 
-    const userId = await findOrCreateSupabaseUser(email, fullName, larkUser.avatar_url)
+    const avatarUrl =
+      larkContact?.avatar?.avatar_240 ||
+      larkContact?.avatar?.avatar_origin ||
+      larkUser.avatar_url
+
+    const userId = await findOrCreateSupabaseUser({
+      email,
+      fullName,
+      avatarUrl,
+      jobTitle: larkContact?.job_title,
+      phone: larkContact?.mobile,
+    })
 
     // Create a server-side Supabase session via one-time magiclink token_hash
     const { data: linkData, error: linkErr } = await supabaseAdmin.auth.admin.generateLink({
