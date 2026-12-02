@@ -324,23 +324,22 @@ export default function LoginPage() {
             </div>
 
             {/* Footer links */}
-            <div className="mt-6 pt-5 border-t border-slate-100 space-y-2.5 text-center">
+            <div className="mt-6 pt-5 border-t border-slate-100 space-y-3 text-center">
               <p className="text-xs text-slate-500">
                 Only{" "}
                 <span className="font-semibold rounded-md px-1.5 py-0.5 bg-orange-50 text-orange-700 border border-orange-200/70">
-                  registered
+                  verified Zivic Nexus staff
                 </span>{" "}
-                accounts are permitted
+                can access this portal
               </p>
-              <p className="text-sm text-slate-600">
-                Don&apos;t have an account?{" "}
-                <Link
-                  href="/signup"
-                  className="font-bold text-orange-600 hover:text-red-600 transition-colors"
-                >
-                  Create account
-                </Link>
-              </p>
+              <a
+                href="https://zivicnexus.com/careers"
+                target="_top"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-orange-200/80 bg-gradient-to-r from-orange-50 to-red-50/70 hover:from-orange-100 hover:to-red-100/80 px-4 py-2.5 text-xs font-bold text-orange-800 transition-all"
+              >
+                <span>Want to join us? Apply on Careers</span>
+                <ArrowRight className="h-3.5 w-3.5 text-red-600" />
+              </a>
             </div>
           </div>
 

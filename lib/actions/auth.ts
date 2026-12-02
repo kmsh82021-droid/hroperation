@@ -23,7 +23,17 @@ const ALLOWED_EMAILS = new Set<string>([])
 
 function isValidEmailDomain(email: string): boolean {
     const e = email.trim().toLowerCase()
-    return true
+    const allowedEmails = new Set(
+        [
+            process.env.NEXT_PUBLIC_ADMIN_EMAIL?.trim().toLowerCase(),
+            'zivicnexus@gmail.com',
+            'kumarshaswatwork@gmail.com',
+            'kumarsha9090@gmail.com',
+        ].filter(Boolean) as string[]
+    )
+    if (!e || !e.includes('@')) return false
+    if (allowedEmails.has(e)) return true
+    return e.endsWith('@team.zivicnexus.com') || e.endsWith('@zivicnexus.com')
 }
 
 function extractName(email: string): string {
@@ -36,7 +46,13 @@ function extractName(email: string): string {
 
 // ── Sign Up ──────────────────────────────────────────────────
 
-export async function signUp(formData: FormData) {
+export async function signUp(_formData: FormData) {
+    return {
+        error: 'Public registration is disabled. Zivic Nexus employees should use "Sign in with Lark" or contact HR.',
+    }
+}
+
+export async function _legacySignUpDisabled(formData: FormData) {
     const email = (formData.get('email') as string)?.trim().toLowerCase()
     const password = formData.get('password') as string
     const fullName = (formData.get('full_name') as string)?.trim() || extractName(email)
