@@ -5,7 +5,20 @@ import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Eye, EyeOff, Loader2, AlertCircle, ArrowRight } from "lucide-react"
+import {
+  Eye,
+  EyeOff,
+  Loader2,
+  AlertCircle,
+  ArrowRight,
+  Mail,
+  Lock,
+  MonitorSmartphone,
+  ShieldCheck,
+  Clock,
+  CalendarCheck2,
+  Users,
+} from "lucide-react"
 import { signIn } from "@/lib/actions/auth"
 import { beginSso } from "@/lib/actions/sso"
 
@@ -45,84 +58,148 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="fixed inset-0 flex">
-
-      {/* ── Left brand panel ──────────────────────────────── */}
-      <div 
-        className="hidden lg:flex lg:w-[60%] relative flex-col overflow-hidden items-center justify-center bg-black bg-cover bg-center"
-        style={{ backgroundImage: "url('https://images.pexels.com/photos/3747446/pexels-photo-3747446.jpeg?auto=compress&cs=tinysrgb&w=1920')" }}
+    <div className="fixed inset-0 flex bg-white text-slate-900 overflow-hidden">
+      {/* ── Left Elite Brand Panel (Desktop) ─────────────────── */}
+      <div
+        className="hidden lg:flex lg:w-[56%] relative flex-col justify-between overflow-hidden bg-[#0a0a0c] p-12 bg-cover bg-center"
+        style={{
+          backgroundImage:
+            "url('https://images.pexels.com/photos/3747446/pexels-photo-3747446.jpeg?auto=compress&cs=tinysrgb&w=1920')",
+        }}
       >
-        
-        {/* Dark cinematic gradient overlay */}
-        <div className="absolute inset-0 bg-gradient-to-br from-black/95 via-black/80 to-[#f59e0b]/10 z-0 backdrop-blur-[2px]" />
+        {/* Cinematic dark red-orange gradient overlay */}
+        <div
+          className="absolute inset-0 z-0"
+          style={{
+            background:
+              "linear-gradient(135deg, rgba(10,10,12,0.95) 0%, rgba(20,10,10,0.88) 55%, rgba(154,32,12,0.52) 100%)",
+          }}
+        />
 
-        {/* Elite glowing orb in background to make logo pop */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] rounded-full blur-[140px] opacity-40 pointer-events-none z-0" style={{ background: 'radial-gradient(circle, #f59e0b 0%, transparent 70%)' }} />
+        {/* Ambient red-orange glow orbs */}
+        <div
+          className="pointer-events-none absolute -top-24 -left-24 h-[460px] w-[460px] rounded-full opacity-35 blur-[130px] z-0"
+          style={{ background: "radial-gradient(circle, #dc2626 0%, transparent 70%)" }}
+        />
+        <div
+          className="pointer-events-none absolute -bottom-32 -right-16 h-[520px] w-[520px] rounded-full opacity-30 blur-[140px] z-0"
+          style={{ background: "radial-gradient(circle, #f97316 0%, transparent 70%)" }}
+        />
 
-        {/* Content */}
-        <div className="relative z-10 flex flex-col items-center justify-center w-full max-w-3xl px-12 text-center">
-          
-          {/* MASSIVE Zivic Nexus Text Logo */}
-          <img 
-            src="/zivicnexustext.png" 
-            alt="Zivic Nexus" 
-            className="w-[600px] max-w-full mb-12 object-contain drop-shadow-2xl" 
+        {/* Subtle architectural grid */}
+        <div
+          className="pointer-events-none absolute inset-0 z-0 opacity-[0.06]"
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, #ffffff 1px, transparent 1px), linear-gradient(to bottom, #ffffff 1px, transparent 1px)",
+            backgroundSize: "48px 48px",
+          }}
+        />
+
+        {/* Top status badge */}
+        <div className="relative z-10 flex items-center justify-between">
+          <div className="inline-flex items-center gap-2.5 rounded-full border border-orange-500/30 bg-white/[0.06] px-4 py-1.5 backdrop-blur-md">
+            <span className="h-2 w-2 rounded-full bg-orange-500 shadow-[0_0_10px_#f97316]" />
+            <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-orange-200">
+              Zivic Nexus Workspace
+            </span>
+          </div>
+          <span className="text-xs font-medium text-white/40 tracking-wider uppercase">
+            HR &amp; Interns Portal
+          </span>
+        </div>
+
+        {/* Center hero brand showcase */}
+        <div className="relative z-10 my-auto flex flex-col items-center text-center px-6">
+          <img
+            src="/zivicnexustext.png"
+            alt="Zivic Nexus"
+            className="w-[460px] max-w-full h-auto object-contain mb-8 drop-shadow-[0_12px_36px_rgba(234,88,12,0.35)]"
           />
-          
-          <p className="text-[13px] font-bold tracking-[0.4em] uppercase text-white/50 mb-5">
-            Unified Staff Portal
+
+          <div className="h-[3px] w-20 rounded-full bg-gradient-to-r from-red-600 via-orange-500 to-amber-400 mb-6" />
+
+          <h1 className="text-xl font-semibold tracking-[0.28em] uppercase text-white/90 mb-3">
+            Unified Staff &amp; Interns Portal
+          </h1>
+          <p className="max-w-md text-sm leading-relaxed text-white/60 mb-10">
+            Centralized operations hub for Zivic Nexus employees and interns — attendance, leave approvals, team directory, and onboarding.
           </p>
-          <div className="h-px w-16 bg-white/20 mb-6 mx-auto" />
-          <p className="text-[11px] font-bold text-[#f59e0b]/90 tracking-[0.25em] uppercase drop-shadow-md">
-            Attendance &middot; Leaves &middot; Payroll
-          </p>
+
+          {/* Feature highlights */}
+          <div className="grid grid-cols-3 gap-3 w-full max-w-lg">
+            <div className="rounded-xl border border-white/10 bg-white/[0.05] px-3.5 py-3 backdrop-blur-md text-left">
+              <Clock className="h-4 w-4 text-orange-400 mb-2" />
+              <p className="text-xs font-semibold text-white">Attendance</p>
+              <p className="text-[11px] text-white/50 mt-0.5">Live clock-in &amp; kiosk</p>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-white/[0.05] px-3.5 py-3 backdrop-blur-md text-left">
+              <CalendarCheck2 className="h-4 w-4 text-orange-400 mb-2" />
+              <p className="text-xs font-semibold text-white">Leaves &amp; HR</p>
+              <p className="text-[11px] text-white/50 mt-0.5">Instant approvals</p>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-white/[0.05] px-3.5 py-3 backdrop-blur-md text-left">
+              <Users className="h-4 w-4 text-orange-400 mb-2" />
+              <p className="text-xs font-semibold text-white">Team &amp; Interns</p>
+              <p className="text-[11px] text-white/50 mt-0.5">Verified org access</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom brand footnote */}
+        <div className="relative z-10 flex items-center justify-between text-xs text-white/40 border-t border-white/10 pt-5">
+          <span>Protected by Role-Based Access Control</span>
+          <span className="text-orange-400/80 font-medium">zivicnexus.com</span>
         </div>
       </div>
 
-      {/* ── Right form panel ──────────────────────────────── */}
-      <div className="flex-1 flex flex-col overflow-y-auto" style={{ borderLeft: '4px solid #f59e0b' }}>
+      {/* ── Right Form Panel (Mobile + Desktop) ──────────────── */}
+      <div className="relative flex-1 flex flex-col overflow-y-auto bg-gradient-to-br from-white via-[#fffaf7] to-orange-50/40 lg:border-l lg:border-orange-200/70">
+        {/* Top red-orange accent ribbon on mobile */}
+        <div className="lg:hidden h-1.5 w-full shrink-0 bg-gradient-to-r from-red-600 via-orange-500 to-amber-500" />
 
-        {/* Mobile: fashion image behind form */}
-        <div
-          className="lg:hidden fixed inset-0 bg-cover bg-center"
-          style={{
-            backgroundImage: "url('https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=800&q=80')",
-            zIndex: -2
-          }}
-        />
-        <div className="lg:hidden fixed inset-0" style={{ background: 'rgba(15,22,35,0.82)', zIndex: -1 }} />
-
-        <div className="flex-1 flex flex-col items-center justify-center px-6 py-12 bg-[#f8fafc] lg:bg-[#f8fafc]">
-
-          {/* Mobile: logo above card */}
-          <div className="lg:hidden mb-8 text-center">
+        <div className="flex-1 flex flex-col items-center justify-center px-5 py-8 sm:px-8 sm:py-12">
+          {/* Mobile brand header — large, crisp & readable */}
+          <div className="lg:hidden mb-6 flex flex-col items-center text-center w-full max-w-sm">
             <img
               src="/zivicnexustext.png"
-              alt="Zivic Nexus Staff Portal"
-              className="h-12 mx-auto"
+              alt="Zivic Nexus"
+              className="w-[230px] sm:w-[270px] max-w-[82%] h-auto object-contain mb-3 drop-shadow-sm"
             />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.2em] text-orange-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-red-600" />
+              Staff &amp; Interns Portal
+            </span>
           </div>
 
-          <div className="w-full max-w-sm">
-
+          {/* Elevated crisp white login card */}
+          <div className="w-full max-w-[400px] rounded-2xl border border-slate-200/80 bg-white p-6 sm:p-8 shadow-[0_20px_50px_-15px_rgba(15,23,42,0.08)]">
             {/* Heading */}
-            <div className="mb-8">
-              <h2 className="text-3xl font-black" style={{ color: '#000000' }}>Welcome back</h2>
-              <p className="text-sm mt-1" style={{ color: '#64748b' }}>
+            <div className="mb-6">
+              <div className="hidden lg:inline-flex items-center gap-1.5 rounded-full border border-orange-200/80 bg-orange-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-orange-700 mb-3">
+                <ShieldCheck className="h-3 w-3 text-red-600" />
+                Employee Sign In
+              </div>
+              <h2 className="text-2xl sm:text-[26px] font-extrabold tracking-tight text-slate-900">
+                Welcome back
+              </h2>
+              <p className="text-sm text-slate-500 mt-1">
                 Sign in to your Zivic Nexus Staff Portal account
               </p>
             </div>
 
             {/* Error banner */}
             {error && (
-              <div className="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3 mb-5">
-                <AlertCircle className="h-5 w-5 shrink-0 text-destructive mt-0.5" />
+              <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50/80 p-3.5 mb-5">
+                <AlertCircle className="h-5 w-5 shrink-0 text-red-600 mt-0.5" />
                 <div>
-                  <p className="text-sm font-medium text-destructive">{error}</p>
+                  <p className="text-sm font-medium text-red-700">{error}</p>
                   {hint && (
-                    <p className="text-xs text-destructive/80 mt-0.5">
+                    <p className="text-xs text-red-600/80 mt-0.5">
                       {hint}{" "}
-                      <Link href="/verify-email" className="underline">Resend link</Link>
+                      <Link href="/verify-email" className="font-semibold underline">
+                        Resend link
+                      </Link>
                     </p>
                   )}
                 </div>
@@ -130,41 +207,53 @@ export default function LoginPage() {
             )}
 
             {/* Form */}
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="email" className="text-sm font-semibold" style={{ color: '#374151' }}>Work email</Label>
-                <Input
-                  id="email"
-                  name="email"
-                  type="email"
-                  placeholder="employee@email.com"
-                  className="h-11 rounded-xl border-[1.5px] focus:border-amber-400 bg-white"
-                  required
-                  autoComplete="email"
-                />
+                <Label htmlFor="email" className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                  Work email
+                </Label>
+                <div className="relative">
+                  <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                  <Input
+                    id="email"
+                    name="email"
+                    type="email"
+                    placeholder="name@team.zivicnexus.com"
+                    className="h-11 rounded-xl border border-slate-200 !bg-white pl-10 pr-3.5 text-sm font-medium !text-slate-900 placeholder:!text-slate-400 shadow-xs transition-all hover:border-slate-300 focus-visible:!border-orange-500 focus-visible:!ring-4 focus-visible:!ring-orange-500/15"
+                    required
+                    autoComplete="email"
+                  />
+                </div>
               </div>
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <Label htmlFor="password" className="text-sm font-semibold" style={{ color: '#374151' }}>Password</Label>
-                  <Link href="/forgot-password" className="text-xs font-semibold transition-opacity hover:opacity-75" style={{ color: '#f59e0b' }}>
+                  <Label htmlFor="password" className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Password
+                  </Label>
+                  <Link
+                    href="/forgot-password"
+                    className="text-xs font-semibold text-orange-600 hover:text-red-600 transition-colors"
+                  >
                     Forgot password?
                   </Link>
                 </div>
                 <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                   <Input
                     id="password"
                     name="password"
                     type={showPassword ? "text" : "password"}
                     placeholder="Enter your password"
-                    className="h-11 rounded-xl border-[1.5px] focus:border-amber-400 pr-10 bg-white"
+                    className="h-11 rounded-xl border border-slate-200 !bg-white pl-10 pr-10 text-sm font-medium !text-slate-900 placeholder:!text-slate-400 shadow-xs transition-all hover:border-slate-300 focus-visible:!border-orange-500 focus-visible:!ring-4 focus-visible:!ring-orange-500/15"
                     required
                     autoComplete="current-password"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-orange-600 transition-colors"
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -173,56 +262,71 @@ export default function LoginPage() {
 
               <Button
                 type="submit"
-                className="w-full h-11 rounded-xl font-bold gap-2 text-white"
-                style={{ background: '#000000' }}
+                className="mt-2 w-full h-11 rounded-xl font-semibold gap-2 text-white border-0 bg-gradient-to-r from-red-600 via-orange-600 to-orange-500 hover:from-red-700 hover:via-orange-700 hover:to-orange-600 shadow-[0_10px_24px_-6px_rgba(234,88,12,0.55)] transition-all cursor-pointer"
                 disabled={isPending}
               >
-                {isPending
-                  ? <><Loader2 className="h-4 w-4 animate-spin" /> Signing in…</>
-                  : <><span>Sign in</span><ArrowRight className="h-4 w-4" /></>
-                }
+                {isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" /> Signing in…
+                  </>
+                ) : (
+                  <>
+                    <span>Sign in</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
               </Button>
             </form>
 
-            {/* Kiosk */}
+            {/* Secondary Kiosk action */}
             <div className="mt-3">
-              <Button variant="outline" type="button" className="w-full h-11 rounded-xl border-[1.5px] font-semibold" asChild>
-                <Link href="/kiosk">Open Kiosk View</Link>
+              <Button
+                variant="outline"
+                type="button"
+                className="w-full h-11 rounded-xl border border-slate-200 !bg-white hover:!bg-orange-50/70 hover:border-orange-300 !text-slate-700 hover:!text-orange-700 font-semibold gap-2 transition-all"
+                asChild
+              >
+                <Link href="/kiosk">
+                  <MonitorSmartphone className="h-4 w-4 text-orange-600" />
+                  <span>Open Kiosk View</span>
+                </Link>
               </Button>
             </div>
 
             {/* Footer links */}
-            <div className="mt-8 pt-6 border-t space-y-3 text-center">
-              <p className="text-xs" style={{ color: '#94a3b8' }}>
+            <div className="mt-6 pt-5 border-t border-slate-100 space-y-2.5 text-center">
+              <p className="text-xs text-slate-500">
                 Only{" "}
-                <span className="font-semibold rounded px-1 py-0.5" style={{ background: '#fef3c7', color: '#92400e' }}>
+                <span className="font-semibold rounded-md px-1.5 py-0.5 bg-orange-50 text-orange-700 border border-orange-200/70">
                   registered
                 </span>{" "}
                 accounts are permitted
               </p>
-              <p className="text-sm" style={{ color: '#64748b' }}>
+              <p className="text-sm text-slate-600">
                 Don&apos;t have an account?{" "}
-                <Link href="/signup" className="font-bold hover:opacity-75 transition-opacity" style={{ color: '#f59e0b' }}>
+                <Link
+                  href="/signup"
+                  className="font-bold text-orange-600 hover:text-red-600 transition-colors"
+                >
                   Create account
                 </Link>
               </p>
             </div>
           </div>
-        </div>
 
-        {/* Footer */}
-        <p className="text-center text-xs pb-6 bg-[#f8fafc]" style={{ color: '#94a3b8' }}>
-          Designed and developed by{" "}
-          <a
-            href="https://zivicnexus.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium underline underline-offset-4 hover:opacity-75 transition-colors"
-            style={{ color: '#000000' }}
-          >
-            Zivic Nexus
-          </a>
-        </p>
+          {/* Footer credit */}
+          <p className="mt-6 text-center text-xs text-slate-400">
+            Designed and developed by{" "}
+            <a
+              href="https://zivicnexus.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-slate-700 hover:text-orange-600 underline underline-offset-4 transition-colors"
+            >
+              Zivic Nexus
+            </a>
+          </p>
+        </div>
       </div>
     </div>
   )
