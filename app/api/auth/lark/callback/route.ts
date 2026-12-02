@@ -232,20 +232,9 @@ export async function GET(request: NextRequest) {
       entityId: userId,
     })
 
-    const rawReturnTo = request.cookies.get('lark_oauth_return_to')?.value
-    let redirectTarget = `${origin}/`
-    if (rawReturnTo) {
-      try {
-        const parsed = new URL(rawReturnTo)
-        if (
-          (parsed.origin === 'https://zivicnexus.com' ||
-            parsed.origin === 'https://www.zivicnexus.com') &&
-          parsed.pathname.startsWith('/company')
-        ) {
-          redirectTarget = `${parsed.origin}${parsed.pathname}`
-        }
-      } catch {}
-    }
+    const redirectTarget = state.endsWith('.zn')
+      ? 'https://zivicnexus.com/company'
+      : `${origin}/`
 
     const response = NextResponse.redirect(redirectTarget)
     response.cookies.delete('lark_oauth_state')

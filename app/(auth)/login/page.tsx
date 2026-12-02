@@ -24,6 +24,7 @@ import { beginSso } from "@/lib/actions/sso"
 
 export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
+  const [showEmailForm, setShowEmailForm] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [hint, setHint] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
@@ -222,100 +223,25 @@ export default function LoginPage() {
               </div>
             )}
 
-            {/* Form */}
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="email" className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-                  Work email
-                </Label>
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                  <Input
-                    id="email"
-                    name="email"
-                    type="email"
-                    placeholder="name@team.zivicnexus.com"
-                    className="h-11 rounded-xl border border-slate-200 !bg-white pl-10 pr-3.5 text-sm font-medium !text-slate-900 placeholder:!text-slate-400 shadow-xs transition-all hover:border-slate-300 focus-visible:!border-orange-500 focus-visible:!ring-4 focus-visible:!ring-orange-500/15"
-                    required
-                    autoComplete="email"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="password" className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-                    Password
-                  </Label>
-                  <Link
-                    href="/forgot-password"
-                    className="text-xs font-semibold text-orange-600 hover:text-red-600 transition-colors"
-                  >
-                    Forgot password?
-                  </Link>
-                </div>
-                <div className="relative">
-                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                  <Input
-                    id="password"
-                    name="password"
-                    type={showPassword ? "text" : "password"}
-                    placeholder="Enter your password"
-                    className="h-11 rounded-xl border border-slate-200 !bg-white pl-10 pr-10 text-sm font-medium !text-slate-900 placeholder:!text-slate-400 shadow-xs transition-all hover:border-slate-300 focus-visible:!border-orange-500 focus-visible:!ring-4 focus-visible:!ring-orange-500/15"
-                    required
-                    autoComplete="current-password"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-orange-600 transition-colors"
-                  >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <Button
-                type="submit"
-                className="mt-2 w-full h-11 rounded-xl font-semibold gap-2 text-white border-0 bg-gradient-to-r from-red-600 via-orange-600 to-orange-500 hover:from-red-700 hover:via-orange-700 hover:to-orange-600 shadow-[0_10px_24px_-6px_rgba(234,88,12,0.55)] transition-all cursor-pointer"
-                disabled={isPending}
-              >
-                {isPending ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" /> Signing in…
-                  </>
-                ) : (
-                  <>
-                    <span>Sign in</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </>
-                )}
-              </Button>
-            </form>
-
-            {/* Secondary Kiosk & Lark SSO actions */}
-            <div className="my-4 flex items-center gap-3">
-              <div className="h-px flex-1 bg-slate-200" />
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Or continue with
-              </span>
-              <div className="h-px flex-1 bg-slate-200" />
-            </div>
-
-            <div className="space-y-2.5">
+            {/* Primary 1-Click Lark SSO CTA */}
+            <div className="space-y-3">
               <a
                 href={larkAuthHref}
                 target="_top"
-                className="flex w-full h-11 items-center justify-center gap-2.5 rounded-xl border border-orange-200 bg-orange-50/70 hover:bg-orange-100/80 hover:border-orange-300 text-sm font-bold text-orange-800 transition-all shadow-xs"
+                className="flex w-full h-12 items-center justify-center gap-2.5 rounded-xl font-bold text-sm text-white border-0 bg-gradient-to-r from-red-600 via-orange-600 to-orange-500 hover:from-red-700 hover:via-orange-700 hover:to-orange-600 shadow-[0_10px_24px_-6px_rgba(234,88,12,0.55)] transition-all"
               >
-                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none">
+                <svg className="h-4 w-4 shrink-0 rounded-sm bg-white p-0.5" viewBox="0 0 24 24" fill="none">
                   <path d="M4.5 5.5L13.2 2.5L20 9.3L14.5 13.8L4.5 5.5Z" fill="#00D6B9" />
                   <path d="M4.5 5.5L14.5 13.8L11.2 21.5L4.5 14.8V5.5Z" fill="#3370FF" />
                   <path d="M14.5 13.8L20 9.3V15.5L11.2 21.5L14.5 13.8Z" fill="#133C9A" />
                 </svg>
                 <span>Sign in with Lark</span>
+                <ArrowRight className="h-4 w-4" />
               </a>
+
+              <p className="text-center text-[11px] text-slate-500">
+                Use your <span className="font-semibold text-slate-700">@team.zivicnexus.com</span> Lark email &amp; password
+              </p>
 
               <Button
                 variant="outline"
@@ -328,6 +254,90 @@ export default function LoginPage() {
                   <span>Open Kiosk View</span>
                 </Link>
               </Button>
+            </div>
+
+            {/* Collapsible Admin / Direct Email Password Login */}
+            <div className="mt-5">
+              <button
+                type="button"
+                onClick={() => setShowEmailForm((prev) => !prev)}
+                className="w-full flex items-center justify-center gap-2 text-xs font-semibold text-slate-500 hover:text-orange-600 transition-colors cursor-pointer py-1"
+              >
+                <span>{showEmailForm ? "Hide admin email login" : "Admin / direct email login"}</span>
+              </button>
+
+              {showEmailForm && (
+                <form onSubmit={handleSubmit} className="mt-4 pt-4 border-t border-slate-100 space-y-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="email" className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                      Work email
+                    </Label>
+                    <div className="relative">
+                      <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                      <Input
+                        id="email"
+                        name="email"
+                        type="email"
+                        placeholder="admin@zivicnexus.com"
+                        className="h-11 rounded-xl border border-slate-200 !bg-white pl-10 pr-3.5 text-sm font-medium !text-slate-900 placeholder:!text-slate-400 shadow-xs transition-all hover:border-slate-300 focus-visible:!border-orange-500 focus-visible:!ring-4 focus-visible:!ring-orange-500/15"
+                        required
+                        autoComplete="email"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <Label htmlFor="password" className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                        Password
+                      </Label>
+                      <Link
+                        href="/forgot-password"
+                        className="text-xs font-semibold text-orange-600 hover:text-red-600 transition-colors"
+                      >
+                        Forgot password?
+                      </Link>
+                    </div>
+                    <div className="relative">
+                      <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                      <Input
+                        id="password"
+                        name="password"
+                        type={showPassword ? "text" : "password"}
+                        placeholder="Enter your password"
+                        className="h-11 rounded-xl border border-slate-200 !bg-white pl-10 pr-10 text-sm font-medium !text-slate-900 placeholder:!text-slate-400 shadow-xs transition-all hover:border-slate-300 focus-visible:!border-orange-500 focus-visible:!ring-4 focus-visible:!ring-orange-500/15"
+                        required
+                        autoComplete="current-password"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-orange-600 transition-colors"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <Button
+                    type="submit"
+                    className="w-full h-11 rounded-xl font-semibold gap-2 text-white bg-slate-900 hover:bg-slate-800 transition-all cursor-pointer"
+                    disabled={isPending}
+                  >
+                    {isPending ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" /> Signing in…
+                      </>
+                    ) : (
+                      <>
+                        <span>Sign in with Email</span>
+                        <ArrowRight className="h-4 w-4" />
+                      </>
+                    )}
+                  </Button>
+                </form>
+              )}
             </div>
 
             {/* Footer links */}

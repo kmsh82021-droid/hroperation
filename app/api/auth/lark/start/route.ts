@@ -6,15 +6,14 @@ const ALLOWED_RETURN_ORIGINS = new Set([
   'https://www.zivicnexus.com',
 ])
 
-function sanitizeReturnTo(raw: string | null): string | null {
-  if (!raw) return null
+function isZivicNexusReturn(raw: string | null): boolean {
+  if (!raw) return false
   try {
     const parsed = new URL(raw)
-    if (ALLOWED_RETURN_ORIGINS.has(parsed.origin) && parsed.pathname.startsWith('/company')) {
-      return `${parsed.origin}${parsed.pathname}`
-    }
-  } catch {}
-  return null
+    return ALLOWED_RETURN_ORIGINS.has(parsed.origin) && parsed.pathname.startsWith('/company')
+  } catch {
+    return false
+  }
 }
 
 export async function GET(request: NextRequest) {
@@ -29,8 +28,9 @@ export async function GET(request: NextRequest) {
 
   const origin = reqUrl.origin
   const redirectUri = `${origin}/api/auth/lark/callback`
-  const state = randomBytes(24).toString('hex')
-  const safeReturnTo = sanitizeReturnTo(reqUrl.searchParams.get('returnTo'))
+  const nonce = randomBytes(24).toString('hex')
+  const returnToZivic = isZivicNexusReturn(reqUrl.searchParams.get('returnTo'))
+  const state = returnToZivic ? `${nonce}.zn` : nonce
 
   const authorizeUrl = new URL('https://open.larksuite.com/open-apis/authen/v1/authorize')
   authorizeUrl.searchParams.set('app_id', appId)
@@ -47,18 +47,6 @@ export async function GET(request: NextRequest) {
     path: '/',
     maxAge: 600,
   })
-
-  if (safeReturnTo) {
-    response.cookies.set('lark_oauth_return_to', safeReturnTo, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: isHttps,
-      path: '/',
-      maxAge: 600,
-    })
-  } else {
-    response.cookies.delete('lark_oauth_return_to')
-  }
 
   return response
 }
