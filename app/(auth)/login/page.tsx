@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useEffect, useState, useTransition } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -27,6 +27,15 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [hint, setHint] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const params = new URLSearchParams(window.location.search)
+    const oauthError = params.get("error")
+    if (oauthError) {
+      setError(oauthError)
+    }
+  }, [])
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -278,8 +287,29 @@ export default function LoginPage() {
               </Button>
             </form>
 
-            {/* Secondary Kiosk action */}
-            <div className="mt-3">
+            {/* Secondary Kiosk & Lark SSO actions */}
+            <div className="my-4 flex items-center gap-3">
+              <div className="h-px flex-1 bg-slate-200" />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Or continue with
+              </span>
+              <div className="h-px flex-1 bg-slate-200" />
+            </div>
+
+            <div className="space-y-2.5">
+              <a
+                href="/api/auth/lark/start"
+                target="_top"
+                className="flex w-full h-11 items-center justify-center gap-2.5 rounded-xl border border-orange-200 bg-orange-50/70 hover:bg-orange-100/80 hover:border-orange-300 text-sm font-bold text-orange-800 transition-all shadow-xs"
+              >
+                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none">
+                  <path d="M4.5 5.5L13.2 2.5L20 9.3L14.5 13.8L4.5 5.5Z" fill="#00D6B9" />
+                  <path d="M4.5 5.5L14.5 13.8L11.2 21.5L4.5 14.8V5.5Z" fill="#3370FF" />
+                  <path d="M14.5 13.8L20 9.3V15.5L11.2 21.5L14.5 13.8Z" fill="#133C9A" />
+                </svg>
+                <span>Sign in with Lark</span>
+              </a>
+
               <Button
                 variant="outline"
                 type="button"
