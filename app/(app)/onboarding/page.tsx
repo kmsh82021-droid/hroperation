@@ -16,6 +16,7 @@ import {
   ExternalLink,
 } from "lucide-react"
 import { captureFaceFromVideo, loadFaceApiModels } from "@/lib/face-id"
+import { GeofenceMap } from "@/components/shared/geofence-map"
 import { toast } from "sonner"
 
 interface OnboardingRecord {
@@ -447,13 +448,12 @@ export default function OnboardingPage() {
               <p className="text-xs text-emerald-400 pt-1">
                 Allowed Clock-In Radius: {existing.allowed_radius_m} meters
               </p>
-              <div className="overflow-hidden rounded-xl border border-border mt-3">
-                <iframe
-                  title="Locked Work Location Map"
-                  src={`https://maps.google.com/maps?q=${existing.work_lat},${existing.work_lng}&z=16&output=embed`}
-                  className="h-40 w-full border-0"
-                  loading="lazy"
-                  referrerPolicy="no-referrer-when-downgrade"
+              <div className="mt-3">
+                <GeofenceMap
+                  workLat={existing.work_lat}
+                  workLng={existing.work_lng}
+                  radiusM={existing.allowed_radius_m}
+                  heightClass="h-44"
                 />
               </div>
             </div>
@@ -572,18 +572,17 @@ export default function OnboardingPage() {
                   </a>
                 </div>
 
-                {/* Live Embedded Google Map Pin Preview (₹0 — no API key needed) */}
-                <div className="overflow-hidden rounded-xl border border-border bg-muted/30">
-                  <iframe
-                    title="Registered Work Location Map Preview"
-                    src={`https://maps.google.com/maps?q=${workLat},${workLng}&z=16&output=embed`}
-                    className="h-56 w-full border-0"
-                    loading="lazy"
-                    referrerPolicy="no-referrer-when-downgrade"
-                  />
-                </div>
+                {/* Live Circular 500m Geofence Map Preview (₹0 — Leaflet + OpenStreetMap) */}
+                <GeofenceMap
+                  workLat={workLat}
+                  workLng={workLng}
+                  radiusM={500}
+                  liveLat={workLat}
+                  liveLng={workLng}
+                  heightClass="h-56"
+                />
                 <p className="text-[11px] text-muted-foreground">
-                  Confirm that the red pin on Google Maps matches your work location. Daily Clock-In will only work within <strong>500 meters</strong> of this pin.
+                  The green circle shows your exact <strong>500-meter</strong> allowed Clock-In boundary. Daily Clock-In will turn <strong>GREEN</strong> inside this circle and <strong>RED</strong> outside.
                 </p>
               </div>
             )}

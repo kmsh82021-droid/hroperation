@@ -12,6 +12,7 @@ import Link from "next/link"
 import { createClient } from "@/lib/supabase/client"
 import { toggleWfh, submitEarlyLeave, logRunningLate, checkWfhClockInBlock } from "@/lib/actions/attendance"
 import { captureFaceFromVideo, loadFaceApiModels } from "@/lib/face-id"
+import { GeofenceMap } from "@/components/shared/geofence-map"
 
 type AttendanceRecord = {
     id: string
@@ -55,6 +56,7 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
     const verifyVideoRef = useRef<HTMLVideoElement | null>(null)
     const verifyStreamRef = useRef<MediaStream | null>(null)
     const [showVerifyModal, setShowVerifyModal] = useState(false)
+    const [registeredWorkZone, setRegisteredWorkZone] = useState<{ lat: number; lng: number; radiusM: number } | null>(null)
     const [verifyLoc, setVerifyLoc] = useState<{ lat: number; lng: number; accuracy: number } | null>(null)
     const [verifyLocError, setVerifyLocError] = useState<string | null>(null)
     const [verifyCamError, setVerifyCamError] = useState<string | null>(null)
@@ -100,8 +102,20 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
             setVerifyCamError(null)
             setShowVerifyModal(true)
 
-            // 1. Pre-warm Face ID AI models
+            // 1. Pre-warm Face ID AI models & fetch registered work zone for circular map preview
             loadFaceApiModels().catch(() => {})
+            fetch("/api/onboarding", { cache: "no-store" })
+                .then(r => (r.ok ? r.json() : null))
+                .then(d => {
+                    if (d?.profile?.work_lat != null && d?.profile?.work_lng != null) {
+                        setRegisteredWorkZone({
+                            lat: Number(d.profile.work_lat),
+                            lng: Number(d.profile.work_lng),
+                            radiusM: Number(d.profile.allowed_radius_m) || 500,
+                        })
+                    }
+                })
+                .catch(() => {})
 
             // 2. Capture live GPS
             if (!navigator.geolocation) {
@@ -606,8 +620,8 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
 
             {/* Face ID + Work Location Verification Modal */}
             {showVerifyModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-                    <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-2xl space-y-4">
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm overflow-y-auto">
+                    <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-5 shadow-2xl space-y-4 my-auto">
                         <div className="flex items-center justify-between">
                             <div className="flex items-center gap-2">
                                 <ShieldCheck className="h-5 w-5 text-orange-500" />
@@ -626,21 +640,32 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
                             Attendance is marked only when your live GPS matches your registered work address (within 500m) and your live photo matches your Face ID.
                         </p>
 
-                        {/* GPS Status */}
-                        <div className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center gap-2 ${
-                            verifyLoc
-                                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400"
-                                : verifyLocError
-                                ? "border-red-500/35 bg-red-500/10 text-red-400"
-                                : "border-border bg-muted/40 text-muted-foreground"
-                        }`}>
-                            {verifyLoc ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <MapPin className="h-4 w-4 shrink-0" />}
-                            <span>
-                                {verifyLoc
-                                    ? `GPS Ready (${verifyLoc.lat.toFixed(4)}, ${verifyLoc.lng.toFixed(4)} ±${verifyLoc.accuracy}m)`
-                                    : verifyLocError || "Reading your live GPS location..."}
-                            </span>
-                        </div>
+                        {/* Live Circular Geofence Map with Green / Red Light */}
+                        {registeredWorkZone ? (
+                            <GeofenceMap
+                                workLat={registeredWorkZone.lat}
+                                workLng={registeredWorkZone.lng}
+                                radiusM={registeredWorkZone.radiusM}
+                                liveLat={verifyLoc?.lat ?? null}
+                                liveLng={verifyLoc?.lng ?? null}
+                                heightClass="h-44"
+                            />
+                        ) : (
+                            <div className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center gap-2 ${
+                                verifyLoc
+                                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400"
+                                    : verifyLocError
+                                    ? "border-red-500/35 bg-red-500/10 text-red-400"
+                                    : "border-border bg-muted/40 text-muted-foreground"
+                            }`}>
+                                {verifyLoc ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <MapPin className="h-4 w-4 shrink-0" />}
+                                <span>
+                                    {verifyLoc
+                                        ? `GPS Ready (${verifyLoc.lat.toFixed(4)}, ${verifyLoc.lng.toFixed(4)} ±${verifyLoc.accuracy}m)`
+                                        : verifyLocError || "Reading your live GPS location..."}
+                                </span>
+                            </div>
+                        )}
 
                         {/* Live Camera Feed */}
                         {verifyCamError ? (
