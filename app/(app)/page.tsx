@@ -36,8 +36,8 @@ export default async function DashboardPage() {
 
   // Fetch user profile + roles + schedule in parallel
   const [{ data: profile }, { data: rolesData }, userSchedule] = await Promise.all([
-    supabase.from("user_profiles").select("full_name, display_name").eq("id", user.id).single(),
-    supabase.from("user_roles").select("role").eq("user_id", user.id),
+    supabaseAdmin.from("user_profiles").select("full_name, display_name").eq("id", user.id).maybeSingle(),
+    supabaseAdmin.from("user_roles").select("role").eq("user_id", user.id),
     getWorkSchedule(user.id),
   ])
 
@@ -47,7 +47,12 @@ export default async function DashboardPage() {
   const isReception = roles.includes("reception")
 
   const displayName =
-    profile?.display_name || profile?.full_name || user.email?.split("@")[0] || "User"
+    profile?.display_name ||
+    profile?.full_name ||
+    (user.user_metadata?.full_name as string | undefined) ||
+    (user.user_metadata?.name as string | undefined) ||
+    user.email?.split("@")[0] ||
+    "User"
 
   // Find all users for whom this person is a designated approver (any priority)
   const { data: myApproverRows } = await supabase

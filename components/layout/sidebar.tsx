@@ -10,7 +10,7 @@ import {
   Monitor, Tablet, ClipboardList, ChevronLeft, ChevronRight, ShieldAlert, Contact,
   FileText, Bell, BarChart2, Server, LogOut, HelpCircle, TableProperties,
   Receipt, Megaphone, Building2, BarChart3, Pin, Ticket, Heart,
-  KeyRound, CalendarClock, ScrollText, Briefcase, CheckSquare, Trophy,
+  KeyRound, CalendarClock, ScrollText, Briefcase, CheckSquare, Trophy, Network,
 } from "lucide-react"
 import { useState } from "react"
 
@@ -48,8 +48,9 @@ const navGroups: NavGroup[] = [
       { href: "/office",           label: "Office Today", icon: Building2,     roles: ["employee", "admin", "director", "accounts", "reception"] },
       { href: "/polls",            label: "Polls",        icon: BarChart3,     roles: ["employee", "admin", "director", "accounts", "reception"] },
       { href: "/notice-board",     label: "Notice Board", icon: Pin,           roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/directory",        label: "Directory",    icon: Users,         roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/manager/approvals", label: "Approvals",   icon: ClipboardList, roles: ["employee", "admin", "director", "accounts", "reception"] },
+      { href: "/directory",        label: "Directory",     icon: Users,         roles: ["employee", "admin", "director", "accounts", "reception"] },
+      { href: "/hierarchy",        label: "Org Hierarchy", icon: Network,       roles: ["employee", "admin", "director", "accounts", "reception", "manager"] },
+      { href: "/manager/approvals", label: "Approvals",    icon: ClipboardList, roles: ["employee", "admin", "director", "accounts", "reception"] },
     ],
   },
   {
@@ -85,7 +86,7 @@ const navGroups: NavGroup[] = [
       { href: "/admin/audit",                label: "Audit Log",            icon: ScrollText,      roles: ["admin"] },
       { href: "/analytics",                 label: "Analytics",            icon: BarChart2,       roles: ["director"] },
       { href: "/admin/forgotten-clockouts", label: "Forgotten Clock-outs", icon: LogOut,          roles: ["director", "reception"] },
-      { href: "/admin/org",                 label: "Org Chart",            icon: Users,           roles: [] },
+      { href: "/admin/org",                 label: "Org & Departments",    icon: Building2,       roles: ["admin", "director"] },
       { href: "/admin/system",              label: "System Status",        icon: Server,          roles: ["admin"] },
     ],
   },
