@@ -7,6 +7,7 @@ import { Trash2, Plus } from "lucide-react"
 import { createDepartment, deleteDepartment, createLocation, deleteLocation } from "@/lib/actions/admin"
 import { getCurrentUser } from "@/lib/actions/auth"
 import DeptHeadSelect from "./dept-head-select"
+import { TeamManagerAssignments, type StaffAssignmentRow } from "./team-manager-assignments"
 
 export default async function AdminOrgPage() {
   const _authCtx = await getCurrentUser()
@@ -16,11 +17,61 @@ export default async function AdminOrgPage() {
   const roles = (rolesData ?? []).map((r: { role: string }) => r.role)
   if (!roles.includes("admin") && !roles.includes("director")) redirect("/")
 
-  const [{ data: departments }, { data: locations }, { data: usersData }] = await Promise.all([
+  const [
+    { data: departments },
+    { data: locations },
+    { data: usersData },
+    { data: allRoles },
+    approversRes,
+  ] = await Promise.all([
     supabaseAdmin.from("departments").select("id, name, description, head_user_id").order("name"),
     supabaseAdmin.from("locations").select("id, name, address, city").order("name"),
-    supabaseAdmin.from("user_profiles").select("id, full_name").order("full_name")
+    supabaseAdmin
+      .from("user_profiles")
+      .select("id, full_name, display_name, email, department_id, is_active")
+      .eq("is_active", true)
+      .order("full_name"),
+    supabaseAdmin.from("user_roles").select("user_id, role"),
+    supabaseAdmin
+      .from("user_approvers")
+      .select("user_id, approver_id, priority")
+      .order("priority", { ascending: true }),
   ])
+
+  const rolesByUser = new Map<string, string[]>()
+  for (const r of allRoles ?? []) {
+    const list = rolesByUser.get(r.user_id) ?? []
+    list.push(String(r.role).toLowerCase())
+    rolesByUser.set(r.user_id, list)
+  }
+
+  const managerByUser = new Map<string, string>()
+  if (!approversRes.error && approversRes.data) {
+    for (const a of approversRes.data) {
+      if (!managerByUser.has(a.user_id)) {
+        managerByUser.set(a.user_id, a.approver_id)
+      }
+    }
+  }
+
+  const staffRows: StaffAssignmentRow[] = (usersData ?? []).map((u: any) => {
+    const rList = rolesByUser.get(u.id) ?? ["employee"]
+    const primaryRole: StaffAssignmentRow["primary_role"] = rList.includes("admin")
+      ? "admin"
+      : rList.includes("director")
+      ? "director"
+      : rList.includes("manager")
+      ? "manager"
+      : "employee"
+    return {
+      id: u.id,
+      name: (u.display_name || u.full_name || u.email?.split("@")[0] || "Staff").trim(),
+      email: u.email || "",
+      department_id: u.department_id || null,
+      manager_id: managerByUser.get(u.id) || null,
+      primary_role: primaryRole,
+    }
+  })
 
   return (
     <div className="space-y-6 p-4 md:p-6">
@@ -93,6 +144,13 @@ export default async function AdminOrgPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Team Members: Direct Manager, Department & Role Assignments */}
+      <TeamManagerAssignments
+        initialStaff={staffRows}
+        departments={(departments ?? []).map((d: any) => ({ id: d.id, name: d.name }))}
+        currentUserId={user.id}
+      />
     </div>
   )
 }
