@@ -75,6 +75,11 @@ export async function GET() {
     work_timings: r.work_timings || '',
     highlights: r.highlights || '',
     terms_conditions: r.terms_conditions || '',
+    leaves_per_week: r.leaves_per_week ?? null,
+    leaves_per_month: r.leaves_per_month ?? null,
+    leaves_per_year: r.leaves_per_year ?? null,
+    leaves_total: r.leaves_total ?? null,
+    leave_clauses: r.leave_clauses || '',
     status: r.status === 'Not recruiting' ? 'Not recruiting' : 'Recruiting',
   }))
 
@@ -102,11 +107,22 @@ export async function POST(request: NextRequest) {
     work_timings?: string
     highlights?: string
     terms_conditions?: string
+    leaves_per_week?: number | null
+    leaves_per_month?: number | null
+    leaves_per_year?: number | null
+    leaves_total?: number | null
+    leave_clauses?: string
   }
 
   const title = body.title?.trim()
   if (!title) {
     return NextResponse.json({ error: 'Role title is required.' }, { status: 400 })
+  }
+
+  const toNumOrNull = (v: unknown) => {
+    if (v === '' || v === null || v === undefined) return null
+    const n = Number(v)
+    return Number.isFinite(n) && n >= 0 ? n : null
   }
 
   const track = body.track === 'Full-Time' ? 'Full-Time' : 'Internship'
@@ -122,6 +138,11 @@ export async function POST(request: NextRequest) {
       work_timings: body.work_timings?.trim() || 'Mon–Sat, 10:00 AM – 6:30 PM IST',
       highlights: body.highlights?.trim() || '',
       terms_conditions: body.terms_conditions?.trim() || '',
+      leaves_per_week: toNumOrNull(body.leaves_per_week),
+      leaves_per_month: toNumOrNull(body.leaves_per_month),
+      leaves_per_year: toNumOrNull(body.leaves_per_year),
+      leaves_total: toNumOrNull(body.leaves_total),
+      leave_clauses: body.leave_clauses?.trim() || '',
       status: 'Recruiting',
     })
     .select('id')
@@ -157,10 +178,21 @@ export async function PATCH(request: NextRequest) {
     work_timings?: string
     highlights?: string
     terms_conditions?: string
+    leaves_per_week?: number | null
+    leaves_per_month?: number | null
+    leaves_per_year?: number | null
+    leaves_total?: number | null
+    leave_clauses?: string
   }
 
   if (!body.recordId) {
     return NextResponse.json({ error: 'recordId is required.' }, { status: 400 })
+  }
+
+  const toNumOrNull = (v: unknown) => {
+    if (v === '' || v === null || v === undefined) return null
+    const n = Number(v)
+    return Number.isFinite(n) && n >= 0 ? n : null
   }
 
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
@@ -174,6 +206,11 @@ export async function PATCH(request: NextRequest) {
   if (body.work_timings !== undefined) patch.work_timings = body.work_timings.trim()
   if (body.highlights !== undefined) patch.highlights = body.highlights.trim()
   if (body.terms_conditions !== undefined) patch.terms_conditions = body.terms_conditions.trim()
+  if (body.leaves_per_week !== undefined) patch.leaves_per_week = toNumOrNull(body.leaves_per_week)
+  if (body.leaves_per_month !== undefined) patch.leaves_per_month = toNumOrNull(body.leaves_per_month)
+  if (body.leaves_per_year !== undefined) patch.leaves_per_year = toNumOrNull(body.leaves_per_year)
+  if (body.leaves_total !== undefined) patch.leaves_total = toNumOrNull(body.leaves_total)
+  if (body.leave_clauses !== undefined) patch.leave_clauses = body.leave_clauses.trim()
 
   const { error } = await sb2
     .from('career_roles')

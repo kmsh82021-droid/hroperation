@@ -56,6 +56,11 @@ interface OpenRole {
   work_timings?: string
   highlights: string
   terms_conditions?: string
+  leaves_per_week?: number | null
+  leaves_per_month?: number | null
+  leaves_per_year?: number | null
+  leaves_total?: number | null
+  leave_clauses?: string
   status: "Recruiting" | "Not recruiting"
 }
 
@@ -100,6 +105,11 @@ export default function AdminApplicantsPage() {
   const [newWorkTimings, setNewWorkTimings] = useState("Mon–Sat, 10:00 AM – 6:30 PM IST")
   const [newHighlights, setNewHighlights] = useState("")
   const [newTerms, setNewTerms] = useState("")
+  const [newLeavesWeek, setNewLeavesWeek] = useState("1")
+  const [newLeavesMonth, setNewLeavesMonth] = useState("1")
+  const [newLeavesYear, setNewLeavesYear] = useState("12")
+  const [newLeavesTotal, setNewLeavesTotal] = useState("6")
+  const [newLeaveClauses, setNewLeaveClauses] = useState("")
   const [savingRole, setSavingRole] = useState(false)
 
   async function fetchApplicants() {
@@ -183,6 +193,11 @@ export default function AdminApplicantsPage() {
     setNewWorkTimings(role.work_timings || "Mon–Sat, 10:00 AM – 6:30 PM IST")
     setNewHighlights(role.highlights || "")
     setNewTerms(role.terms_conditions || "")
+    setNewLeavesWeek(role.leaves_per_week != null ? String(role.leaves_per_week) : "")
+    setNewLeavesMonth(role.leaves_per_month != null ? String(role.leaves_per_month) : "")
+    setNewLeavesYear(role.leaves_per_year != null ? String(role.leaves_per_year) : "")
+    setNewLeavesTotal(role.leaves_total != null ? String(role.leaves_total) : "")
+    setNewLeaveClauses(role.leave_clauses || "")
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
 
@@ -197,6 +212,11 @@ export default function AdminApplicantsPage() {
     setNewWorkTimings("Mon–Sat, 10:00 AM – 6:30 PM IST")
     setNewHighlights("")
     setNewTerms("")
+    setNewLeavesWeek("1")
+    setNewLeavesMonth("1")
+    setNewLeavesYear("12")
+    setNewLeavesTotal("6")
+    setNewLeaveClauses("")
   }
 
   async function handleAddRole(e: React.FormEvent) {
@@ -216,6 +236,11 @@ export default function AdminApplicantsPage() {
         work_timings: newWorkTimings.trim() || "Mon–Sat, 10:00 AM – 6:30 PM IST",
         highlights: newHighlights.trim(),
         terms_conditions: newTerms.trim(),
+        leaves_per_week: newLeavesWeek === "" ? null : Number(newLeavesWeek),
+        leaves_per_month: newLeavesMonth === "" ? null : Number(newLeavesMonth),
+        leaves_per_year: newLeavesYear === "" ? null : Number(newLeavesYear),
+        leaves_total: newLeavesTotal === "" ? null : Number(newLeavesTotal),
+        leave_clauses: newLeaveClauses.trim(),
       }
       const res = await fetch("/api/admin/roles", {
         method: editingRoleId ? "PATCH" : "POST",
@@ -721,6 +746,70 @@ export default function AdminApplicantsPage() {
               className="w-full h-10 rounded-xl border border-border bg-background px-3.5 text-sm focus:border-orange-500 focus:outline-none"
             />
 
+            {/* Leave Policy Allowances */}
+            <div className="rounded-xl border border-border/80 bg-background/50 p-3.5 space-y-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Leave Allowance &amp; Clauses
+              </p>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Leaves / Week
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    value={newLeavesWeek}
+                    onChange={(e) => setNewLeavesWeek(e.target.value)}
+                    placeholder="e.g. 1"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Leaves / Month
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    value={newLeavesMonth}
+                    onChange={(e) => setNewLeavesMonth(e.target.value)}
+                    placeholder="e.g. 1"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Leaves / Year
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    value={newLeavesYear}
+                    onChange={(e) => setNewLeavesYear(e.target.value)}
+                    placeholder="e.g. 12"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Total Allowed Leaves
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    value={newLeavesTotal}
+                    onChange={(e) => setNewLeavesTotal(e.target.value)}
+                    placeholder="e.g. 6"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+              <textarea
+                rows={2}
+                value={newLeaveClauses}
+                onChange={(e) => setNewLeaveClauses(e.target.value)}
+                placeholder="Clauses of Leaves (e.g. Inform Direct Manager 24 hrs prior; unused leaves do not carry forward; unapproved absences count as LOP)..."
+                className="w-full rounded-xl border border-border bg-background p-3 text-sm focus:border-orange-500 focus:outline-none resize-y"
+              />
+            </div>
+
             <textarea
               rows={3}
               value={newTerms}
@@ -799,6 +888,20 @@ export default function AdminApplicantsPage() {
                         {r.work_timings ? ` · ${r.work_timings}` : ""}
                         {r.highlights ? ` — ${r.highlights}` : ""}
                       </p>
+                      {(r.leaves_per_week != null || r.leaves_per_month != null || r.leaves_per_year != null || r.leaves_total != null) && (
+                        <p className="text-[11px] text-blue-400/90">
+                          <strong>Leaves:</strong>{" "}
+                          {[
+                            r.leaves_per_week != null ? `${r.leaves_per_week}/wk` : null,
+                            r.leaves_per_month != null ? `${r.leaves_per_month}/mo` : null,
+                            r.leaves_per_year != null ? `${r.leaves_per_year}/yr` : null,
+                            r.leaves_total != null ? `${r.leaves_total} total` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                          {r.leave_clauses ? ` — ${r.leave_clauses}` : ""}
+                        </p>
+                      )}
                       {r.terms_conditions && (
                         <p className="text-[11px] text-amber-400/90 line-clamp-1">
                           <strong>T&amp;C:</strong> {r.terms_conditions}
