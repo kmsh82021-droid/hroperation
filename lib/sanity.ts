@@ -169,3 +169,43 @@ export async function findSanityPassportPhotoByEmail(email: string): Promise<str
     return null
   }
 }
+
+/**
+ * Deletes all Sanity passport photo assets belonging to a rejected applicant email.
+ */
+export async function deleteSanityPassportPhotosByEmail(email: string): Promise<number> {
+  const cfg = getSanityConfig()
+  if (!cfg.configured || !email) return 0
+
+  try {
+    const emailKey = normalizeSanityEmailKey(email)
+    const query = `*[_type == "sanity.imageAsset" && originalFilename match "${emailKey}__passport__*"]._id`
+    const res = await fetch(
+      `https://${cfg.projectId}.api.sanity.io/v${SANITY_API_VERSION}/data/query/${cfg.dataset}?query=${encodeURIComponent(query)}`,
+      {
+        headers: { Authorization: `Bearer ${cfg.token}` },
+        cache: 'no-store',
+      }
+    )
+    if (!res.ok) return 0
+    const json = (await res.json()) as { result?: string[] }
+    const ids = (json.result ?? []).filter(Boolean)
+    if (ids.length === 0) return 0
+
+    await fetch(
+      `https://${cfg.projectId}.api.sanity.io/v${SANITY_API_VERSION}/data/mutate/${cfg.dataset}`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfg.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ mutations: ids.map((id) => ({ delete: { id } })) }),
+        cache: 'no-store',
+      }
+    )
+    return ids.length
+  } catch {
+    return 0
+  }
+}

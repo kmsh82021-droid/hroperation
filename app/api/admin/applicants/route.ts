@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getLarkTenantAccessToken } from '@/lib/lark'
-import { listSanityPassportPhotosMap } from '@/lib/sanity'
+import { listSanityPassportPhotosMap, deleteSanityPassportPhotosByEmail } from '@/lib/sanity'
 
 function normalizeEmailKey(email: string): string {
   return email
@@ -163,6 +163,81 @@ export async function GET() {
   }
 }
 
+async function purgeRejectedCandidate(recordId: string, emailHint?: string) {
+  const token = await getLarkTenantAccessToken()
+  let candidateEmail = (emailHint || '').trim().toLowerCase()
+
+  // 1. If email not provided, read it from Lark record before deleting
+  if (!candidateEmail) {
+    try {
+      const getRes = await fetch(
+        `${LARK_API_BASE}/bitable/v1/apps/${BASE_TOKEN}/tables/${TABLE_ID}/records/${encodeURIComponent(recordId)}`,
+        { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }
+      )
+      if (getRes.ok) {
+        const getJson = (await getRes.json()) as { data?: { record?: { fields?: Record<string, unknown> } } }
+        candidateEmail = readTextField(getJson.data?.record?.fields?.['Email']).toLowerCase()
+      }
+    } catch {
+      // Proceed with deletion
+    }
+  }
+
+  // 2. Delete candidate record from Lark Base (removes Name, Email, Phone, Channel, Evaluation, etc.)
+  const delRes = await fetch(
+    `${LARK_API_BASE}/bitable/v1/apps/${BASE_TOKEN}/tables/${TABLE_ID}/records/${encodeURIComponent(recordId)}`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    }
+  )
+  const delJson = (await delRes.json().catch(() => ({}))) as { code?: number; msg?: string }
+  if (!delRes.ok || (delJson.code !== undefined && delJson.code !== 0)) {
+    throw new Error(`Lark delete failed (${delJson.code}): ${delJson.msg || delRes.statusText}`)
+  }
+
+  let deletedResumes = 0
+  let deletedPhotos = 0
+
+  if (candidateEmail) {
+    const emailPrefix = `${normalizeEmailKey(candidateEmail)}__`
+    const sb2 = getSupabase2Admin()
+
+    // 3. Delete all candidate resume files from Supabase 2 private "resumes" bucket
+    if (sb2) {
+      try {
+        const { data: files } = await sb2.storage.from('resumes').list('', { limit: 500 })
+        const matching = (files ?? [])
+          .map((f) => f.name)
+          .filter((name) => name.startsWith(emailPrefix))
+        if (matching.length > 0) {
+          await sb2.storage.from('resumes').remove(matching)
+          deletedResumes = matching.length
+        }
+      } catch {
+        // Best-effort cleanup
+      }
+
+      // 4. Delete any unlinked job assignment row for this rejected email
+      try {
+        await sb2
+          .from('employee_job_assignments')
+          .delete()
+          .eq('employee_email', candidateEmail)
+          .is('user_id', null)
+      } catch {
+        // Table may not exist yet
+      }
+    }
+
+    // 5. Delete candidate's passport photo(s) from Sanity CDN
+    deletedPhotos = await deleteSanityPassportPhotosByEmail(candidateEmail)
+  }
+
+  return { purged: true, email: candidateEmail, deletedResumes, deletedPhotos }
+}
+
 export async function PATCH(request: NextRequest) {
   const guard = await requireHrOrAdmin()
   if (!guard.ok) {
@@ -172,6 +247,7 @@ export async function PATCH(request: NextRequest) {
   try {
     const body = (await request.json()) as {
       recordId?: string
+      email?: string
       resumeEvaluation?: string
       interviewProgress?: string
       offerStatus?: string
@@ -180,6 +256,12 @@ export async function PATCH(request: NextRequest) {
 
     if (!body.recordId) {
       return NextResponse.json({ error: 'recordId is required' }, { status: 400 })
+    }
+
+    // When Admin/HR rejects a candidate -> permanently purge ALL associated data (Name, Email, Phone, Resume, Photo)
+    if (body.resumeEvaluation === 'Rejected' || body.hiringStatus === 'Not hired') {
+      const result = await purgeRejectedCandidate(body.recordId, body.email)
+      return NextResponse.json({ success: true, ...result })
     }
 
     const fields: Record<string, string> = {}
@@ -210,10 +292,33 @@ export async function PATCH(request: NextRequest) {
       )
     }
 
-    return NextResponse.json({ success: true })
+    return NextResponse.json({ success: true, purged: false })
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to update applicant' },
+      { status: 500 }
+    )
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  const guard = await requireHrOrAdmin()
+  if (!guard.ok) {
+    return NextResponse.json({ error: guard.error }, { status: guard.status })
+  }
+
+  try {
+    const url = new URL(request.url)
+    const recordId = url.searchParams.get('recordId')?.trim()
+    const email = url.searchParams.get('email')?.trim() || undefined
+    if (!recordId) {
+      return NextResponse.json({ error: 'recordId is required' }, { status: 400 })
+    }
+    const result = await purgeRejectedCandidate(recordId, email)
+    return NextResponse.json({ success: true, ...result })
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to purge applicant' },
       { status: 500 }
     )
   }

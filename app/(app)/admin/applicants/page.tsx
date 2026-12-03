@@ -327,17 +327,42 @@ export default function AdminApplicantsPage() {
     recordId: string,
     patch: Partial<Pick<Applicant, "resumeEvaluation" | "interviewProgress" | "hiringStatus">>
   ) {
+    const isRejection =
+      patch.resumeEvaluation === "Rejected" || patch.hiringStatus === "Not hired"
+    const targetApplicant = applicants.find((a) => a.recordId === recordId)
+
+    if (isRejection) {
+      const ok = window.confirm(
+        `Reject "${targetApplicant?.candidateName || "this candidate"}"?\n\nAll associated data (Name, Email, Phone, Resume, and Passport Photo) will be permanently deleted.`
+      )
+      if (!ok) return
+    }
+
     setUpdatingId(recordId)
     try {
       const res = await fetch("/api/admin/applicants", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ recordId, ...patch }),
+        body: JSON.stringify({
+          recordId,
+          email: targetApplicant?.email,
+          ...patch,
+        }),
       })
+      const data = await res.json().catch(() => ({}))
       if (res.ok) {
-        setApplicants((prev) =>
-          prev.map((a) => (a.recordId === recordId ? { ...a, ...patch } : a))
-        )
+        if (data.purged) {
+          setApplicants((prev) => prev.filter((a) => a.recordId !== recordId))
+          toast.success(
+            "Candidate rejected & all data permanently deleted (Record, Resume & Photo)."
+          )
+        } else {
+          setApplicants((prev) =>
+            prev.map((a) => (a.recordId === recordId ? { ...a, ...patch } : a))
+          )
+        }
+      } else {
+        toast.error(data.error || "Could not update candidate.")
       }
     } finally {
       setUpdatingId(null)
