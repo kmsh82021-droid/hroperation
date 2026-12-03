@@ -32,6 +32,7 @@ interface JobAssignmentData {
   daily_target_hours: number
   working_days_per_month: number
   work_timings: string
+  notice_period_days?: number | null
   leaves_per_week: number | null
   leaves_per_month: number | null
   leaves_per_year: number | null
@@ -461,6 +462,9 @@ export default function PayrollPage() {
                   </div>
                   <p className="text-xs text-muted-foreground">
                     {assignment.work_timings} · Joined {assignment.joined_date}
+                    {assignment.notice_period_days != null && assignment.notice_period_days > 0
+                      ? ` · Mandatory Notice: ${assignment.notice_period_days} Days`
+                      : ""}
                     {assignment.location ? ` · ${assignment.location}` : ""}
                   </p>
                 </div>

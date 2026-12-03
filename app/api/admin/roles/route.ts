@@ -75,6 +75,7 @@ export async function GET() {
     monthly_salary: Number(r.monthly_salary) || 0,
     daily_target_hours: Number(r.daily_target_hours) || 9,
     working_days_per_month: Number(r.working_days_per_month) || 26,
+    notice_period_days: r.notice_period_days != null ? Number(r.notice_period_days) : 15,
     work_timings: r.work_timings || '',
     highlights: r.highlights || '',
     terms_conditions: r.terms_conditions || '',
@@ -110,6 +111,7 @@ export async function POST(request: NextRequest) {
     monthly_salary?: number | null
     daily_target_hours?: number | null
     working_days_per_month?: number | null
+    notice_period_days?: number | null
     work_timings?: string
     highlights?: string
     terms_conditions?: string
@@ -144,6 +146,7 @@ export async function POST(request: NextRequest) {
       monthly_salary: toNumOrNull(body.monthly_salary) ?? 0,
       daily_target_hours: toNumOrNull(body.daily_target_hours) ?? 9,
       working_days_per_month: Math.max(1, Math.round(toNumOrNull(body.working_days_per_month) ?? 26)),
+      notice_period_days: Math.max(0, Math.round(toNumOrNull(body.notice_period_days) ?? (track === 'Full-Time' ? 30 : 15))),
       work_timings: body.work_timings?.trim() || 'Mon–Sat, 10:00 AM – 6:30 PM IST',
       highlights: body.highlights?.trim() || '',
       terms_conditions: body.terms_conditions?.trim() || '',
@@ -187,6 +190,7 @@ export async function PATCH(request: NextRequest) {
     monthly_salary?: number | null
     daily_target_hours?: number | null
     working_days_per_month?: number | null
+    notice_period_days?: number | null
     work_timings?: string
     highlights?: string
     terms_conditions?: string
@@ -219,6 +223,9 @@ export async function PATCH(request: NextRequest) {
   if (body.daily_target_hours !== undefined) patch.daily_target_hours = toNumOrNull(body.daily_target_hours) ?? 9
   if (body.working_days_per_month !== undefined) {
     patch.working_days_per_month = Math.max(1, Math.round(toNumOrNull(body.working_days_per_month) ?? 26))
+  }
+  if (body.notice_period_days !== undefined) {
+    patch.notice_period_days = Math.max(0, Math.round(toNumOrNull(body.notice_period_days) ?? 0))
   }
   if (body.work_timings !== undefined) patch.work_timings = body.work_timings.trim()
   if (body.highlights !== undefined) patch.highlights = body.highlights.trim()

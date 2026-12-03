@@ -236,6 +236,12 @@ export async function POST(request: NextRequest) {
     currency: 'INR',
     daily_target_hours: dailyTargetHours > 0 ? dailyTargetHours : 9,
     working_days_per_month: workingDaysPerMonth,
+    notice_period_days:
+      role.notice_period_days != null
+        ? Number(role.notice_period_days)
+        : role.track === 'Full-Time'
+        ? 30
+        : 15,
     work_timings: role.work_timings || 'Mon–Sat, 10:00 AM – 6:30 PM IST',
     leaves_per_week: leavesPerWeek,
     leaves_per_month: leavesPerMonth,

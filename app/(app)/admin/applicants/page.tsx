@@ -60,6 +60,7 @@ interface OpenRole {
   monthly_salary?: number
   daily_target_hours?: number
   working_days_per_month?: number
+  notice_period_days?: number
   work_timings?: string
   highlights: string
   terms_conditions?: string
@@ -148,6 +149,7 @@ export default function AdminApplicantsPage() {
   const [newMonthlySalary, setNewMonthlySalary] = useState("")
   const [newDailyHours, setNewDailyHours] = useState("9")
   const [newWorkingDays, setNewWorkingDays] = useState("26")
+  const [newNoticeDays, setNewNoticeDays] = useState("15")
   const [newWorkTimings, setNewWorkTimings] = useState("Mon–Sat, 10:00 AM – 6:30 PM IST")
   const [newHighlights, setNewHighlights] = useState("")
   const [newTerms, setNewTerms] = useState("")
@@ -380,6 +382,7 @@ export default function AdminApplicantsPage() {
     setNewMonthlySalary(role.monthly_salary ? String(role.monthly_salary) : "")
     setNewDailyHours(String(role.daily_target_hours ?? 9))
     setNewWorkingDays(String(role.working_days_per_month ?? 26))
+    setNewNoticeDays(String(role.notice_period_days ?? (role.track === "Full-Time" ? 30 : 15)))
     setNewWorkTimings(role.work_timings || "Mon–Sat, 10:00 AM – 6:30 PM IST")
     setNewHighlights(role.highlights || "")
     setNewTerms(role.terms_conditions || "")
@@ -402,6 +405,7 @@ export default function AdminApplicantsPage() {
     setNewMonthlySalary("")
     setNewDailyHours("9")
     setNewWorkingDays("26")
+    setNewNoticeDays("15")
     setNewWorkTimings("Mon–Sat, 10:00 AM – 6:30 PM IST")
     setNewHighlights("")
     setNewTerms("")
@@ -429,6 +433,7 @@ export default function AdminApplicantsPage() {
         monthly_salary: newMonthlySalary === "" ? 0 : Number(newMonthlySalary),
         daily_target_hours: newDailyHours === "" ? 9 : Number(newDailyHours),
         working_days_per_month: newWorkingDays === "" ? 26 : Number(newWorkingDays),
+        notice_period_days: newNoticeDays === "" ? (newTrack === "Full-Time" ? 30 : 15) : Number(newNoticeDays),
         work_timings: newWorkTimings.trim() || "Mon–Sat, 10:00 AM – 6:30 PM IST",
         highlights: newHighlights.trim(),
         terms_conditions: newTerms.trim(),
@@ -969,7 +974,7 @@ export default function AdminApplicantsPage() {
                 <IndianRupee className="h-3.5 w-3.5" />
                 Payroll &amp; Daily Pay Grade (Auto-Applied When Hired)
               </p>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
                   Monthly Salary / Stipend (₹)
                   <input
@@ -1005,6 +1010,19 @@ export default function AdminApplicantsPage() {
                     value={newWorkingDays}
                     onChange={(e) => setNewWorkingDays(e.target.value)}
                     placeholder="26"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Mandatory Notice Period (Days)
+                  <input
+                    type="number"
+                    min={0}
+                    max={180}
+                    step="1"
+                    value={newNoticeDays}
+                    onChange={(e) => setNewNoticeDays(e.target.value)}
+                    placeholder="e.g. 15 or 30"
                     className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
                   />
                 </label>
