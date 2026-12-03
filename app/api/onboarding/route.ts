@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
   const { data: own, error } = await sb2
     .from('employee_onboarding_profiles')
     .select(
-      'user_id, phone, work_address, work_lat, work_lng, allowed_radius_m, face_photo_data_url, terms_accepted, terms_accepted_at, is_locked, updated_at'
+      'user_id, phone, work_address, work_lat, work_lng, allowed_radius_m, face_photo_data_url, documents, terms_accepted, terms_accepted_at, is_locked, updated_at'
     )
     .eq('user_id', ctx.user.id)
     .maybeSingle()
@@ -69,7 +69,7 @@ export async function GET(request: NextRequest) {
       sb2
         .from('employee_onboarding_profiles')
         .select(
-          'user_id, phone, work_address, work_lat, work_lng, allowed_radius_m, face_photo_data_url, terms_accepted, terms_accepted_at, is_locked, updated_at'
+          'user_id, phone, work_address, work_lat, work_lng, allowed_radius_m, face_photo_data_url, documents, terms_accepted, terms_accepted_at, is_locked, updated_at'
         )
         .order('updated_at', { ascending: false }),
       supabaseAdmin
@@ -107,6 +107,7 @@ export async function POST(request: NextRequest) {
     work_lng?: number
     face_descriptor?: number[]
     face_photo_data_url?: string
+    documents?: Record<string, { url: string; name: string }>
     terms_accepted?: boolean
   }
 
@@ -175,6 +176,7 @@ export async function POST(request: NextRequest) {
         allowed_radius_m: existing?.allowed_radius_m ?? 500,
         face_descriptor: body.face_descriptor,
         face_photo_data_url: body.face_photo_data_url || null,
+        documents: body.documents && typeof body.documents === 'object' ? body.documents : {},
         terms_accepted: true,
         terms_accepted_at: now,
         is_locked: true,

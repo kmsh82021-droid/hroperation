@@ -14,11 +14,25 @@ import {
   RotateCcw,
   Users,
   ExternalLink,
+  FileText,
+  Upload,
 } from "lucide-react"
 import { captureFaceFromVideo, loadFaceApiModels } from "@/lib/face-id"
 import { GeofenceMap } from "@/components/shared/geofence-map"
 import { ProfileChangePanel } from "./profile-change-panel"
 import { toast } from "sonner"
+
+type DocKey = "tenth" | "twelfth" | "graduation" | "aadhaar" | "pan" | "character"
+type UploadedDocMap = Partial<Record<DocKey, { url: string; name: string }>>
+
+const ONBOARDING_DOC_SLOTS: Array<{ key: DocKey; label: string; hint: string }> = [
+  { key: "tenth", label: "10th Certificate / Marksheet", hint: "PDF, JPG, or PNG (max 5 MB)" },
+  { key: "twelfth", label: "12th Certificate / Marksheet", hint: "PDF, JPG, or PNG (max 5 MB)" },
+  { key: "graduation", label: "Graduation / Final Year Certificate", hint: "Degree or latest semester marksheet" },
+  { key: "aadhaar", label: "Aadhaar Card (Proof of ID)", hint: "Front & back PDF or clear image" },
+  { key: "pan", label: "PAN Card", hint: "Clear scan or photo (max 5 MB)" },
+  { key: "character", label: "Character Certificate", hint: "From college / institution / authority" },
+]
 
 interface OnboardingRecord {
   user_id: string
@@ -28,6 +42,7 @@ interface OnboardingRecord {
   work_lng: number
   allowed_radius_m: number
   face_photo_data_url: string | null
+  documents?: UploadedDocMap | null
   terms_accepted: boolean
   terms_accepted_at: string | null
   is_locked: boolean
@@ -66,6 +81,8 @@ export default function OnboardingPage() {
   const [capturingFace, setCapturingFace] = useState(false)
   const [faceDescriptor, setFaceDescriptor] = useState<number[] | null>(null)
   const [facePhoto, setFacePhoto] = useState<string | null>(null)
+  const [documents, setDocuments] = useState<UploadedDocMap>({})
+  const [uploadingDocKey, setUploadingDocKey] = useState<DocKey | null>(null)
   const [termsAccepted, setTermsAccepted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [busyUserId, setBusyUserId] = useState<string | null>(null)
@@ -86,6 +103,7 @@ export default function OnboardingPage() {
         setWorkLat(data.profile.work_lat ?? null)
         setWorkLng(data.profile.work_lng ?? null)
         setFacePhoto(data.profile.face_photo_data_url ?? null)
+        setDocuments(data.profile.documents ?? {})
         setTermsAccepted(Boolean(data.profile.terms_accepted))
       }
     } finally {
@@ -193,6 +211,31 @@ export default function OnboardingPage() {
     )
   }
 
+  async function handleDocumentUpload(docKey: DocKey, file: File | null) {
+    if (!file) return
+    setUploadingDocKey(docKey)
+    try {
+      const fd = new FormData()
+      fd.append("docType", docKey)
+      fd.append("file", file)
+      const res = await fetch("/api/onboarding/document", { method: "POST", body: fd })
+      const data = await res.json()
+      if (!res.ok || !data.url) {
+        toast.error(data.error || "Document upload failed.")
+        return
+      }
+      setDocuments((prev) => ({
+        ...prev,
+        [docKey]: { url: data.url, name: data.name || file.name },
+      }))
+      toast.success("Document uploaded to Sanity!")
+    } catch {
+      toast.error("Network error while uploading document.")
+    } finally {
+      setUploadingDocKey(null)
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (workLat === null || workLng === null) {
@@ -201,6 +244,11 @@ export default function OnboardingPage() {
     }
     if (!faceDescriptor || faceDescriptor.length !== 128) {
       toast.error("Please capture your live Face ID photo first.")
+      return
+    }
+    const missingDocs = ONBOARDING_DOC_SLOTS.filter((slot) => !documents[slot.key]?.url)
+    if (missingDocs.length > 0) {
+      toast.error(`Please upload all required documents (missing: ${missingDocs[0].label}).`)
       return
     }
     if (!termsAccepted) {
@@ -220,6 +268,7 @@ export default function OnboardingPage() {
           work_lng: workLng,
           face_descriptor: faceDescriptor,
           face_photo_data_url: facePhoto,
+          documents,
           terms_accepted: true,
         }),
       })
@@ -395,6 +444,26 @@ export default function OnboardingPage() {
                           {row.onboarding.work_lat.toFixed(5)}, {row.onboarding.work_lng.toFixed(5)}
                           <ExternalLink className="h-3 w-3" />
                         </a>
+                        {row.onboarding.documents && Object.keys(row.onboarding.documents).length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1.5">
+                            {ONBOARDING_DOC_SLOTS.map((slot) => {
+                              const doc = row.onboarding?.documents?.[slot.key]
+                              if (!doc?.url) return null
+                              return (
+                                <a
+                                  key={slot.key}
+                                  href={doc.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[10px] font-semibold text-foreground hover:border-orange-500 hover:text-orange-400"
+                                >
+                                  <FileText className="h-2.5 w-2.5 text-orange-500" />
+                                  {slot.label.split(" ")[0]}
+                                </a>
+                              )
+                            })}
+                          </div>
+                        )}
                       </>
                     )}
                   </div>
@@ -666,7 +735,68 @@ export default function OnboardingPage() {
             )}
           </div>
 
-          {/* Step 4: Terms & Conditions */}
+          {/* Step 4: Mandatory Verification Documents (Sanity CDN) */}
+          <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
+            <div>
+              <h2 className="text-sm font-bold flex items-center gap-2">
+                <FileText className="h-4 w-4 text-orange-500" />
+                4. Upload Verification Documents (Required)
+              </h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Upload clear PDF, JPG, or PNG copies (max 5 MB each) of your education &amp; identity documents.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {ONBOARDING_DOC_SLOTS.map((slot) => {
+                const uploaded = documents[slot.key]
+                const isBusy = uploadingDocKey === slot.key
+                return (
+                  <label
+                    key={slot.key}
+                    className={`flex items-center justify-between gap-3 rounded-xl border border-dashed p-3.5 cursor-pointer transition-colors ${
+                      uploaded
+                        ? "border-emerald-500/50 bg-emerald-500/10"
+                        : "border-border bg-background/60 hover:border-orange-500/50"
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                        {uploaded ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5 text-orange-500 shrink-0" />
+                        )}
+                        <span className="truncate">{slot.label} *</span>
+                      </p>
+                      <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                        {isBusy
+                          ? "Uploading..."
+                          : uploaded
+                          ? uploaded.name
+                          : slot.hint}
+                      </p>
+                    </div>
+                    <input
+                      type="file"
+                      accept=".pdf,application/pdf,image/jpeg,image/png,image/webp"
+                      disabled={isBusy}
+                      className="hidden"
+                      onChange={(e) => {
+                        handleDocumentUpload(slot.key, e.target.files?.[0] || null)
+                        e.target.value = ""
+                      }}
+                    />
+                    <span className="rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-semibold shrink-0">
+                      {isBusy ? "..." : uploaded ? "Replace" : "Upload"}
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* Step 5: Terms & Conditions */}
           <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
             <label className="flex items-start gap-3 cursor-pointer">
               <input
@@ -687,7 +817,13 @@ export default function OnboardingPage() {
 
           <button
             type="submit"
-            disabled={submitting || !termsAccepted || !faceDescriptor || workLat === null}
+            disabled={
+              submitting ||
+              !termsAccepted ||
+              !faceDescriptor ||
+              workLat === null ||
+              ONBOARDING_DOC_SLOTS.some((s) => !documents[s.key]?.url)
+            }
             className="w-full h-12 rounded-2xl bg-gradient-to-r from-red-600 to-orange-500 hover:opacity-95 text-sm font-extrabold text-white shadow-lg disabled:opacity-50 transition-opacity cursor-pointer"
           >
             {submitting

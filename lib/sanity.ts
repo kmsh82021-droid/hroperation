@@ -59,6 +59,61 @@ export async function uploadPassportPhotoToSanity(params: {
 }
 
 /**
+ * Uploads an employee onboarding verification document (PDF/JPG/PNG/WebP)
+ * strictly to Sanity.io Assets CDN (nsc0bk6g).
+ */
+export async function uploadOnboardingDocumentToSanity(params: {
+  buffer: Buffer
+  filename: string
+  mimeType: string
+  email: string
+  docType: string
+}): Promise<{ url: string; assetId: string; filename: string }> {
+  const cfg = getSanityConfig()
+  if (!cfg.configured) {
+    throw new Error('Sanity CDN (SANITY_PROJECT_ID / SANITY_API_TOKEN) is not configured.')
+  }
+
+  const isImage = (params.mimeType || '').toLowerCase().startsWith('image/')
+  const endpoint = isImage ? 'images' : 'files'
+  const ext =
+    (params.filename.split('.').pop() || (isImage ? 'jpg' : 'pdf'))
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '') || (isImage ? 'jpg' : 'pdf')
+  const safeEmail = normalizeSanityEmailKey(params.email)
+  const safeDoc = params.docType.toLowerCase().replace(/[^a-z0-9_-]/g, '')
+  const storedFilename = `${safeEmail}__doc_${safeDoc}__${Date.now()}.${ext}`
+
+  const res = await fetch(
+    `https://${cfg.projectId}.api.sanity.io/v${SANITY_API_VERSION}/assets/${endpoint}/${cfg.dataset}?filename=${encodeURIComponent(storedFilename)}`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        'Content-Type': params.mimeType || 'application/pdf',
+      },
+      body: new Uint8Array(params.buffer),
+      cache: 'no-store',
+    }
+  )
+
+  const json = (await res.json().catch(() => ({}))) as {
+    document?: { _id?: string; url?: string }
+    message?: string
+  }
+
+  if (!res.ok || !json.document?.url || !json.document?._id) {
+    throw new Error(`Sanity document upload failed (${res.status}): ${json.message || res.statusText}`)
+  }
+
+  return {
+    url: json.document.url,
+    assetId: json.document._id,
+    filename: params.filename || `${safeDoc}.${ext}`,
+  }
+}
+
+/**
  * Fetches latest passport/profile photo URLs from Sanity indexed by normalized email key.
  */
 export async function listSanityPassportPhotosMap(): Promise<Map<string, string>> {
