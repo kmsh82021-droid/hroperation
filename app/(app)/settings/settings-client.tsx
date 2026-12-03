@@ -222,14 +222,16 @@ export default function SettingsClient({ profile, roles, departments, locations,
         if (!file) return
         setUploading(true)
         try {
-            const urlResult = await getAvatarUploadUrl(file.type)
-            if (!urlResult.success || !urlResult.signedUrl) { toast.error(urlResult.error ?? "Upload failed"); return }
-            const uploadResp = await fetch(urlResult.signedUrl, { method: "PUT", body: file, headers: { "Content-Type": file.type } })
-            if (!uploadResp.ok) { toast.error("Upload failed — please try again"); return }
-            const saveResult = await saveAvatarUrl(urlResult.publicUrl!)
-            if (!saveResult.success) { toast.error(saveResult.error ?? "Failed to save photo"); return }
-            setAvatarUrl(saveResult.url ?? null)
-            toast.success("Profile photo updated!")
+            const fd = new FormData()
+            fd.append("photo", file)
+            const res = await fetch("/api/profile/photo", { method: "POST", body: fd })
+            const data = await res.json()
+            if (!res.ok || !data.avatarUrl) {
+                toast.error(data.error ?? "Upload failed — please try again")
+                return
+            }
+            setAvatarUrl(data.avatarUrl)
+            toast.success("Passport / Profile photo updated!")
             await refreshProfile()
         } catch {
             toast.error("Upload failed — please try again")

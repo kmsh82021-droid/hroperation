@@ -13,6 +13,9 @@ export function OnboardingGate() {
     let active = true
     ;(async () => {
       try {
+        // Auto-sync passport photo from /careers as profile picture if user doesn't have one yet
+        fetch("/api/profile/photo", { cache: "no-store" }).catch(() => {})
+
         const res = await fetch("/api/onboarding", { cache: "no-store" })
         if (!res.ok || !active) return
         const data = (await res.json()) as {

@@ -34,6 +34,7 @@ interface Applicant {
   candidateName: string
   email: string
   phone: string
+  passportPhotoUrl?: string | null
   channel: string
   resumeEvaluation: string
   interviewProgress: string
@@ -467,19 +468,42 @@ export default function AdminApplicantsPage() {
                     {filtered.map((a) => (
                       <tr key={a.recordId} className="hover:bg-muted/20 transition-colors">
                         <td className="px-4 py-3.5 align-top">
-                          <div className="font-semibold text-foreground">{a.candidateName || "Unnamed"}</div>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <div className="flex items-start gap-3">
+                            {a.passportPhotoUrl ? (
+                              <a
+                                href={a.passportPhotoUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="View passport photo"
+                                className="shrink-0"
+                              >
+                                <img
+                                  src={a.passportPhotoUrl}
+                                  alt={a.candidateName || "Applicant"}
+                                  className="h-11 w-11 rounded-xl object-cover border border-border hover:ring-2 hover:ring-orange-500 transition-all"
+                                />
+                              </a>
+                            ) : (
+                              <div className="h-11 w-11 rounded-xl bg-muted flex items-center justify-center text-xs font-bold text-muted-foreground shrink-0">
+                                {(a.candidateName || "?").slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                            <div>
+                              <div className="font-semibold text-foreground">{a.candidateName || "Unnamed"}</div>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             {a.verified && (
                               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-500">
                                 <ShieldCheck className="h-3 w-3" />
                                 OTP Verified
                               </span>
                             )}
-                            {a.channel && (
-                              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                {a.channel}
-                              </span>
-                            )}
+                              {a.channel && (
+                                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                  {a.channel}
+                                </span>
+                              )}
+                              </div>
+                            </div>
                           </div>
                         </td>
 

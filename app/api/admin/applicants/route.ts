@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getLarkTenantAccessToken } from '@/lib/lark'
+import { listSanityPassportPhotosMap } from '@/lib/sanity'
 
 function normalizeEmailKey(email: string): string {
   return email
@@ -64,7 +65,7 @@ export async function GET() {
     const token = await getLarkTenantAccessToken()
     const sb2 = getSupabase2Admin()
 
-    const [res, sb2FilesRes] = await Promise.all([
+    const [res, sb2FilesRes, passportPhotoMap] = await Promise.all([
       fetch(
         `${LARK_API_BASE}/bitable/v1/apps/${BASE_TOKEN}/tables/${TABLE_ID}/records?page_size=100`,
         {
@@ -75,6 +76,7 @@ export async function GET() {
       sb2
         ? sb2.storage.from('resumes').list('', { limit: 500, sortBy: { column: 'created_at', order: 'desc' } })
         : Promise.resolve({ data: [], error: null }),
+      listSanityPassportPhotosMap(),
     ])
 
     // Index Supabase 2 resumes by normalized candidate email prefix
@@ -128,12 +130,14 @@ export async function GET() {
           })
           .filter(Boolean)
         const resumes = [...sb2Resumes, ...larkResumes]
+        const passportPhotoUrl = email ? passportPhotoMap.get(normalizeEmailKey(email)) ?? null : null
 
         return {
           recordId: rec.record_id,
           candidateName,
           email,
           phone,
+          passportPhotoUrl,
           channel: readTextField(f['Submission Channel']),
           resumeEvaluation: readTextField(f['Resume Evaluation']) || 'To be evaluated',
           interviewProgress: readTextField(f['Interview Progress']),
