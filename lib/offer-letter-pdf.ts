@@ -233,6 +233,12 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
   const expiryIso = getOfferExpiryIso(offer)
   const expiryDateLong = formatDateLong(expiryIso)
   const joiningDateLong = formatDateLong(offer.joined_date)
+  const issuedMs = new Date(offer.created_at || Date.now()).getTime()
+  const expiryMs = new Date(expiryIso).getTime()
+  const validDays =
+    !Number.isNaN(issuedMs) && !Number.isNaN(expiryMs) && expiryMs > issuedMs
+      ? Math.max(1, Math.round((expiryMs - issuedMs) / (24 * 60 * 60 * 1000)))
+      : 10
 
   const monthlySalary = Math.max(0, Number(offer.monthly_salary) || 0)
   const annualSalary = monthlySalary * 12
@@ -586,8 +592,8 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
     // 3-Step Roadmap Box
     y += 6
     const roadTop = y
-    doc.roundedRect(M_L, roadTop, CONTENT_W, 212, 10).fill(ORANGE_LIGHT)
-    doc.roundedRect(M_L, roadTop, CONTENT_W, 212, 10).lineWidth(1).strokeColor(ORANGE_BORDER).stroke()
+    doc.roundedRect(M_L, roadTop, CONTENT_W, 224, 10).fill(ORANGE_LIGHT)
+    doc.roundedRect(M_L, roadTop, CONTENT_W, 224, 10).lineWidth(1).strokeColor(ORANGE_BORDER).stroke()
 
     doc
       .font('Helvetica-Bold')
@@ -598,8 +604,8 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
     const steps = [
       {
         num: '1',
-        title: 'Review & Digitally Accept Your Offer Letter (Within 10 Days)',
-        desc: `Carefully review this Offer Pack including Annexure I and Annexure II. Click the secure acceptance link sent to ${candidateEmail} to digitally sign and confirm your joining on or before ${expiryDateLong}.`,
+        title: `Accept Digitally & Reply to ${COMPANY_SUPPORT_EMAIL} (Within ${validDays} Days)`,
+        desc: `Sign via your Offer Portal link AND send a mandatory confirmation email to ${COMPANY_SUPPORT_EMAIL} on or before ${expiryDateLong} stating: "I accept this offer in my full consciousness and agree to all terms, conditions, and company compliances."`,
       },
       {
         num: '2',
@@ -628,13 +634,13 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
         .text(s.title, M_L + 48, sy, { width: CONTENT_W - 64 })
       doc
         .font('Helvetica')
-        .fontSize(8.8)
+        .fontSize(8.7)
         .fillColor(SLATE_TEXT)
-        .text(s.desc, M_L + 48, sy + 13, { width: CONTENT_W - 64, lineGap: 2.5 })
-      sy += 56
+        .text(s.desc, M_L + 48, sy + 13, { width: CONTENT_W - 64, lineGap: 2.2 })
+      sy += 60
     }
 
-    y = roadTop + 232
+    y = roadTop + 242
     doc
       .font('Helvetica')
       .fontSize(10)
@@ -927,7 +933,7 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
     const metaRows: Array<[string, string]> = [
       ['Offer Reference No.', offerRef],
       ['Date of Issue', issueDateLong],
-      ['Offer Valid Until', `${expiryDateLong} (10 Calendar Days)`],
+      ['Offer Valid Until', `${expiryDateLong} (${validDays} Calendar Days)`],
       ['Tentative Joining Date', joiningDateLong],
       ['Document Status', offer.status === 'accepted' ? 'EXECUTED - DIGITALLY ACCEPTED' : 'ISSUED FOR CANDIDATE ACCEPTANCE'],
     ]
@@ -1073,18 +1079,18 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
     y = doc.y + 12
 
     // 04. OFFER VALIDITY & CONDITIONS PRECEDENT
-    y = drawSectionStrip(y, '04. OFFER VALIDITY & CONDITIONS PRECEDENT')
+    y = drawSectionStrip(y, '04. OFFER VALIDITY, MANDATORY EMAIL REVERT & CONDITIONS PRECEDENT')
     doc
       .font('Helvetica')
-      .fontSize(9.1)
+      .fontSize(8.9)
       .fillColor(SLATE_TEXT)
       .text(
-        `Please review and digitally accept this offer cum appointment letter along with Annexure I and Annexure II. This offer shall automatically stand withdrawn if we do not receive your digital acknowledgement and acceptance within ten (10) days from the date of issue (on or before ${expiryDateLong}). Your joining is subject to timely acceptance, completion of Staff Portal onboarding, and successful verification of your pre-boarding documents listed in Annexure II.`,
+        `This offer shall automatically stand withdrawn if we do not receive BOTH (a) your digital acceptance on the Offer Portal AND (b) your mandatory confirmation email sent to ${COMPANY_SUPPORT_EMAIL} stating "I accept this offer in my full consciousness and agree to all terms, conditions, and company compliances." within ${validDays} calendar days from issue (on or before ${expiryDateLong}). Joining is subject to timely acceptance, Staff Portal onboarding, and verification of pre-boarding documents in Annexure II.`,
         M_L,
         y,
-        { width: CONTENT_W, lineGap: 2.8 }
+        { width: CONTENT_W, lineGap: 2.5 }
       )
-    y = doc.y + 12
+    y = doc.y + 10
 
     // Authorised Signatory + Stamp PNG on left, Quick Acceptance Summary on right
     const sigRowY = y

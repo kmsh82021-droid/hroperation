@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { useParams } from "next/navigation"
-import { CheckCircle2, XCircle, ShieldCheck, Clock, Calendar, FileText, AlertCircle, Download } from "lucide-react"
+import { CheckCircle2, XCircle, ShieldCheck, Clock, Calendar, FileText, AlertCircle, Download, Mail } from "lucide-react"
 
 interface OfferData {
   id: string
@@ -136,6 +136,15 @@ export default function PublicOfferAcceptancePage() {
       : null
   const pdfInlineUrl = `/api/offers/${encodeURIComponent(token)}/pdf`
   const pdfDownloadUrl = `/api/offers/${encodeURIComponent(token)}/pdf?download=1`
+  const mandatoryDeclaration =
+    "I accept this offer in my full consciousness and agree to all terms, conditions, and company compliances."
+  const mandatoryMailto = `mailto:contact@zivicnexus.com?subject=${encodeURIComponent(
+    `Offer Acceptance — ${offer.role_title}${offer.offer_ref ? ` (${offer.offer_ref})` : ""}`
+  )}&body=${encodeURIComponent(
+    `Dear Zivic Nexus Team,\n\n${mandatoryDeclaration}\n\nCandidate Name: ${offer.candidate_name}\nRole: ${offer.role_title}${
+      offer.offer_ref ? `\nOffer Reference: ${offer.offer_ref}` : ""
+    }\nJoining Date: ${offer.joined_date}\n\nRegards,\n${offer.candidate_name}`
+  )}`
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 py-10 px-4">
@@ -268,15 +277,28 @@ export default function PublicOfferAcceptancePage() {
                 {offer.accepted_at ? new Date(offer.accepted_at).toLocaleString("en-IN") : "recorded"}.
                 A countersigned PDF copy has been emailed to you and archived with Zivic Nexus HR in Cloudflare D1.
               </p>
-              <a
-                href={pdfDownloadUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-bold text-white"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download Countersigned Offer Letter PDF
-              </a>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <a
+                  href={pdfDownloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-bold text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download Countersigned Offer Letter PDF
+                </a>
+                <a
+                  href={mandatoryMailto}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 hover:bg-orange-500 px-4 py-2 text-xs font-bold text-white"
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                  Send Mandatory Reply to contact@zivicnexus.com
+                </a>
+              </div>
+              <p className="text-[11px] text-amber-300/90 pt-1">
+                Reminder: Please also ensure you have emailed your mandatory compliance acceptance to{" "}
+                <strong>contact@zivicnexus.com</strong>{expiryLabel ? ` before ${expiryLabel}` : ""}.
+              </p>
             </div>
           ) : offer.status === "declined" ? (
             <div className="rounded-2xl border border-red-500/40 bg-red-500/10 p-5 text-center space-y-2">
@@ -307,6 +329,24 @@ export default function PublicOfferAcceptancePage() {
                   placeholder="Type your full legal name"
                   className="w-full h-11 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 text-sm text-white focus:border-orange-500 focus:outline-none"
                 />
+              </div>
+
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs space-y-1.5">
+                <p className="font-bold text-amber-300">
+                  Mandatory Email Reply Required{expiryLabel ? ` Before ${expiryLabel}` : ""}:
+                </p>
+                <p className="text-zinc-300 leading-relaxed">
+                  Along with signing below, you must also send an acceptance email to{" "}
+                  <strong className="text-white">contact@zivicnexus.com</strong> stating:{" "}
+                  <em className="text-amber-200">&ldquo;{mandatoryDeclaration}&rdquo;</em>
+                </p>
+                <a
+                  href={mandatoryMailto}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-amber-500/40 px-3 py-1.5 text-[11px] font-bold text-amber-300"
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                  Open Pre-Filled Acceptance Email to contact@zivicnexus.com
+                </a>
               </div>
 
               <label className="flex items-start gap-2.5 cursor-pointer text-xs text-zinc-300">

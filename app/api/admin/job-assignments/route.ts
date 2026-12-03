@@ -105,6 +105,15 @@ export async function GET() {
       daily_target_hours: Number(r.daily_target_hours) || 9,
       working_days_per_month: Number(r.working_days_per_month) || 26,
       work_timings: r.work_timings || '',
+      notice_period_days:
+        r.notice_period_days != null
+          ? Number(r.notice_period_days)
+          : r.track === 'Full-Time'
+          ? 30
+          : 15,
+      casual_leaves: Number(r.casual_leaves) || 0,
+      holiday_leaves: Number(r.holiday_leaves) || 0,
+      medical_leaves: Number(r.medical_leaves) || 0,
       leaves_per_week: r.leaves_per_week ?? null,
       leaves_per_month: r.leaves_per_month ?? null,
       leaves_per_year: r.leaves_per_year ?? null,

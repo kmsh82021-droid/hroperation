@@ -87,6 +87,10 @@ interface AssignableRole {
   daily_target_hours: number
   working_days_per_month: number
   work_timings: string
+  notice_period_days?: number
+  casual_leaves?: number
+  holiday_leaves?: number
+  medical_leaves?: number
   leaves_per_week: number | null
   leaves_per_month: number | null
   leaves_per_year: number | null
@@ -177,6 +181,7 @@ export default function AdminApplicantsPage() {
   const [overrideJoinedDate, setOverrideJoinedDate] = useState(
     () => getIstDateString()
   )
+  const [offerValidDays, setOfferValidDays] = useState("10")
   const [savingAssignment, setSavingAssignment] = useState(false)
 
   async function fetchApplicants() {
@@ -347,6 +352,10 @@ export default function AdminApplicantsPage() {
             candidate_phone: assignModalApplicant.phone || "",
             career_role_id: selectedRoleId,
             joined_date: overrideJoinedDate,
+            monthly_salary: overrideSalary === "" ? null : Number(overrideSalary),
+            daily_target_hours: overrideHours === "" ? 9 : Number(overrideHours),
+            working_days_per_month: overrideWorkDays === "" ? 26 : Number(overrideWorkDays),
+            valid_days: Math.max(1, Math.min(60, Number(offerValidDays) || 10)),
           }),
         })
         const offerData = await offerRes.json()
@@ -1434,15 +1443,32 @@ export default function AdminApplicantsPage() {
                 </label>
               </div>
 
-              <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
-                Joining Date
-                <input
-                  type="date"
-                  value={overrideJoinedDate}
-                  onChange={(e) => setOverrideJoinedDate(e.target.value)}
-                  className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
-                />
-              </label>
+              <div className={sendOfferOnSave ? "grid grid-cols-1 gap-3 sm:grid-cols-2" : ""}>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Joining Date
+                  <input
+                    type="date"
+                    value={overrideJoinedDate}
+                    onChange={(e) => setOverrideJoinedDate(e.target.value)}
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                  />
+                </label>
+                {sendOfferOnSave && (
+                  <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                    Offer Validity (Calendar Days)
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      step={1}
+                      required
+                      value={offerValidDays}
+                      onChange={(e) => setOfferValidDays(e.target.value)}
+                      className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                    />
+                  </label>
+                )}
+              </div>
 
               {(() => {
                 const chosen = assignableRoles.find((r) => r.id === selectedRoleId)
@@ -1452,33 +1478,40 @@ export default function AdminApplicantsPage() {
                 const hrs = Number(overrideHours) || 9
                 const daily = days > 0 ? Math.round(sal / days) : 0
                 const hourly = days > 0 && hrs > 0 ? Math.round(sal / days / hrs) : 0
+                const casual = Number(chosen.casual_leaves || 0)
+                const holiday = Number(chosen.holiday_leaves || 0)
+                const medical = Number(chosen.medical_leaves || 0)
+                const totalLeaves = casual + holiday + medical
+                const notice = chosen.notice_period_days ?? (chosen.track === "Full-Time" ? 30 : 15)
+                const validDaysNum = Math.max(1, Math.min(60, Number(offerValidDays) || 10))
+                const expDate = new Date(Date.now() + validDaysNum * 86400000).toLocaleDateString(
+                  "en-IN",
+                  { day: "numeric", month: "short", year: "numeric" }
+                )
                 return (
                   <div className="rounded-xl border border-border bg-muted/30 p-3.5 text-xs space-y-1.5">
                     <p className="font-semibold text-foreground">
-                      What will be applied &amp; shown to {assignModalApplicant.candidateName}:
+                      Dynamic Details Auto-Filled into the 9-Page Offer PDF &amp; Portal:
                     </p>
                     <p className="text-emerald-500 font-medium">
-                      Pay Grade: ₹{sal.toLocaleString("en-IN")}/mo → ₹{daily.toLocaleString("en-IN")}/day ({hrs}h full day) · ₹{hourly.toLocaleString("en-IN")}/hr prorated
+                      Pay Grade: {sal > 0 ? `₹${sal.toLocaleString("en-IN")}/mo → ₹${daily.toLocaleString("en-IN")}/day (${hrs}h full day) · ₹${hourly.toLocaleString("en-IN")}/hr` : "Unpaid (₹0 Stipend · AICTE Zero-Fee Undertaking)"}
+                    </p>
+                    <p className="text-muted-foreground">
+                      Duration: <strong className="text-foreground">{chosen.duration || "Standard"}</strong> · Timings: <strong className="text-foreground">{chosen.work_timings || `${hrs}h/day`}</strong> · Notice: <strong className="text-foreground">{notice} Days</strong>
                     </p>
                     <p className="text-blue-400">
-                      Leaves:{" "}
-                      {[
-                        chosen.leaves_per_week != null ? `${chosen.leaves_per_week}/week` : null,
-                        chosen.leaves_per_month != null ? `${chosen.leaves_per_month}/month` : null,
-                        chosen.leaves_per_year != null ? `${chosen.leaves_per_year}/year` : null,
-                        chosen.leaves_total != null ? `${chosen.leaves_total} total` : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ") || "Standard policy"}
+                      Leaves ({totalLeaves} Total): {casual} Casual · {holiday} Holiday · {medical} Medical
                     </p>
+                    {sendOfferOnSave && (
+                      <p className="text-amber-400 font-medium">
+                        Expires in {validDaysNum} days ({expDate}) · Mandatory email reply required to contact@zivicnexus.com
+                      </p>
+                    )}
                     {chosen.leave_clauses && (
                       <p className="text-muted-foreground line-clamp-2">
                         Clauses: {chosen.leave_clauses}
                       </p>
                     )}
-                    <p className="text-[11px] text-muted-foreground pt-1">
-                      If they already have a portal login, their profile &amp; leave balance sync immediately. Otherwise, terms auto-bind when they sign up with {assignModalApplicant.email}.
-                    </p>
                   </div>
                 )
               })()}

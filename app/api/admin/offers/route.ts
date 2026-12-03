@@ -69,6 +69,10 @@ export async function POST(request: NextRequest) {
     candidate_phone?: string
     career_role_id?: string
     joined_date?: string
+    monthly_salary?: number | null
+    daily_target_hours?: number | null
+    working_days_per_month?: number | null
+    valid_days?: number | null
   }
 
   const candidateEmail = (body.candidate_email || '').trim().toLowerCase()
@@ -96,6 +100,28 @@ export async function POST(request: NextRequest) {
       ? body.joined_date
       : getIstDateString()
 
+  const finalMonthlySalary =
+    body.monthly_salary != null && Number.isFinite(Number(body.monthly_salary)) && Number(body.monthly_salary) >= 0
+      ? Number(body.monthly_salary)
+      : Number(role.monthly_salary) || 0
+  const finalDailyHours =
+    body.daily_target_hours != null && Number(body.daily_target_hours) > 0
+      ? Number(body.daily_target_hours)
+      : Number(role.daily_target_hours) || 9
+  const finalWorkingDays =
+    body.working_days_per_month != null && Number(body.working_days_per_month) > 0
+      ? Number(body.working_days_per_month)
+      : Number(role.working_days_per_month) || 26
+  const validDays =
+    body.valid_days != null && Number.isFinite(Number(body.valid_days)) && Number(body.valid_days) >= 1
+      ? Math.min(60, Math.round(Number(body.valid_days)))
+      : 10
+
+  const compensationLabel =
+    finalMonthlySalary > 0
+      ? `₹${finalMonthlySalary.toLocaleString('en-IN')} / month`
+      : role.compensation || 'Unpaid / Performance-based'
+
   const offer = await createOfferInD1({
     lark_record_id: body.lark_record_id || null,
     candidate_name: candidateName,
@@ -107,14 +133,10 @@ export async function POST(request: NextRequest) {
     department: role.department || 'Operations',
     location: role.location || 'Lucknow',
     duration: role.duration || '',
-    compensation_label:
-      role.compensation ||
-      (Number(role.monthly_salary) > 0
-        ? `₹${Number(role.monthly_salary).toLocaleString('en-IN')} / month`
-        : 'Unpaid / Performance-based'),
-    monthly_salary: Number(role.monthly_salary) || 0,
-    daily_target_hours: Number(role.daily_target_hours) || 9,
-    working_days_per_month: Number(role.working_days_per_month) || 26,
+    compensation_label: compensationLabel,
+    monthly_salary: finalMonthlySalary,
+    daily_target_hours: finalDailyHours,
+    working_days_per_month: finalWorkingDays,
     work_timings: role.work_timings || 'Mon–Sat, 10:00 AM – 6:30 PM IST',
     notice_period_days:
       role.notice_period_days != null
@@ -129,6 +151,7 @@ export async function POST(request: NextRequest) {
     terms_conditions: role.terms_conditions || '',
     joined_date: joinedDate,
     sent_by_name: guard.senderName,
+    valid_days: validDays,
   })
 
   // Build public offer acceptance & PDF download links
@@ -163,6 +186,16 @@ export async function POST(request: NextRequest) {
 
   // Send Official Offer Letter Email (with attached multi-page PDF) via Lark Mail SMTP
   const totalLeaves = offer.casual_leaves + offer.holiday_leaves + offer.medical_leaves
+  const mandatoryReplyDeclaration =
+    'I accept this offer in my full consciousness and agree to all terms, conditions, and company compliances.'
+  const mailtoSubject = encodeURIComponent(
+    `Offer Acceptance — ${offer.role_title} (${offerRef})`
+  )
+  const mailtoBody = encodeURIComponent(
+    `Dear Zivic Nexus Team,\n\n${mandatoryReplyDeclaration}\n\nCandidate Name: ${candidateName}\nRole: ${offer.role_title}\nOffer Reference: ${offerRef}\nJoining Date: ${offer.joined_date}\n\nRegards,\n${candidateName}`
+  )
+  const mandatoryMailtoUrl = `mailto:contact@zivicnexus.com?subject=${mailtoSubject}&body=${mailtoBody}`
+
   const emailRes = await sendEmail({
     to: candidateEmail,
     subject: `Official Offer Cum Appointment Letter — ${offer.role_title} at Zivic Nexus (${offerRef})`,
@@ -177,7 +210,7 @@ export async function POST(request: NextRequest) {
           <h2 style="margin:6px 0 2px;color:#0f172a;font-size:21px;">
             Dear ${candidateName}, Greetings and Welcome to the Zivic Nexus Family!
           </h2>
-          <p style="margin:0;font-size:12px;color:#64748b;">Reference No: <strong>${offerRef}</strong></p>
+          <p style="margin:0;font-size:12px;color:#64748b;">Reference No: <strong>${offerRef}</strong> · Valid Until: <strong>${expiryDateDisplay}</strong></p>
         </div>
 
         <p style="font-size:14px;line-height:1.65;color:#1e293b;">
@@ -189,6 +222,7 @@ export async function POST(request: NextRequest) {
         <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:16px;margin:18px 0;font-size:13px;line-height:1.75;">
           <div><strong>Offer Reference:</strong> ${offerRef}</div>
           <div><strong>Role &amp; Department:</strong> ${offer.role_title} (${offer.track} · ${offer.department})</div>
+          ${offer.duration ? `<div><strong>Duration:</strong> ${offer.duration}</div>` : ''}
           <div><strong>Compensation / Stipend:</strong> ${offer.compensation_label}</div>
           <div><strong>Work Timings:</strong> ${offer.work_timings} (${offer.daily_target_hours} hrs/day · ${offer.working_days_per_month} working days/mo)</div>
           <div><strong>Location:</strong> ${offer.location}</div>
@@ -198,16 +232,31 @@ export async function POST(request: NextRequest) {
         </div>
 
         <p style="font-size:13.5px;line-height:1.65;color:#1e293b;">
-          <strong>To ensure a smooth onboarding and joining process, kindly follow these steps:</strong>
+          <strong>To confirm your acceptance and ensure a smooth joining process, BOTH steps below are mandatory before ${expiryDateDisplay}:</strong>
         </p>
         <ol style="font-size:13px;line-height:1.7;color:#334155;padding-left:20px;margin:8px 0 16px;">
-          <li>Review your attached Offer Cum Appointment Letter PDF (including <strong>Annexure I</strong> Compensation &amp; Leave Structure and <strong>Annexure II</strong> Terms &amp; Conditions).</li>
-          <li>Click the button below to digitally acknowledge and accept your offer on the Zivic Nexus Offer Portal.</li>
-          <li>Once accepted, complete your pre-boarding on the Staff Portal (<strong>zivicnexus.com/company</strong>) including Face ID, work location, and uploading your 6 verification documents (10th, 12th, Graduation/College ID, Aadhaar, PAN, and Character Certificate).</li>
+          <li><strong>Digital Portal Acceptance:</strong> Review your attached 9-page Offer Cum Appointment Letter PDF (including <strong>Annexure I</strong> and <strong>Annexure II</strong>) and click the button below to sign digitally on the Zivic Nexus Offer Portal.</li>
+          <li><strong>Mandatory Email Revert to contact@zivicnexus.com:</strong> Reply / send an official confirmation email from your registered email address to <a href="mailto:contact@zivicnexus.com" style="color:#ea580c;font-weight:bold;">contact@zivicnexus.com</a> before <strong>${expiryDateDisplay}</strong> containing the exact statement below.</li>
+          <li><strong>Staff Portal Pre-Boarding:</strong> Log in at <strong>zivicnexus.com/company</strong> to complete Face ID, work location setup, and upload your 6 verification documents (10th, 12th, Graduation/College ID, Aadhaar, PAN, and Character Certificate).</li>
         </ol>
 
+        <div style="background:#f8fafc;border:2px solid #0f172a;border-radius:12px;padding:15px 16px;margin:16px 0;font-size:13px;line-height:1.65;color:#0f172a;">
+          <div style="font-size:11px;font-weight:bold;letter-spacing:0.8px;color:#ea580c;text-transform:uppercase;margin-bottom:6px;">
+            Mandatory Email Confirmation Required (Before ${expiryDateDisplay})
+          </div>
+          You must send an acceptance email to <strong>contact@zivicnexus.com</strong> quoting Offer Reference <strong>${offerRef}</strong> with the following declaration:
+          <blockquote style="margin:10px 0;padding:10px 12px;background:#fff7ed;border-left:4px solid #ea580c;font-style:italic;font-weight:bold;color:#0f172a;">
+            "${mandatoryReplyDeclaration}"
+          </blockquote>
+          <div style="margin-top:10px;">
+            <a href="${mandatoryMailtoUrl}" style="display:inline-block;background:#0f172a;color:#ffffff;font-weight:bold;text-decoration:none;padding:9px 18px;border-radius:8px;font-size:12.5px;">
+              Send Mandatory Acceptance Email to contact@zivicnexus.com →
+            </a>
+          </div>
+        </div>
+
         <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:12px 14px;margin:16px 0;font-size:12.5px;line-height:1.6;color:#991b1b;">
-          <strong>Important Validity Notice:</strong> This Offer Cum Appointment Letter shall automatically stand withdrawn if we do not receive your digital acknowledgement and acceptance within <strong>ten (10) days</strong> from issue (on or before <strong>${expiryDateDisplay}</strong>). Your joining is subject to timely acceptance and verification of your pre-boarding documents.
+          <strong>Important Validity Notice:</strong> This Offer Cum Appointment Letter shall automatically stand withdrawn if we do not receive both your digital portal acceptance and your mandatory acceptance email to <strong>contact@zivicnexus.com</strong> within <strong>${validDays} calendar days</strong> from issue (on or before <strong>${expiryDateDisplay}</strong>). Your joining is subject to timely acceptance and verification of your pre-boarding documents.
         </div>
 
         <div style="text-align:center;margin:24px 0;">
