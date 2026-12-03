@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { useAuth } from "@/lib/providers"
+import { getIstDateString } from "@/lib/payroll"
+import { toast } from "sonner"
 import {
   Briefcase,
   Search,
@@ -21,6 +23,8 @@ import {
   PlayCircle,
   Pencil,
   X,
+  IndianRupee,
+  BadgeCheck,
 } from "lucide-react"
 
 interface ResumeItem {
@@ -53,6 +57,9 @@ interface OpenRole {
   location: string
   duration: string
   compensation?: string
+  monthly_salary?: number
+  daily_target_hours?: number
+  working_days_per_month?: number
   work_timings?: string
   highlights: string
   terms_conditions?: string
@@ -62,6 +69,42 @@ interface OpenRole {
   leaves_total?: number | null
   leave_clauses?: string
   status: "Recruiting" | "Not recruiting"
+}
+
+interface AssignableRole {
+  id: string
+  title: string
+  track: string
+  department: string
+  location: string
+  duration: string
+  compensation: string
+  monthly_salary: number
+  daily_target_hours: number
+  working_days_per_month: number
+  work_timings: string
+  leaves_per_week: number | null
+  leaves_per_month: number | null
+  leaves_per_year: number | null
+  leaves_total: number | null
+  leave_clauses: string
+  terms_conditions: string
+}
+
+interface JobAssignment {
+  id: string
+  user_id: string | null
+  employee_email: string
+  employee_name: string
+  career_role_id: string | null
+  role_title: string
+  monthly_salary: number
+  daily_target_hours: number
+  working_days_per_month: number
+  leaves_per_month: number | null
+  leaves_per_year: number | null
+  leaves_total: number | null
+  joined_date: string
 }
 
 const EVAL_OPTIONS = ["To be evaluated", "Passed", "Rejected"]
@@ -102,6 +145,9 @@ export default function AdminApplicantsPage() {
   const [newLocation, setNewLocation] = useState("Lucknow / Hybrid")
   const [newDuration, setNewDuration] = useState("3 – 6 Months")
   const [newCompensation, setNewCompensation] = useState("")
+  const [newMonthlySalary, setNewMonthlySalary] = useState("")
+  const [newDailyHours, setNewDailyHours] = useState("9")
+  const [newWorkingDays, setNewWorkingDays] = useState("26")
   const [newWorkTimings, setNewWorkTimings] = useState("Mon–Sat, 10:00 AM – 6:30 PM IST")
   const [newHighlights, setNewHighlights] = useState("")
   const [newTerms, setNewTerms] = useState("")
@@ -111,6 +157,19 @@ export default function AdminApplicantsPage() {
   const [newLeavesTotal, setNewLeavesTotal] = useState("6")
   const [newLeaveClauses, setNewLeaveClauses] = useState("")
   const [savingRole, setSavingRole] = useState(false)
+
+  // Job Assignment modal state (Apply job role, salary & leave terms when hired)
+  const [assignableRoles, setAssignableRoles] = useState<AssignableRole[]>([])
+  const [assignmentsByEmail, setAssignmentsByEmail] = useState<Record<string, JobAssignment>>({})
+  const [assignModalApplicant, setAssignModalApplicant] = useState<Applicant | null>(null)
+  const [selectedRoleId, setSelectedRoleId] = useState("")
+  const [overrideSalary, setOverrideSalary] = useState("")
+  const [overrideHours, setOverrideHours] = useState("9")
+  const [overrideWorkDays, setOverrideWorkDays] = useState("26")
+  const [overrideJoinedDate, setOverrideJoinedDate] = useState(
+    () => getIstDateString()
+  )
+  const [savingAssignment, setSavingAssignment] = useState(false)
 
   async function fetchApplicants() {
     setLoading(true)
@@ -151,8 +210,28 @@ export default function AdminApplicantsPage() {
     }
   }
 
+  async function fetchJobAssignments() {
+    try {
+      const res = await fetch("/api/admin/job-assignments", { cache: "no-store" })
+      const data = await res.json()
+      if (res.ok) {
+        setAssignableRoles(data.roles || [])
+        const map: Record<string, JobAssignment> = {}
+        for (const a of data.assignments || []) {
+          if (a.employee_email) {
+            map[String(a.employee_email).toLowerCase()] = a
+          }
+        }
+        setAssignmentsByEmail(map)
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
   useEffect(() => {
     fetchApplicants()
+    fetchJobAssignments()
   }, [])
 
   useEffect(() => {
@@ -160,6 +239,89 @@ export default function AdminApplicantsPage() {
       fetchOpenRoles()
     }
   }, [isStrictAdmin])
+
+  function openAssignModal(applicant: Applicant) {
+    const existing = applicant.email
+      ? assignmentsByEmail[applicant.email.trim().toLowerCase()]
+      : undefined
+    const defaultRoleId =
+      existing?.career_role_id || assignableRoles[0]?.id || ""
+    const matchedRole = assignableRoles.find((r) => r.id === defaultRoleId)
+
+    setAssignModalApplicant(applicant)
+    setSelectedRoleId(defaultRoleId)
+    setOverrideSalary(
+      existing?.monthly_salary != null
+        ? String(existing.monthly_salary)
+        : matchedRole?.monthly_salary
+        ? String(matchedRole.monthly_salary)
+        : ""
+    )
+    setOverrideHours(
+      String(existing?.daily_target_hours ?? matchedRole?.daily_target_hours ?? 9)
+    )
+    setOverrideWorkDays(
+      String(existing?.working_days_per_month ?? matchedRole?.working_days_per_month ?? 26)
+    )
+    setOverrideJoinedDate(
+      existing?.joined_date || getIstDateString()
+    )
+  }
+
+  function handleSelectModalRole(roleId: string) {
+    setSelectedRoleId(roleId)
+    const r = assignableRoles.find((item) => item.id === roleId)
+    if (r) {
+      setOverrideSalary(r.monthly_salary ? String(r.monthly_salary) : "")
+      setOverrideHours(String(r.daily_target_hours || 9))
+      setOverrideWorkDays(String(r.working_days_per_month || 26))
+    }
+  }
+
+  async function handleSaveJobAssignment(e: React.FormEvent) {
+    e.preventDefault()
+    if (!assignModalApplicant || !selectedRoleId) return
+    if (!assignModalApplicant.email?.trim()) {
+      toast.error("This applicant has no email address to link their job terms.")
+      return
+    }
+    setSavingAssignment(true)
+    try {
+      const res = await fetch("/api/admin/job-assignments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          career_role_id: selectedRoleId,
+          employee_email: assignModalApplicant.email.trim().toLowerCase(),
+          employee_name: assignModalApplicant.candidateName || "",
+          monthly_salary: overrideSalary === "" ? null : Number(overrideSalary),
+          daily_target_hours: overrideHours === "" ? 9 : Number(overrideHours),
+          working_days_per_month: overrideWorkDays === "" ? 26 : Number(overrideWorkDays),
+          joined_date: overrideJoinedDate,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || "Could not apply job terms.")
+        return
+      }
+
+      // Ensure Lark Hiring Status is marked Hired if not already
+      if (assignModalApplicant.hiringStatus !== "Hired") {
+        await updateField(assignModalApplicant.recordId, { hiringStatus: "Hired" })
+      }
+
+      await fetchJobAssignments()
+      toast.success(
+        data.linkedUserId
+          ? `Job terms applied & synced to ${assignModalApplicant.candidateName}'s portal account!`
+          : `Job terms saved! They will auto-apply when ${assignModalApplicant.email} logs into the portal.`
+      )
+      setAssignModalApplicant(null)
+    } finally {
+      setSavingAssignment(false)
+    }
+  }
 
   async function updateField(
     recordId: string,
@@ -190,6 +352,9 @@ export default function AdminApplicantsPage() {
     setNewLocation(role.location || "Lucknow / Hybrid")
     setNewDuration(role.duration || (role.track === "Full-Time" ? "Full-Time" : "3 – 6 Months"))
     setNewCompensation(role.compensation || "")
+    setNewMonthlySalary(role.monthly_salary ? String(role.monthly_salary) : "")
+    setNewDailyHours(String(role.daily_target_hours ?? 9))
+    setNewWorkingDays(String(role.working_days_per_month ?? 26))
     setNewWorkTimings(role.work_timings || "Mon–Sat, 10:00 AM – 6:30 PM IST")
     setNewHighlights(role.highlights || "")
     setNewTerms(role.terms_conditions || "")
@@ -209,6 +374,9 @@ export default function AdminApplicantsPage() {
     setNewLocation("Lucknow / Hybrid")
     setNewDuration("3 – 6 Months")
     setNewCompensation("")
+    setNewMonthlySalary("")
+    setNewDailyHours("9")
+    setNewWorkingDays("26")
     setNewWorkTimings("Mon–Sat, 10:00 AM – 6:30 PM IST")
     setNewHighlights("")
     setNewTerms("")
@@ -233,6 +401,9 @@ export default function AdminApplicantsPage() {
         location: newLocation.trim() || "Lucknow",
         duration: newDuration.trim() || (newTrack === "Full-Time" ? "Full-Time" : "3 – 6 Months"),
         compensation: newCompensation.trim(),
+        monthly_salary: newMonthlySalary === "" ? 0 : Number(newMonthlySalary),
+        daily_target_hours: newDailyHours === "" ? 9 : Number(newDailyHours),
+        working_days_per_month: newWorkingDays === "" ? 26 : Number(newWorkingDays),
         work_timings: newWorkTimings.trim() || "Mon–Sat, 10:00 AM – 6:30 PM IST",
         highlights: newHighlights.trim(),
         terms_conditions: newTerms.trim(),
@@ -252,7 +423,7 @@ export default function AdminApplicantsPage() {
         setRolesError(data.error || (editingRoleId ? "Could not update role." : "Could not create role."))
       } else {
         resetRoleForm()
-        await fetchOpenRoles()
+        await Promise.all([fetchOpenRoles(), fetchJobAssignments()])
       }
     } finally {
       setSavingRole(false)
@@ -286,6 +457,7 @@ export default function AdminApplicantsPage() {
       })
       if (res.ok) {
         setOpenRoles((prev) => prev.filter((r) => r.recordId !== recordId))
+        await fetchJobAssignments()
       }
     } finally {
       setUpdatingId(null)
@@ -610,12 +782,18 @@ export default function AdminApplicantsPage() {
                           </select>
                         </td>
 
-                        <td className="px-4 py-3.5 align-top">
+                        <td className="px-4 py-3.5 align-top space-y-2">
                           <select
                             disabled={updatingId === a.recordId}
                             value={a.hiringStatus}
-                            onChange={(e) => updateField(a.recordId, { hiringStatus: e.target.value })}
-                            className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium"
+                            onChange={(e) => {
+                              const nextVal = e.target.value
+                              updateField(a.recordId, { hiringStatus: nextVal })
+                              if (nextVal === "Hired" && a.email) {
+                                openAssignModal({ ...a, hiringStatus: nextVal })
+                              }
+                            }}
+                            className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium w-full"
                           >
                             {HIRING_OPTIONS.map((o) => (
                               <option key={o || "pending"} value={o}>
@@ -623,6 +801,28 @@ export default function AdminApplicantsPage() {
                               </option>
                             ))}
                           </select>
+
+                          {a.email && (() => {
+                            const assigned = assignmentsByEmail[a.email.trim().toLowerCase()]
+                            return (
+                              <div className="space-y-1">
+                                {assigned && (
+                                  <div className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-500 max-w-[180px] truncate" title={`${assigned.role_title} · ₹${Number(assigned.monthly_salary || 0).toLocaleString("en-IN")}/mo`}>
+                                    <BadgeCheck className="h-3 w-3 shrink-0" />
+                                    <span className="truncate">{assigned.role_title}</span>
+                                  </div>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openAssignModal(a)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-orange-500/30 bg-orange-500/10 px-2 py-1 text-[11px] font-semibold text-orange-500 hover:bg-orange-500/20 cursor-pointer"
+                                >
+                                  <IndianRupee className="h-3 w-3" />
+                                  {assigned ? "Edit Job & Pay" : "Assign Job & Pay"}
+                                </button>
+                              </div>
+                            )
+                          })()}
                         </td>
                       </tr>
                     ))}
@@ -726,7 +926,7 @@ export default function AdminApplicantsPage() {
                 type="text"
                 value={newCompensation}
                 onChange={(e) => setNewCompensation(e.target.value)}
-                placeholder="Stipend / Salary (e.g. ₹8,000 – ₹12,000 / month + PPO)"
+                placeholder="Stipend / Salary Display Label (e.g. ₹15,000 / month + PPO)"
                 className="h-10 rounded-xl border border-border bg-background px-3.5 text-sm focus:border-orange-500 focus:outline-none"
               />
               <input
@@ -736,6 +936,59 @@ export default function AdminApplicantsPage() {
                 placeholder="Work Timings (e.g. Mon–Sat, 10:00 AM – 6:30 PM IST)"
                 className="h-10 rounded-xl border border-border bg-background px-3.5 text-sm focus:border-orange-500 focus:outline-none"
               />
+            </div>
+
+            {/* Structured Payroll & Daily Pay Grade */}
+            <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3.5 space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-emerald-500 flex items-center gap-1.5">
+                <IndianRupee className="h-3.5 w-3.5" />
+                Payroll &amp; Daily Pay Grade (Auto-Applied When Hired)
+              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Monthly Salary / Stipend (₹)
+                  <input
+                    type="number"
+                    min={0}
+                    step="100"
+                    value={newMonthlySalary}
+                    onChange={(e) => setNewMonthlySalary(e.target.value)}
+                    placeholder="e.g. 18000"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Daily Target Hours (Full Day Pay)
+                  <input
+                    type="number"
+                    min={1}
+                    max={24}
+                    step="0.5"
+                    value={newDailyHours}
+                    onChange={(e) => setNewDailyHours(e.target.value)}
+                    placeholder="9"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Working Days / Month
+                  <input
+                    type="number"
+                    min={1}
+                    max={31}
+                    step="1"
+                    value={newWorkingDays}
+                    onChange={(e) => setNewWorkingDays(e.target.value)}
+                    placeholder="26"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+              {Number(newMonthlySalary) > 0 && Number(newWorkingDays) > 0 && Number(newDailyHours) > 0 && (
+                <p className="text-[11px] text-emerald-500/90">
+                  Daily Pay Grade: <strong>₹{Math.round(Number(newMonthlySalary) / Number(newWorkingDays)).toLocaleString("en-IN")}/day</strong> for {newDailyHours}h · Prorated rate: <strong>₹{Math.round(Number(newMonthlySalary) / Number(newWorkingDays) / Number(newDailyHours)).toLocaleString("en-IN")}/hr</strong>
+                </p>
+              )}
             </div>
 
             <input
@@ -888,6 +1141,17 @@ export default function AdminApplicantsPage() {
                         {r.work_timings ? ` · ${r.work_timings}` : ""}
                         {r.highlights ? ` — ${r.highlights}` : ""}
                       </p>
+                      {(r.monthly_salary ?? 0) > 0 && (
+                        <p className="text-[11px] text-emerald-500/90">
+                          <strong>Payroll:</strong> ₹{Number(r.monthly_salary).toLocaleString("en-IN")}/mo ·{" "}
+                          {r.daily_target_hours ?? 9}h/day full pay grade ·{" "}
+                          {r.working_days_per_month ?? 26} working days/mo (₹
+                          {Math.round(
+                            Number(r.monthly_salary) / (Number(r.working_days_per_month) || 26)
+                          ).toLocaleString("en-IN")}
+                          /day)
+                        </p>
+                      )}
                       {(r.leaves_per_week != null || r.leaves_per_month != null || r.leaves_per_year != null || r.leaves_total != null) && (
                         <p className="text-[11px] text-blue-400/90">
                           <strong>Leaves:</strong>{" "}
@@ -950,6 +1214,163 @@ export default function AdminApplicantsPage() {
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Assign Job Role, Salary & Leave Terms Modal */}
+      {assignModalApplicant && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-border bg-card shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border px-5 py-4">
+              <div>
+                <h2 className="text-base font-bold flex items-center gap-2">
+                  <IndianRupee className="h-4 w-4 text-orange-500" />
+                  Apply Job Terms &amp; Pay Grade
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {assignModalApplicant.candidateName} ({assignModalApplicant.email})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAssignModalApplicant(null)}
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveJobAssignment} className="p-5 space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-muted-foreground">
+                  Select Hired Job Role
+                </label>
+                <select
+                  required
+                  value={selectedRoleId}
+                  onChange={(e) => handleSelectModalRole(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm"
+                >
+                  <option value="" disabled>
+                    Choose a job role...
+                  </option>
+                  {assignableRoles.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.title} ({r.track} · {r.department})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1 sm:col-span-2">
+                  Monthly Salary (₹)
+                  <input
+                    type="number"
+                    min={0}
+                    step="100"
+                    required
+                    value={overrideSalary}
+                    onChange={(e) => setOverrideSalary(e.target.value)}
+                    placeholder="e.g. 18000"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Target Hrs/Day
+                  <input
+                    type="number"
+                    min={1}
+                    max={24}
+                    step="0.5"
+                    required
+                    value={overrideHours}
+                    onChange={(e) => setOverrideHours(e.target.value)}
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Work Days/Mo
+                  <input
+                    type="number"
+                    min={1}
+                    max={31}
+                    step="1"
+                    required
+                    value={overrideWorkDays}
+                    onChange={(e) => setOverrideWorkDays(e.target.value)}
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                  />
+                </label>
+              </div>
+
+              <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                Joining Date
+                <input
+                  type="date"
+                  value={overrideJoinedDate}
+                  onChange={(e) => setOverrideJoinedDate(e.target.value)}
+                  className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                />
+              </label>
+
+              {(() => {
+                const chosen = assignableRoles.find((r) => r.id === selectedRoleId)
+                if (!chosen) return null
+                const sal = Number(overrideSalary) || 0
+                const days = Number(overrideWorkDays) || 26
+                const hrs = Number(overrideHours) || 9
+                const daily = days > 0 ? Math.round(sal / days) : 0
+                const hourly = days > 0 && hrs > 0 ? Math.round(sal / days / hrs) : 0
+                return (
+                  <div className="rounded-xl border border-border bg-muted/30 p-3.5 text-xs space-y-1.5">
+                    <p className="font-semibold text-foreground">
+                      What will be applied &amp; shown to {assignModalApplicant.candidateName}:
+                    </p>
+                    <p className="text-emerald-500 font-medium">
+                      Pay Grade: ₹{sal.toLocaleString("en-IN")}/mo → ₹{daily.toLocaleString("en-IN")}/day ({hrs}h full day) · ₹{hourly.toLocaleString("en-IN")}/hr prorated
+                    </p>
+                    <p className="text-blue-400">
+                      Leaves:{" "}
+                      {[
+                        chosen.leaves_per_week != null ? `${chosen.leaves_per_week}/week` : null,
+                        chosen.leaves_per_month != null ? `${chosen.leaves_per_month}/month` : null,
+                        chosen.leaves_per_year != null ? `${chosen.leaves_per_year}/year` : null,
+                        chosen.leaves_total != null ? `${chosen.leaves_total} total` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "Standard policy"}
+                    </p>
+                    {chosen.leave_clauses && (
+                      <p className="text-muted-foreground line-clamp-2">
+                        Clauses: {chosen.leave_clauses}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-muted-foreground pt-1">
+                      If they already have a portal login, their profile &amp; leave balance sync immediately. Otherwise, terms auto-bind when they sign up with {assignModalApplicant.email}.
+                    </p>
+                  </div>
+                )
+              })()}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAssignModalApplicant(null)}
+                  className="h-9 rounded-xl border border-border px-4 text-xs font-semibold hover:bg-accent cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingAssignment || !selectedRoleId}
+                  className="h-9 rounded-xl bg-gradient-to-r from-red-600 to-orange-500 px-5 text-xs font-bold text-white hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                >
+                  {savingAssignment ? "Applying..." : "Apply Job Terms to Employee"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

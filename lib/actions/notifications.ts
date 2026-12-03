@@ -390,6 +390,48 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
     } catch {
       // Ignore if profile_change_requests table is not yet initialized in Supabase 2
     }
+
+    // Job Role, Salary & Leave Terms assignment notification (in-app only, zero email spam)
+    try {
+      const userEmailLower = (user.email || "").trim().toLowerCase()
+      const { data: myJobById } = await sb2
+        .from("employee_job_assignments")
+        .select("id, role_title, monthly_salary, daily_target_hours, updated_at")
+        .eq("user_id", user.id)
+        .eq("status", "active")
+        .gte("updated_at", thirtyDaysAgoStr)
+        .limit(1)
+        .maybeSingle()
+
+      let myJob = myJobById
+      if (!myJob && userEmailLower) {
+        const { data: myJobByEmail } = await sb2
+          .from("employee_job_assignments")
+          .select("id, role_title, monthly_salary, daily_target_hours, updated_at")
+          .eq("employee_email", userEmailLower)
+          .eq("status", "active")
+          .gte("updated_at", thirtyDaysAgoStr)
+          .limit(1)
+          .maybeSingle()
+        myJob = myJobByEmail
+      }
+
+      if (myJob) {
+        const salLabel = Number(myJob.monthly_salary) > 0
+          ? `₹${Number(myJob.monthly_salary).toLocaleString("en-IN")}/mo`
+          : "View leave & pay terms"
+        notifications.push({
+          id: `job-${myJob.id}`,
+          kind: "task_approved",
+          label: `Job Terms Applied: ${myJob.role_title}`,
+          sub: `${salLabel} · ${myJob.daily_target_hours || 9}h/day pay grade`,
+          timestamp: myJob.updated_at,
+          link: "/payroll",
+        })
+      }
+    } catch {
+      // Ignore if employee_job_assignments table is not yet initialized in Supabase 2
+    }
   }
 
   notifications.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())

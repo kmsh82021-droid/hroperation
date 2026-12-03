@@ -72,6 +72,9 @@ export async function GET() {
     location: r.location || 'Lucknow',
     duration: r.duration || (r.track === 'Full-Time' ? 'Full-Time' : '3 – 6 Months'),
     compensation: r.compensation || '',
+    monthly_salary: Number(r.monthly_salary) || 0,
+    daily_target_hours: Number(r.daily_target_hours) || 9,
+    working_days_per_month: Number(r.working_days_per_month) || 26,
     work_timings: r.work_timings || '',
     highlights: r.highlights || '',
     terms_conditions: r.terms_conditions || '',
@@ -104,6 +107,9 @@ export async function POST(request: NextRequest) {
     location?: string
     duration?: string
     compensation?: string
+    monthly_salary?: number | null
+    daily_target_hours?: number | null
+    working_days_per_month?: number | null
     work_timings?: string
     highlights?: string
     terms_conditions?: string
@@ -135,6 +141,9 @@ export async function POST(request: NextRequest) {
       location: body.location?.trim() || 'Lucknow / Hybrid',
       duration: body.duration?.trim() || (track === 'Full-Time' ? 'Full-Time' : '3 – 6 Months'),
       compensation: body.compensation?.trim() || '',
+      monthly_salary: toNumOrNull(body.monthly_salary) ?? 0,
+      daily_target_hours: toNumOrNull(body.daily_target_hours) ?? 9,
+      working_days_per_month: Math.max(1, Math.round(toNumOrNull(body.working_days_per_month) ?? 26)),
       work_timings: body.work_timings?.trim() || 'Mon–Sat, 10:00 AM – 6:30 PM IST',
       highlights: body.highlights?.trim() || '',
       terms_conditions: body.terms_conditions?.trim() || '',
@@ -175,6 +184,9 @@ export async function PATCH(request: NextRequest) {
     location?: string
     duration?: string
     compensation?: string
+    monthly_salary?: number | null
+    daily_target_hours?: number | null
+    working_days_per_month?: number | null
     work_timings?: string
     highlights?: string
     terms_conditions?: string
@@ -203,6 +215,11 @@ export async function PATCH(request: NextRequest) {
   if (body.location !== undefined) patch.location = body.location.trim()
   if (body.duration !== undefined) patch.duration = body.duration.trim()
   if (body.compensation !== undefined) patch.compensation = body.compensation.trim()
+  if (body.monthly_salary !== undefined) patch.monthly_salary = toNumOrNull(body.monthly_salary) ?? 0
+  if (body.daily_target_hours !== undefined) patch.daily_target_hours = toNumOrNull(body.daily_target_hours) ?? 9
+  if (body.working_days_per_month !== undefined) {
+    patch.working_days_per_month = Math.max(1, Math.round(toNumOrNull(body.working_days_per_month) ?? 26))
+  }
   if (body.work_timings !== undefined) patch.work_timings = body.work_timings.trim()
   if (body.highlights !== undefined) patch.highlights = body.highlights.trim()
   if (body.terms_conditions !== undefined) patch.terms_conditions = body.terms_conditions.trim()

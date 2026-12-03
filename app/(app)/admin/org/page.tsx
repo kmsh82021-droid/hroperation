@@ -6,8 +6,10 @@ import { Input } from "@/components/ui/input"
 import { Trash2, Plus } from "lucide-react"
 import { createDepartment, deleteDepartment, createLocation, deleteLocation } from "@/lib/actions/admin"
 import { getCurrentUser } from "@/lib/actions/auth"
+import { getSupabase2Admin } from "@/lib/supabase/admin2"
+import { parseSalaryFromText } from "@/lib/payroll"
 import DeptHeadSelect from "./dept-head-select"
-import { TeamManagerAssignments, type StaffAssignmentRow } from "./team-manager-assignments"
+import { TeamManagerAssignments, type StaffAssignmentRow, type CareerRoleOption } from "./team-manager-assignments"
 
 export default async function AdminOrgPage() {
   const _authCtx = await getCurrentUser()
@@ -17,12 +19,15 @@ export default async function AdminOrgPage() {
   const roles = (rolesData ?? []).map((r: { role: string }) => r.role)
   if (!roles.includes("admin") && !roles.includes("director")) redirect("/")
 
+  const sb2 = getSupabase2Admin()
   const [
     { data: departments },
     { data: locations },
     { data: usersData },
     { data: allRoles },
     approversRes,
+    careerRolesRes,
+    jobAssignmentsRes,
   ] = await Promise.all([
     supabaseAdmin.from("departments").select("id, name, description, head_user_id").order("name"),
     supabaseAdmin.from("locations").select("id, name, address, city").order("name"),
@@ -36,7 +41,35 @@ export default async function AdminOrgPage() {
       .from("user_approvers")
       .select("user_id, approver_id, priority")
       .order("priority", { ascending: true }),
+    sb2
+      ? sb2.from("career_roles").select("*").order("title")
+      : Promise.resolve({ data: [], error: null }),
+    sb2
+      ? sb2.from("employee_job_assignments").select("user_id, employee_email, career_role_id, role_title, monthly_salary").eq("status", "active")
+      : Promise.resolve({ data: [], error: null }),
   ])
+
+  const careerRoles: CareerRoleOption[] = (!careerRolesRes.error && careerRolesRes.data ? careerRolesRes.data : []).map((r: any) => ({
+    id: r.id,
+    title: r.title,
+    track: r.track || "Full-Time",
+    monthly_salary: Number(r.monthly_salary) || parseSalaryFromText(r.compensation),
+    daily_target_hours: Number(r.daily_target_hours) || 9,
+  }))
+
+  const jobByUserId = new Map<string, { career_role_id: string | null; role_title: string; monthly_salary: number }>()
+  const jobByEmail = new Map<string, { career_role_id: string | null; role_title: string; monthly_salary: number }>()
+  if (!jobAssignmentsRes.error && jobAssignmentsRes.data) {
+    for (const ja of jobAssignmentsRes.data as any[]) {
+      const info = {
+        career_role_id: ja.career_role_id || null,
+        role_title: ja.role_title || "",
+        monthly_salary: Number(ja.monthly_salary) || 0,
+      }
+      if (ja.user_id) jobByUserId.set(ja.user_id, info)
+      if (ja.employee_email) jobByEmail.set(String(ja.employee_email).toLowerCase(), info)
+    }
+  }
 
   const rolesByUser = new Map<string, string[]>()
   for (const r of allRoles ?? []) {
@@ -63,6 +96,8 @@ export default async function AdminOrgPage() {
       : rList.includes("manager")
       ? "manager"
       : "employee"
+    const emailLower = (u.email || "").trim().toLowerCase()
+    const assignedJob = jobByUserId.get(u.id) ?? jobByEmail.get(emailLower) ?? null
     return {
       id: u.id,
       name: (u.display_name || u.full_name || u.email?.split("@")[0] || "Staff").trim(),
@@ -70,6 +105,9 @@ export default async function AdminOrgPage() {
       department_id: u.department_id || null,
       manager_id: managerByUser.get(u.id) || null,
       primary_role: primaryRole,
+      career_role_id: assignedJob?.career_role_id ?? null,
+      assigned_role_title: assignedJob?.role_title ?? null,
+      monthly_salary: assignedJob?.monthly_salary ?? null,
     }
   })
 
@@ -145,10 +183,11 @@ export default async function AdminOrgPage() {
         </Card>
       </div>
 
-      {/* Team Members: Direct Manager, Department & Role Assignments */}
+      {/* Team Members: Direct Manager, Department, Job Role & Access Role Assignments */}
       <TeamManagerAssignments
         initialStaff={staffRows}
         departments={(departments ?? []).map((d: any) => ({ id: d.id, name: d.name }))}
+        careerRoles={careerRoles}
         currentUserId={user.id}
       />
     </div>

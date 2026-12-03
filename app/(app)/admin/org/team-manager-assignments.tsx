@@ -13,6 +13,17 @@ export interface StaffAssignmentRow {
   department_id: string | null
   manager_id: string | null
   primary_role: "employee" | "manager" | "director" | "admin"
+  career_role_id?: string | null
+  assigned_role_title?: string | null
+  monthly_salary?: number | null
+}
+
+export interface CareerRoleOption {
+  id: string
+  title: string
+  track: string
+  monthly_salary: number
+  daily_target_hours: number
 }
 
 interface DepartmentOption {
@@ -23,10 +34,11 @@ interface DepartmentOption {
 interface Props {
   initialStaff: StaffAssignmentRow[]
   departments: DepartmentOption[]
+  careerRoles: CareerRoleOption[]
   currentUserId: string
 }
 
-export function TeamManagerAssignments({ initialStaff, departments, currentUserId }: Props) {
+export function TeamManagerAssignments({ initialStaff, departments, careerRoles, currentUserId }: Props) {
   const router = useRouter()
   const [staff, setStaff] = useState<StaffAssignmentRow[]>(initialStaff)
   const [search, setSearch] = useState("")
@@ -83,6 +95,49 @@ export function TeamManagerAssignments({ initialStaff, departments, currentUserI
     }
   }
 
+  async function assignJobRole(person: StaffAssignmentRow, careerRoleId: string) {
+    if (!careerRoleId) return
+    setBusyId(person.id)
+    try {
+      const res = await fetch("/api/admin/job-assignments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          career_role_id: careerRoleId,
+          user_id: person.id,
+          employee_email: person.email,
+          employee_name: person.name,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || "Could not assign job role.")
+        return
+      }
+      const chosen = careerRoles.find((r) => r.id === careerRoleId)
+      setStaff((prev) =>
+        prev.map((row) =>
+          row.id === person.id
+            ? {
+                ...row,
+                career_role_id: careerRoleId,
+                assigned_role_title: chosen?.title ?? row.assigned_role_title,
+                monthly_salary: data.assignment?.monthly_salary ?? chosen?.monthly_salary ?? row.monthly_salary,
+              }
+            : row
+        )
+      )
+      setSavedId(person.id)
+      setTimeout(() => setSavedId((cur) => (cur === person.id ? null : cur)), 2000)
+      toast.success(
+        `Applied "${chosen?.title || "Job Role"}" salary & leave terms to ${person.name}!`
+      )
+      router.refresh()
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   return (
     <div className="rounded-2xl border border-border bg-card shadow-sm overflow-hidden">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 border-b border-border">
@@ -122,9 +177,10 @@ export function TeamManagerAssignments({ initialStaff, departments, currentUserI
           <thead className="border-b border-border bg-muted/40 text-xs uppercase text-muted-foreground">
             <tr>
               <th className="px-4 py-3 font-semibold">Employee</th>
+              <th className="px-4 py-3 font-semibold">Job Role &amp; Pay Terms</th>
               <th className="px-4 py-3 font-semibold">Department</th>
               <th className="px-4 py-3 font-semibold">Direct Reporting Manager</th>
-              <th className="px-4 py-3 font-semibold">Role</th>
+              <th className="px-4 py-3 font-semibold">Portal Role</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -147,6 +203,27 @@ export function TeamManagerAssignments({ initialStaff, departments, currentUserI
                         <div className="text-xs text-muted-foreground">{person.email}</div>
                       </div>
                     </div>
+                  </td>
+
+                  <td className="px-4 py-3">
+                    <select
+                      value={person.career_role_id ?? ""}
+                      disabled={isBusy || careerRoles.length === 0}
+                      onChange={(e) => assignJobRole(person, e.target.value)}
+                      className="h-9 w-full min-w-[190px] rounded-xl border border-border bg-background px-2.5 text-xs font-medium disabled:opacity-60"
+                    >
+                      <option value="">
+                        {person.assigned_role_title
+                          ? `${person.assigned_role_title} (Assigned)`
+                          : "— Assign Job Role —"}
+                      </option>
+                      {careerRoles.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.title}
+                          {r.monthly_salary > 0 ? ` · ₹${r.monthly_salary.toLocaleString("en-IN")}/mo` : ""}
+                        </option>
+                      ))}
+                    </select>
                   </td>
 
                   <td className="px-4 py-3">
@@ -215,7 +292,7 @@ export function TeamManagerAssignments({ initialStaff, departments, currentUserI
 
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-4 py-8 text-center text-xs text-muted-foreground">
+                <td colSpan={5} className="px-4 py-8 text-center text-xs text-muted-foreground">
                   No staff members match your search.
                 </td>
               </tr>
