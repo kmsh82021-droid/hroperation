@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
+import { getSupabase2Admin } from '@/lib/supabase/admin2'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,7 +26,18 @@ export async function GET(request: NextRequest) {
   const ctx = await getAuthContext()
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const { data: own, error } = await (supabaseAdmin as any)
+  const sb2 = getSupabase2Admin()
+  if (!sb2) {
+    return NextResponse.json({
+      completed: true,
+      missingTable: true,
+      isAdmin: ctx.isAdmin,
+      profile: null,
+      allProfiles: [],
+    })
+  }
+
+  const { data: own, error } = await sb2
     .from('employee_onboarding_profiles')
     .select(
       'user_id, phone, work_address, work_lat, work_lng, allowed_radius_m, face_photo_data_url, terms_accepted, terms_accepted_at, is_locked, updated_at'
@@ -54,7 +66,7 @@ export async function GET(request: NextRequest) {
   let allProfiles: any[] = []
   if (scope === 'all' && ctx.isAdmin) {
     const [{ data: rows }, { data: users }] = await Promise.all([
-      (supabaseAdmin as any)
+      sb2
         .from('employee_onboarding_profiles')
         .select(
           'user_id, phone, work_address, work_lat, work_lng, allowed_radius_m, face_photo_data_url, terms_accepted, terms_accepted_at, is_locked, updated_at'
@@ -128,8 +140,13 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  const sb2 = getSupabase2Admin()
+  if (!sb2) {
+    return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
+  }
+
   // Check lock status (non-admins cannot overwrite once locked)
-  const { data: existing } = await (supabaseAdmin as any)
+  const { data: existing } = await sb2
     .from('employee_onboarding_profiles')
     .select('is_locked, allowed_radius_m')
     .eq('user_id', ctx.user.id)
@@ -146,7 +163,7 @@ export async function POST(request: NextRequest) {
   }
 
   const now = new Date().toISOString()
-  const { error: upsertErr } = await (supabaseAdmin as any)
+  const { error: upsertErr } = await sb2
     .from('employee_onboarding_profiles')
     .upsert(
       {
@@ -196,8 +213,13 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'user_id and action are required.' }, { status: 400 })
   }
 
+  const sb2 = getSupabase2Admin()
+  if (!sb2) {
+    return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
+  }
+
   if (body.action === 'reset') {
-    const { error } = await (supabaseAdmin as any)
+    const { error } = await sb2
       .from('employee_onboarding_profiles')
       .delete()
       .eq('user_id', body.user_id)
@@ -207,7 +229,7 @@ export async function PATCH(request: NextRequest) {
 
   if (body.action === 'update_radius') {
     const radius = Math.min(50000, Math.max(50, Math.round(Number(body.allowed_radius_m) || 500)))
-    const { error } = await (supabaseAdmin as any)
+    const { error } = await sb2
       .from('employee_onboarding_profiles')
       .update({ allowed_radius_m: radius, updated_at: new Date().toISOString() })
       .eq('user_id', body.user_id)

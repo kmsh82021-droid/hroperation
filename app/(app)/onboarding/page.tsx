@@ -298,8 +298,8 @@ export default function OnboardingPage() {
           <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
           <div>
             <strong>Database setup needed:</strong> Run{" "}
-            <code>supabase/migrations/20261203_face_id_geofence_onboarding.sql</code> in Supabase 1
-            SQL Editor to activate Face ID &amp; Work Location verification.
+            <code>supabase/migrations/20261203_face_id_geofence_onboarding.sql</code> in Supabase 2
+            (wspinrmafrhwpgaegqni) SQL Editor to activate Face ID &amp; Work Location verification.
           </div>
         </div>
       )}

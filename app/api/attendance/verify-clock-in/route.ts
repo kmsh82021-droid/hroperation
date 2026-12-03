@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
+import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { checkWfhClockInBlock } from '@/lib/actions/attendance'
 
 export const dynamic = 'force-dynamic'
@@ -64,8 +65,13 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  // Fetch registered onboarding profile (work location + Face ID vector)
-  const { data: profile, error: profErr } = await (supabaseAdmin as any)
+  const sb2 = getSupabase2Admin()
+  if (!sb2) {
+    return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
+  }
+
+  // Fetch registered onboarding profile (work location + Face ID vector) from Supabase 2
+  const { data: profile, error: profErr } = await sb2
     .from('employee_onboarding_profiles')
     .select('work_address, work_lat, work_lng, allowed_radius_m, face_descriptor, terms_accepted')
     .eq('user_id', user.id)
@@ -122,7 +128,7 @@ export async function POST(request: NextRequest) {
 
   // 3. BOTH Location & Face ID matched -> Mark Attendance!
   const nowIso = new Date().toISOString()
-  const { error: attErr } = await (supabaseAdmin as any)
+  let { error: attErr } = await (supabaseAdmin as any)
     .from('attendance')
     .upsert(
       {
@@ -138,6 +144,23 @@ export async function POST(request: NextRequest) {
       },
       { onConflict: 'user_id,work_date' }
     )
+
+  // Graceful fallback if optional audit columns haven't been added to attendance yet
+  if (attErr && String(attErr.message || '').includes('column')) {
+    const retry = await (supabaseAdmin as any)
+      .from('attendance')
+      .upsert(
+        {
+          user_id: user.id,
+          work_date: today,
+          clock_in: nowIso,
+          status: 'present',
+          notes: `Face ID & GPS Verified (${distanceM}m, score ${faceDistance.toFixed(2)})`,
+        },
+        { onConflict: 'user_id,work_date' }
+      )
+    attErr = retry.error
+  }
 
   if (attErr) {
     return NextResponse.json({ error: attErr.message }, { status: 500 })
