@@ -152,12 +152,32 @@ export default function OnboardingPage() {
     }
     setCapturingGps(true)
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setWorkLat(pos.coords.latitude)
-        setWorkLng(pos.coords.longitude)
+      async (pos) => {
+        const lat = pos.coords.latitude
+        const lng = pos.coords.longitude
+        setWorkLat(lat)
+        setWorkLng(lng)
         setGpsAccuracy(Math.round(pos.coords.accuracy))
         setCapturingGps(false)
-        toast.success("Work GPS coordinates captured!")
+        toast.success("Work GPS coordinates captured! Verify your pin on the map below.")
+
+        // Auto-fill readable address if the employee hasn't typed one yet (free reverse geocode)
+        if (!workAddress.trim()) {
+          try {
+            const res = await fetch(
+              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
+              { headers: { Accept: "application/json" } }
+            )
+            if (res.ok) {
+              const geo = await res.json()
+              if (geo?.display_name) {
+                setWorkAddress(String(geo.display_name))
+              }
+            }
+          } catch {
+            // Optional helper; employee can always type manually
+          }
+        }
       },
       (err) => {
         setCapturingGps(false)
@@ -427,6 +447,15 @@ export default function OnboardingPage() {
               <p className="text-xs text-emerald-400 pt-1">
                 Allowed Clock-In Radius: {existing.allowed_radius_m} meters
               </p>
+              <div className="overflow-hidden rounded-xl border border-border mt-3">
+                <iframe
+                  title="Locked Work Location Map"
+                  src={`https://maps.google.com/maps?q=${existing.work_lat},${existing.work_lng}&z=16&output=embed`}
+                  className="h-40 w-full border-0"
+                  loading="lazy"
+                  referrerPolicy="no-referrer-when-downgrade"
+                />
+              </div>
             </div>
 
             {existing.face_photo_data_url && (
@@ -526,20 +555,36 @@ export default function OnboardingPage() {
             </div>
 
             {workLat !== null && workLng !== null && (
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300 flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold">
-                  <CheckCircle2 className="h-4 w-4" />
-                  GPS Captured: {workLat.toFixed(5)}, {workLng.toFixed(5)}
-                  {gpsAccuracy ? ` (±${gpsAccuracy}m)` : ""}
-                </span>
-                <a
-                  href={`https://www.google.com/maps?q=${workLat},${workLng}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline inline-flex items-center gap-1"
-                >
-                  Verify on Map <ExternalLink className="h-3 w-3" />
-                </a>
+              <div className="space-y-3">
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300 flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <CheckCircle2 className="h-4 w-4" />
+                    GPS Captured: {workLat.toFixed(5)}, {workLng.toFixed(5)}
+                    {gpsAccuracy ? ` (±${gpsAccuracy}m)` : ""}
+                  </span>
+                  <a
+                    href={`https://www.google.com/maps?q=${workLat},${workLng}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline inline-flex items-center gap-1"
+                  >
+                    Open in Google Maps <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+
+                {/* Live Embedded Google Map Pin Preview (₹0 — no API key needed) */}
+                <div className="overflow-hidden rounded-xl border border-border bg-muted/30">
+                  <iframe
+                    title="Registered Work Location Map Preview"
+                    src={`https://maps.google.com/maps?q=${workLat},${workLng}&z=16&output=embed`}
+                    className="h-56 w-full border-0"
+                    loading="lazy"
+                    referrerPolicy="no-referrer-when-downgrade"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Confirm that the red pin on Google Maps matches your work location. Daily Clock-In will only work within <strong>500 meters</strong> of this pin.
+                </p>
               </div>
             )}
           </div>
