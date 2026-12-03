@@ -19,6 +19,8 @@ import {
   Trash2,
   PauseCircle,
   PlayCircle,
+  Pencil,
+  X,
 } from "lucide-react"
 
 interface ResumeItem {
@@ -49,7 +51,10 @@ interface OpenRole {
   department: string
   location: string
   duration: string
+  compensation?: string
+  work_timings?: string
   highlights: string
+  terms_conditions?: string
   status: "Recruiting" | "Not recruiting"
 }
 
@@ -83,13 +88,17 @@ export default function AdminApplicantsPage() {
   const [filterEval, setFilterEval] = useState("ALL")
   const [updatingId, setUpdatingId] = useState<string | null>(null)
 
-  // New Role form state (Founder / Admin only)
+  // New / Edit Role form state (Founder / Admin only)
+  const [editingRoleId, setEditingRoleId] = useState<string | null>(null)
   const [newTitle, setNewTitle] = useState("")
   const [newTrack, setNewTrack] = useState<"Internship" | "Full-Time">("Internship")
   const [newDept, setNewDept] = useState("Operations")
   const [newLocation, setNewLocation] = useState("Lucknow / Hybrid")
   const [newDuration, setNewDuration] = useState("3 – 6 Months")
+  const [newCompensation, setNewCompensation] = useState("")
+  const [newWorkTimings, setNewWorkTimings] = useState("Mon–Sat, 10:00 AM – 6:30 PM IST")
   const [newHighlights, setNewHighlights] = useState("")
+  const [newTerms, setNewTerms] = useState("")
   const [savingRole, setSavingRole] = useState(false)
 
   async function fetchApplicants() {
@@ -162,30 +171,61 @@ export default function AdminApplicantsPage() {
     }
   }
 
+  function startEditRole(role: OpenRole) {
+    setEditingRoleId(role.recordId)
+    setNewTitle(role.title)
+    setNewTrack(role.track)
+    setNewDept(role.department || "Operations")
+    setNewLocation(role.location || "Lucknow / Hybrid")
+    setNewDuration(role.duration || (role.track === "Full-Time" ? "Full-Time" : "3 – 6 Months"))
+    setNewCompensation(role.compensation || "")
+    setNewWorkTimings(role.work_timings || "Mon–Sat, 10:00 AM – 6:30 PM IST")
+    setNewHighlights(role.highlights || "")
+    setNewTerms(role.terms_conditions || "")
+    window.scrollTo({ top: 0, behavior: "smooth" })
+  }
+
+  function resetRoleForm() {
+    setEditingRoleId(null)
+    setNewTitle("")
+    setNewTrack("Internship")
+    setNewDept("Operations")
+    setNewLocation("Lucknow / Hybrid")
+    setNewDuration("3 – 6 Months")
+    setNewCompensation("")
+    setNewWorkTimings("Mon–Sat, 10:00 AM – 6:30 PM IST")
+    setNewHighlights("")
+    setNewTerms("")
+  }
+
   async function handleAddRole(e: React.FormEvent) {
     e.preventDefault()
     if (!newTitle.trim()) return
     setSavingRole(true)
     setRolesError(null)
     try {
+      const payload = {
+        ...(editingRoleId ? { recordId: editingRoleId } : {}),
+        title: newTitle.trim(),
+        track: newTrack,
+        department: newDept,
+        location: newLocation.trim() || "Lucknow",
+        duration: newDuration.trim() || (newTrack === "Full-Time" ? "Full-Time" : "3 – 6 Months"),
+        compensation: newCompensation.trim(),
+        work_timings: newWorkTimings.trim() || "Mon–Sat, 10:00 AM – 6:30 PM IST",
+        highlights: newHighlights.trim(),
+        terms_conditions: newTerms.trim(),
+      }
       const res = await fetch("/api/admin/roles", {
-        method: "POST",
+        method: editingRoleId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: newTitle.trim(),
-          track: newTrack,
-          department: newDept,
-          location: newLocation.trim() || "Lucknow",
-          duration: newDuration.trim() || (newTrack === "Full-Time" ? "Full-Time" : "3 – 6 Months"),
-          highlights: newHighlights.trim(),
-        }),
+        body: JSON.stringify(payload),
       })
       const data = await res.json()
       if (!res.ok) {
-        setRolesError(data.error || "Could not create role.")
+        setRolesError(data.error || (editingRoleId ? "Could not update role." : "Could not create role."))
       } else {
-        setNewTitle("")
-        setNewHighlights("")
+        resetRoleForm()
         await fetchOpenRoles()
       }
     } finally {
@@ -560,10 +600,26 @@ export default function AdminApplicantsPage() {
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold flex items-center gap-2">
-                <Plus className="h-4 w-4 text-orange-500" />
-                Add Open Role (Publishes live to zivicnexus.com/careers)
+                {editingRoleId ? (
+                  <Pencil className="h-4 w-4 text-orange-500" />
+                ) : (
+                  <Plus className="h-4 w-4 text-orange-500" />
+                )}
+                {editingRoleId
+                  ? "Edit Open Role (Updates live on zivicnexus.com/careers)"
+                  : "Create Open Role (Publishes live to zivicnexus.com/careers)"}
               </h2>
-              <span className="text-[11px] font-semibold text-orange-500">Founder / Admin Only</span>
+              {editingRoleId ? (
+                <button
+                  type="button"
+                  onClick={resetRoleForm}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" /> Cancel Edit
+                </button>
+              ) : (
+                <span className="text-[11px] font-semibold text-orange-500">Founder / Admin Only</span>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -616,21 +672,62 @@ export default function AdminApplicantsPage() {
               />
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <input
                 type="text"
-                value={newHighlights}
-                onChange={(e) => setNewHighlights(e.target.value)}
-                placeholder="Short description / key skills (e.g. Next.js, TypeScript, Supabase)"
-                className="flex-1 h-10 rounded-xl border border-border bg-background px-3.5 text-sm focus:border-orange-500 focus:outline-none"
+                value={newCompensation}
+                onChange={(e) => setNewCompensation(e.target.value)}
+                placeholder="Stipend / Salary (e.g. ₹8,000 – ₹12,000 / month + PPO)"
+                className="h-10 rounded-xl border border-border bg-background px-3.5 text-sm focus:border-orange-500 focus:outline-none"
               />
+              <input
+                type="text"
+                value={newWorkTimings}
+                onChange={(e) => setNewWorkTimings(e.target.value)}
+                placeholder="Work Timings (e.g. Mon–Sat, 10:00 AM – 6:30 PM IST)"
+                className="h-10 rounded-xl border border-border bg-background px-3.5 text-sm focus:border-orange-500 focus:outline-none"
+              />
+            </div>
+
+            <input
+              type="text"
+              value={newHighlights}
+              onChange={(e) => setNewHighlights(e.target.value)}
+              placeholder="Short description / key skills (e.g. Next.js, TypeScript, Supabase)"
+              className="w-full h-10 rounded-xl border border-border bg-background px-3.5 text-sm focus:border-orange-500 focus:outline-none"
+            />
+
+            <textarea
+              rows={3}
+              value={newTerms}
+              onChange={(e) => setNewTerms(e.target.value)}
+              placeholder="Terms & Conditions for this role (e.g. Probation, 500m GPS & Face ID attendance rule, NDA, notice period, certificate criteria)..."
+              className="w-full rounded-xl border border-border bg-background p-3 text-sm focus:border-orange-500 focus:outline-none resize-y"
+            />
+
+            <div className="flex justify-end gap-2">
+              {editingRoleId && (
+                <button
+                  type="button"
+                  onClick={resetRoleForm}
+                  className="h-10 rounded-xl border border-border bg-background hover:bg-accent px-4 text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
               <button
                 type="submit"
                 disabled={savingRole}
-                className="h-10 rounded-xl bg-gradient-to-r from-red-600 to-orange-500 hover:opacity-95 px-5 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-60 cursor-pointer"
+                className="h-10 rounded-xl bg-gradient-to-r from-red-600 to-orange-500 hover:opacity-95 px-6 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-60 cursor-pointer"
               >
-                <Plus className="h-4 w-4" />
-                {savingRole ? "Adding..." : "Add Role"}
+                {editingRoleId ? <Pencil className="h-3.5 w-3.5" /> : <Plus className="h-4 w-4" />}
+                {savingRole
+                  ? editingRoleId
+                    ? "Saving..."
+                    : "Adding..."
+                  : editingRoleId
+                  ? "Save Changes"
+                  : "Create Role"}
               </button>
             </div>
           </form>
@@ -674,11 +771,26 @@ export default function AdminApplicantsPage() {
                       </div>
                       <p className="text-xs text-muted-foreground">
                         {r.department} &middot; {r.location} &middot; {r.duration}
+                        {r.compensation ? ` · ${r.compensation}` : ""}
+                        {r.work_timings ? ` · ${r.work_timings}` : ""}
                         {r.highlights ? ` — ${r.highlights}` : ""}
                       </p>
+                      {r.terms_conditions && (
+                        <p className="text-[11px] text-amber-400/90 line-clamp-1">
+                          <strong>T&amp;C:</strong> {r.terms_conditions}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditRole(r)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-accent cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5 text-blue-400" />
+                        Edit
+                      </button>
                       <button
                         type="button"
                         disabled={updatingId === r.recordId}

@@ -46,7 +46,7 @@ export async function GET() {
 
   const { data, error } = await sb2
     .from('career_roles')
-    .select('id, title, track, department, location, duration, highlights, status, created_at')
+    .select('*')
     .order('created_at', { ascending: true })
 
   if (error) {
@@ -71,7 +71,10 @@ export async function GET() {
     department: r.department || 'Operations',
     location: r.location || 'Lucknow',
     duration: r.duration || (r.track === 'Full-Time' ? 'Full-Time' : '3 – 6 Months'),
+    compensation: r.compensation || '',
+    work_timings: r.work_timings || '',
     highlights: r.highlights || '',
+    terms_conditions: r.terms_conditions || '',
     status: r.status === 'Not recruiting' ? 'Not recruiting' : 'Recruiting',
   }))
 
@@ -95,7 +98,10 @@ export async function POST(request: NextRequest) {
     department?: string
     location?: string
     duration?: string
+    compensation?: string
+    work_timings?: string
     highlights?: string
+    terms_conditions?: string
   }
 
   const title = body.title?.trim()
@@ -112,7 +118,10 @@ export async function POST(request: NextRequest) {
       department: body.department?.trim() || 'Operations',
       location: body.location?.trim() || 'Lucknow / Hybrid',
       duration: body.duration?.trim() || (track === 'Full-Time' ? 'Full-Time' : '3 – 6 Months'),
+      compensation: body.compensation?.trim() || '',
+      work_timings: body.work_timings?.trim() || 'Mon–Sat, 10:00 AM – 6:30 PM IST',
       highlights: body.highlights?.trim() || '',
+      terms_conditions: body.terms_conditions?.trim() || '',
       status: 'Recruiting',
     })
     .select('id')
@@ -144,7 +153,10 @@ export async function PATCH(request: NextRequest) {
     department?: string
     location?: string
     duration?: string
+    compensation?: string
+    work_timings?: string
     highlights?: string
+    terms_conditions?: string
   }
 
   if (!body.recordId) {
@@ -158,7 +170,10 @@ export async function PATCH(request: NextRequest) {
   if (body.department !== undefined) patch.department = body.department.trim()
   if (body.location !== undefined) patch.location = body.location.trim()
   if (body.duration !== undefined) patch.duration = body.duration.trim()
+  if (body.compensation !== undefined) patch.compensation = body.compensation.trim()
+  if (body.work_timings !== undefined) patch.work_timings = body.work_timings.trim()
   if (body.highlights !== undefined) patch.highlights = body.highlights.trim()
+  if (body.terms_conditions !== undefined) patch.terms_conditions = body.terms_conditions.trim()
 
   const { error } = await sb2
     .from('career_roles')
