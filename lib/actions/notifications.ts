@@ -300,6 +300,96 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
     } catch {
       // Ignore if employee_tasks table is not yet initialized in Supabase 2
     }
+
+    // Phone & Work Address update request notifications (targeted to employee's Direct Manager)
+    try {
+      const [{ data: myChangeReqs }, { data: pendingChangeReqs }, myReportsRes] = await Promise.all([
+        sb2
+          .from("profile_change_requests")
+          .select("id, new_phone, new_work_address, status, reviewed_by_name, reviewed_at, created_at")
+          .eq("user_id", user.id)
+          .in("status", ["approved", "rejected"])
+          .gte("created_at", thirtyDaysAgoStr)
+          .order("reviewed_at", { ascending: false })
+          .limit(5),
+        sb2
+          .from("profile_change_requests")
+          .select("id, user_id, employee_name, manager_id, new_phone, new_work_address, reason, created_at")
+          .eq("status", "pending")
+          .order("created_at", { ascending: false })
+          .limit(20),
+        supabaseAdmin
+          .from("user_approvers")
+          .select("user_id")
+          .eq("approver_id", user.id),
+      ])
+
+      const directReportSet = new Set(
+        (!myReportsRes.error && myReportsRes.data ? myReportsRes.data : []).map(
+          (r: { user_id: string }) => r.user_id
+        )
+      )
+
+      // Notify the employee's direct manager (fallback to admin/director only if no manager assigned)
+      for (const req of pendingChangeReqs ?? []) {
+        const isDirectManager =
+          req.manager_id === user.id || directReportSet.has(req.user_id)
+        const isFallbackAdmin = !req.manager_id && (isAdmin || isDirector)
+        if (!isDirectManager && !isFallbackAdmin) continue
+
+        const changedFields = [
+          req.new_phone ? "Phone" : null,
+          req.new_work_address ? "Work Address" : null,
+        ]
+          .filter(Boolean)
+          .join(" & ")
+
+        notifications.push({
+          id: `pcr-mgr-${req.id}`,
+          kind: "task_pending_approval",
+          label: `${req.employee_name} requested a ${changedFields || "Profile"} update`,
+          sub: req.reason ? `Reason: ${req.reason}` : "Tap to review & approve",
+          timestamp: req.created_at,
+          link: "/onboarding",
+        })
+      }
+
+      // Notify the employee when their manager approves or rejects
+      for (const req of myChangeReqs ?? []) {
+        const changedFields = [
+          req.new_phone ? "Phone" : null,
+          req.new_work_address ? "Work Address" : null,
+        ]
+          .filter(Boolean)
+          .join(" & ")
+
+        if (req.status === "approved") {
+          notifications.push({
+            id: `pcr-emp-${req.id}`,
+            kind: "task_approved",
+            label: `${changedFields || "Profile"} update approved ✓`,
+            sub: req.reviewed_by_name
+              ? `Approved by ${req.reviewed_by_name} · Profile updated`
+              : "Your profile & work location have been updated",
+            timestamp: req.reviewed_at || req.created_at,
+            link: "/onboarding",
+          })
+        } else if (req.status === "rejected") {
+          notifications.push({
+            id: `pcr-emp-${req.id}`,
+            kind: "leave_rejected",
+            label: `${changedFields || "Profile"} update rejected`,
+            sub: req.reviewed_by_name
+              ? `Reviewed by ${req.reviewed_by_name}`
+              : "Contact your manager for details",
+            timestamp: req.reviewed_at || req.created_at,
+            link: "/onboarding",
+          })
+        }
+      }
+    } catch {
+      // Ignore if profile_change_requests table is not yet initialized in Supabase 2
+    }
   }
 
   notifications.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
