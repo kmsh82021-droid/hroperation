@@ -29,6 +29,8 @@ interface LeaderboardRow {
   email: string
   assigned: number
   completed: number
+  assignedWeight: number
+  completedWeight: number
   pendingReview: number
   inProgress: number
   missed: number
@@ -57,6 +59,8 @@ export default function PerformanceBoardPage() {
   const [summary, setSummary] = useState({
     totalAssigned: 0,
     totalCompleted: 0,
+    totalAssignedWeight: 0,
+    totalCompletedWeight: 0,
     teamEfficiency: 0,
     pendingReview: 0,
   })
@@ -108,7 +112,7 @@ export default function PerformanceBoardPage() {
             Live Monthly Performance Board
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Transparent team efficiency leaderboard: <strong>E = (Completed m / Assigned n) × 100%</strong>
+            Weighted efficiency leaderboard: <strong>E = (Completed Weight / Assigned Weight) × 100%</strong>
           </p>
         </div>
 
@@ -191,9 +195,14 @@ export default function PerformanceBoardPage() {
                 <p className="text-xs text-muted-foreground">{person.email}</p>
                 <div className="mt-4 flex items-end justify-between">
                   <span className="text-3xl font-black text-foreground">{person.efficiency}%</span>
-                  <span className="text-xs font-semibold text-muted-foreground">
-                    {person.completed} / {person.assigned} tasks
-                  </span>
+                  <div className="text-right">
+                    <div className="text-xs font-bold text-violet-400">
+                      {person.completedWeight} / {person.assignedWeight} pts
+                    </div>
+                    <div className="text-[11px] font-medium text-muted-foreground">
+                      {person.completed} / {person.assigned} tasks
+                    </div>
+                  </div>
                 </div>
               </div>
             )
@@ -258,11 +267,12 @@ export default function PerformanceBoardPage() {
               <tr>
                 <th className="px-4 py-3 font-semibold">#</th>
                 <th className="px-4 py-3 font-semibold">Employee</th>
-                <th className="px-4 py-3 font-semibold text-center">Assigned (n)</th>
-                <th className="px-4 py-3 font-semibold text-center">Completed (m)</th>
+                <th className="px-4 py-3 font-semibold text-center">Assigned</th>
+                <th className="px-4 py-3 font-semibold text-center">Completed</th>
+                <th className="px-4 py-3 font-semibold text-center">Weight Pts</th>
                 <th className="px-4 py-3 font-semibold text-center">Pending Review</th>
                 <th className="px-4 py-3 font-semibold text-center">Overdue</th>
-                <th className="px-4 py-3 font-semibold">Efficiency (E = m/n × 100)</th>
+                <th className="px-4 py-3 font-semibold">Weighted Efficiency (E)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -275,6 +285,9 @@ export default function PerformanceBoardPage() {
                   </td>
                   <td className="px-4 py-3 text-center font-bold">{r.assigned}</td>
                   <td className="px-4 py-3 text-center font-bold text-emerald-500">{r.completed}</td>
+                  <td className="px-4 py-3 text-center font-bold text-violet-400 tabular-nums">
+                    {r.completedWeight} / {r.assignedWeight}
+                  </td>
                   <td className="px-4 py-3 text-center font-semibold text-amber-500">
                     {r.pendingReview}
                   </td>

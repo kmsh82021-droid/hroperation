@@ -111,6 +111,7 @@ export async function POST(request: NextRequest) {
     assigned_to?: string
     period_type?: 'daily' | 'weekly' | 'custom'
     priority?: 'low' | 'medium' | 'high' | 'urgent'
+    weight?: number
     start_date?: string
     due_date?: string
   }
@@ -122,6 +123,9 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     )
   }
+
+  const rawWeight = Number(body.weight)
+  const weight = Number.isFinite(rawWeight) ? Math.min(10, Math.max(1, Math.round(rawWeight))) : 5
 
   const { data: assignee } = await supabaseAdmin
     .from('user_profiles')
@@ -145,6 +149,7 @@ export async function POST(request: NextRequest) {
       assigned_by_name: ctx.name,
       period_type: body.period_type || 'daily',
       priority: body.priority || 'medium',
+      weight,
       start_date: body.start_date,
       due_date: body.due_date,
       status: 'assigned',

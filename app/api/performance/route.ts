@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
       .eq('is_active', true),
     sb2
       .from('employee_tasks')
-      .select('id, assigned_to, assigned_to_name, assigned_to_email, status, start_date, due_date, completed_at')
+      .select('*')
       .gte('due_date', monthStart)
       .lte('due_date', monthEnd),
   ])
@@ -53,6 +53,11 @@ export async function GET(request: NextRequest) {
   }
 
   const allTasks = tasks || []
+  const getTaskWeight = (t: { weight?: number | null }) => {
+    const w = Number(t.weight)
+    return Number.isFinite(w) && w >= 1 && w <= 10 ? w : 5
+  }
+
   const byUser = new Map<
     string,
     {
@@ -61,6 +66,8 @@ export async function GET(request: NextRequest) {
       email: string
       assigned: number
       completed: number
+      assignedWeight: number
+      completedWeight: number
       pendingReview: number
       inProgress: number
       missed: number
@@ -75,6 +82,8 @@ export async function GET(request: NextRequest) {
       email: p.email,
       assigned: 0,
       completed: 0,
+      assignedWeight: 0,
+      completedWeight: 0,
       pendingReview: 0,
       inProgress: 0,
       missed: 0,
@@ -90,6 +99,8 @@ export async function GET(request: NextRequest) {
         email: t.assigned_to_email || '',
         assigned: 0,
         completed: 0,
+        assignedWeight: 0,
+        completedWeight: 0,
         pendingReview: 0,
         inProgress: 0,
         missed: 0,
@@ -97,10 +108,13 @@ export async function GET(request: NextRequest) {
       })
     }
 
+    const w = getTaskWeight(t)
     const row = byUser.get(t.assigned_to)!
     row.assigned += 1
+    row.assignedWeight += w
     if (t.status === 'completed') {
       row.completed += 1
+      row.completedWeight += w
     } else if (t.status === 'submitted') {
       row.pendingReview += 1
     } else if (t.due_date < todayStr) {
@@ -113,40 +127,69 @@ export async function GET(request: NextRequest) {
   const leaderboard = Array.from(byUser.values())
     .map((r) => ({
       ...r,
-      efficiency: r.assigned > 0 ? Math.round((r.completed / r.assigned) * 1000) / 10 : 0,
+      efficiency:
+        r.assignedWeight > 0
+          ? Math.round((r.completedWeight / r.assignedWeight) * 1000) / 10
+          : 0,
     }))
-    .sort((a, b) => b.efficiency - a.efficiency || b.completed - a.completed || a.name.localeCompare(b.name))
+    .sort(
+      (a, b) =>
+        b.efficiency - a.efficiency ||
+        b.completedWeight - a.completedWeight ||
+        b.completed - a.completed ||
+        a.name.localeCompare(b.name)
+    )
 
-  // Daily trend series for the month (assigned due that day vs completed)
-  const dailySeries: Array<{ day: string; assigned: number; completed: number; efficiency: number }> = []
-  let cumAssigned = 0
-  let cumCompleted = 0
+  // Daily weighted trend series for the month (assigned due that day vs completed)
+  const dailySeries: Array<{
+    day: string
+    assigned: number
+    completed: number
+    assignedWeight: number
+    completedWeight: number
+    efficiency: number
+  }> = []
+  let cumAssignedWeight = 0
+  let cumCompletedWeight = 0
   for (let d = 1; d <= lastDay; d++) {
     const dateKey = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`
     const dayTasks = allTasks.filter((t) => t.due_date === dateKey)
-    const dayCompleted = dayTasks.filter((t) => t.status === 'completed').length
-    cumAssigned += dayTasks.length
-    cumCompleted += dayCompleted
+    const dayCompletedTasks = dayTasks.filter((t) => t.status === 'completed')
+    const dayAssignedW = dayTasks.reduce((sum, t) => sum + getTaskWeight(t), 0)
+    const dayCompletedW = dayCompletedTasks.reduce((sum, t) => sum + getTaskWeight(t), 0)
+    cumAssignedWeight += dayAssignedW
+    cumCompletedWeight += dayCompletedW
     if (dateKey <= todayStr || dayTasks.length > 0) {
       dailySeries.push({
         day: `${d}`,
         assigned: dayTasks.length,
-        completed: dayCompleted,
-        efficiency: cumAssigned > 0 ? Math.round((cumCompleted / cumAssigned) * 100) : 0,
+        completed: dayCompletedTasks.length,
+        assignedWeight: dayAssignedW,
+        completedWeight: dayCompletedW,
+        efficiency:
+          cumAssignedWeight > 0 ? Math.round((cumCompletedWeight / cumAssignedWeight) * 100) : 0,
       })
     }
   }
 
   const totalAssigned = allTasks.length
   const totalCompleted = allTasks.filter((t) => t.status === 'completed').length
+  const totalAssignedWeight = allTasks.reduce((sum, t) => sum + getTaskWeight(t), 0)
+  const totalCompletedWeight = allTasks
+    .filter((t) => t.status === 'completed')
+    .reduce((sum, t) => sum + getTaskWeight(t), 0)
   const teamEfficiency =
-    totalAssigned > 0 ? Math.round((totalCompleted / totalAssigned) * 1000) / 10 : 0
+    totalAssignedWeight > 0
+      ? Math.round((totalCompletedWeight / totalAssignedWeight) * 1000) / 10
+      : 0
 
   return NextResponse.json({
     month: `${year}-${String(month).padStart(2, '0')}`,
     summary: {
       totalAssigned,
       totalCompleted,
+      totalAssignedWeight,
+      totalCompletedWeight,
       teamEfficiency,
       pendingReview: allTasks.filter((t) => t.status === 'submitted').length,
     },

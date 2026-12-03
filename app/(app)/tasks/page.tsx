@@ -27,6 +27,7 @@ interface TaskItem {
   assigned_by_name: string
   period_type: "daily" | "weekly" | "custom"
   priority: "low" | "medium" | "high" | "urgent"
+  weight?: number
   start_date: string
   due_date: string
   status: "assigned" | "in_progress" | "submitted" | "completed"
@@ -74,6 +75,7 @@ export default function TasksPage() {
   const [assignedTo, setAssignedTo] = useState("")
   const [periodType, setPeriodType] = useState<"daily" | "weekly" | "custom">("daily")
   const [priority, setPriority] = useState<"low" | "medium" | "high" | "urgent">("medium")
+  const [weight, setWeight] = useState<number>(5)
   const [startDate, setStartDate] = useState(today)
   const [dueDate, setDueDate] = useState(today)
   const [creating, setCreating] = useState(false)
@@ -137,6 +139,7 @@ export default function TasksPage() {
           assigned_to: assignedTo,
           period_type: periodType,
           priority,
+          weight,
           start_date: startDate,
           due_date: dueDate,
         }),
@@ -147,6 +150,7 @@ export default function TasksPage() {
       } else {
         setTitle("")
         setDescription("")
+        setWeight(5)
         await loadTasks()
       }
     } finally {
@@ -258,6 +262,9 @@ export default function TasksPage() {
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-foreground">{t.title}</span>
+                    <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-400">
+                      Weight {t.weight ?? 5}/10
+                    </span>
                     <span className="rounded-full bg-orange-500/15 px-2 py-0.5 text-[10px] font-bold text-orange-500">
                       {t.assigned_to_name}
                     </span>
@@ -340,7 +347,7 @@ export default function TasksPage() {
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             <select
               value={periodType}
               onChange={(e) => handlePeriodChange(e.target.value as "daily" | "weekly" | "custom")}
@@ -360,6 +367,24 @@ export default function TasksPage() {
               <option value="medium">Medium Priority</option>
               <option value="high">High Priority</option>
               <option value="urgent">Urgent</option>
+            </select>
+
+            <select
+              value={weight}
+              onChange={(e) => setWeight(Number(e.target.value))}
+              title="Task Weight out of 10 (used in weighted efficiency calculation)"
+              className="h-10 rounded-xl border border-border bg-background px-3 text-sm font-medium"
+            >
+              <option value={1}>Weight: 1/10 (Routine / Data Entry)</option>
+              <option value={2}>Weight: 2/10 (Light)</option>
+              <option value={3}>Weight: 3/10 (Standard)</option>
+              <option value={4}>Weight: 4/10 (Moderate)</option>
+              <option value={5}>Weight: 5/10 (Core / Coding)</option>
+              <option value={6}>Weight: 6/10 (Important)</option>
+              <option value={7}>Weight: 7/10 (High Impact)</option>
+              <option value={8}>Weight: 8/10 (Major Feature)</option>
+              <option value={9}>Weight: 9/10 (Critical)</option>
+              <option value={10}>Weight: 10/10 (Mission Critical)</option>
             </select>
 
             <label className="flex flex-col text-[10px] font-semibold uppercase text-muted-foreground">
@@ -475,6 +500,9 @@ export default function TasksPage() {
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${PRIORITY_STYLES[t.priority]}`}
                       >
                         {t.priority}
+                      </span>
+                      <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-400">
+                        Weight {t.weight ?? 5}/10
                       </span>
                       <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase text-muted-foreground">
                         {t.period_type}
