@@ -1,0 +1,290 @@
+import { NextResponse, type NextRequest } from 'next/server'
+import { createClient } from '@/lib/supabase/server'
+import { supabaseAdmin } from '@/lib/supabase/admin'
+import { getSupabase2Admin } from '@/lib/supabase/admin2'
+import { getIstDateString } from '@/lib/payroll'
+
+export const dynamic = 'force-dynamic'
+
+function addDaysToIsoDate(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d + Math.max(0, days)))
+  return dt.toISOString().slice(0, 10)
+}
+
+async function getCallerContext() {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) return null
+
+  const [{ data: profile }, { data: roleRows }, approverRowsRes] = await Promise.all([
+    supabaseAdmin
+      .from('user_profiles')
+      .select('id, email, full_name, display_name')
+      .eq('id', user.id)
+      .maybeSingle(),
+    supabaseAdmin.from('user_roles').select('role').eq('user_id', user.id),
+    supabaseAdmin.from('user_approvers').select('user_id').eq('approver_id', user.id),
+  ])
+
+  const roles = (roleRows ?? []).map((r: { role: string }) => String(r.role).toLowerCase())
+  const isAdmin = roles.includes('admin') || roles.includes('director')
+  const directReportIds = new Set(
+    (!approverRowsRes.error && approverRowsRes.data ? approverRowsRes.data : []).map(
+      (r: { user_id: string }) => r.user_id
+    )
+  )
+  const canReview = isAdmin || directReportIds.size > 0 || roles.includes('manager')
+
+  return {
+    userId: user.id,
+    email: (profile?.email || user.email || '').trim().toLowerCase(),
+    name: profile?.display_name || profile?.full_name || user.email?.split('@')[0] || 'User',
+    isAdmin,
+    directReportIds,
+    canReview,
+  }
+}
+
+export async function GET() {
+  const ctx = await getCallerContext()
+  if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const sb2 = getSupabase2Admin()
+  if (!sb2) return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
+
+  const { data: myRows, error: myErr } = await sb2
+    .from('employee_resignations')
+    .select('*')
+    .eq('user_id', ctx.userId)
+    .order('created_at', { ascending: false })
+    .limit(10)
+
+  if (myErr) {
+    const missingTable =
+      myErr.code === 'PGRST205' ||
+      myErr.code === '42P01' ||
+      String(myErr.message || '').includes('schema cache')
+    if (missingTable) {
+      return NextResponse.json({
+        missingTable: true,
+        myResignations: [],
+        teamResignations: [],
+        canReview: ctx.canReview,
+        isAdmin: ctx.isAdmin,
+      })
+    }
+    return NextResponse.json({ error: myErr.message }, { status: 500 })
+  }
+
+  let teamResignations: any[] = []
+  if (ctx.canReview) {
+    const { data: rows } = await sb2
+      .from('employee_resignations')
+      .select('*')
+      .in('status', ['pending', 'approved'])
+      .order('created_at', { ascending: false })
+      .limit(100)
+
+    teamResignations = (rows ?? []).filter((r: any) => {
+      if (ctx.isAdmin) return true
+      return r.manager_id === ctx.userId || ctx.directReportIds.has(r.user_id)
+    })
+  }
+
+  return NextResponse.json({
+    missingTable: false,
+    myResignations: myRows ?? [],
+    teamResignations,
+    canReview: ctx.canReview,
+    isAdmin: ctx.isAdmin,
+  })
+}
+
+export async function POST(request: NextRequest) {
+  const ctx = await getCallerContext()
+  if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const sb2 = getSupabase2Admin()
+  if (!sb2) return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
+
+  const body = (await request.json()) as { reason?: string }
+  const reason = (body.reason || '').trim()
+  if (!reason || reason.length < 5) {
+    return NextResponse.json(
+      { error: 'Please provide a brief reason for your resignation.' },
+      { status: 400 }
+    )
+  }
+
+  // Prevent duplicate active resignation
+  const { data: activeExisting } = await sb2
+    .from('employee_resignations')
+    .select('id, status')
+    .eq('user_id', ctx.userId)
+    .in('status', ['pending', 'approved'])
+    .maybeSingle()
+
+  if (activeExisting) {
+    return NextResponse.json(
+      { error: 'You already have an active resignation request.' },
+      { status: 409 }
+    )
+  }
+
+  // Look up employee's active job assignment (for mandatory notice_period_days) & direct manager
+  const [byUserRes, byEmailRes, managerRes] = await Promise.all([
+    sb2
+      .from('employee_job_assignments')
+      .select('role_title, track, notice_period_days')
+      .eq('user_id', ctx.userId)
+      .eq('status', 'active')
+      .maybeSingle(),
+    sb2
+      .from('employee_job_assignments')
+      .select('role_title, track, notice_period_days')
+      .eq('employee_email', ctx.email)
+      .eq('status', 'active')
+      .maybeSingle(),
+    supabaseAdmin
+      .from('user_approvers')
+      .select('approver_id')
+      .eq('user_id', ctx.userId)
+      .order('priority', { ascending: true })
+      .limit(1),
+  ])
+
+  const assignment = byUserRes.data || byEmailRes.data
+  const noticePeriodDays =
+    assignment?.notice_period_days != null
+      ? Number(assignment.notice_period_days)
+      : assignment?.track === 'Full-Time'
+      ? 30
+      : 15
+
+  const resignationDate = getIstDateString()
+  const calculatedLwd = addDaysToIsoDate(resignationDate, noticePeriodDays)
+  const managerId =
+    !managerRes.error && managerRes.data?.[0]?.approver_id
+      ? managerRes.data[0].approver_id
+      : null
+
+  const { data: inserted, error: insErr } = await sb2
+    .from('employee_resignations')
+    .insert({
+      user_id: ctx.userId,
+      employee_name: ctx.name,
+      employee_email: ctx.email,
+      manager_id: managerId,
+      role_title: assignment?.role_title || 'Team Member',
+      notice_period_days: noticePeriodDays,
+      resignation_date: resignationDate,
+      calculated_last_working_day: calculatedLwd,
+      reason,
+      status: 'pending',
+    })
+    .select('*')
+    .single()
+
+  if (insErr) {
+    return NextResponse.json({ error: insErr.message }, { status: 500 })
+  }
+
+  return NextResponse.json({ success: true, resignation: inserted })
+}
+
+export async function PATCH(request: NextRequest) {
+  const ctx = await getCallerContext()
+  if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const sb2 = getSupabase2Admin()
+  if (!sb2) return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
+
+  const body = (await request.json()) as {
+    id?: string
+    action?: 'approve' | 'withdraw' | 'complete_offboarding'
+    approved_last_working_day?: string
+    review_note?: string
+  }
+
+  if (!body.id || !body.action) {
+    return NextResponse.json({ error: 'id and action are required.' }, { status: 400 })
+  }
+
+  const { data: row, error: fetchErr } = await sb2
+    .from('employee_resignations')
+    .select('*')
+    .eq('id', body.id)
+    .maybeSingle()
+
+  if (fetchErr || !row) {
+    return NextResponse.json({ error: 'Resignation record not found.' }, { status: 404 })
+  }
+
+  const now = new Date().toISOString()
+
+  if (body.action === 'withdraw') {
+    if (row.user_id !== ctx.userId && !ctx.isAdmin) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+    if (row.status === 'completed') {
+      return NextResponse.json({ error: 'Offboarding already completed.' }, { status: 400 })
+    }
+    await sb2
+      .from('employee_resignations')
+      .update({ status: 'withdrawn', reviewed_at: now })
+      .eq('id', body.id)
+    return NextResponse.json({ success: true, status: 'withdrawn' })
+  }
+
+  const isAuthorizedManager =
+    ctx.isAdmin || row.manager_id === ctx.userId || ctx.directReportIds.has(row.user_id)
+  if (!isAuthorizedManager) {
+    return NextResponse.json(
+      { error: 'Only the Direct Manager or Founder/Admin can review resignations.' },
+      { status: 403 }
+    )
+  }
+
+  if (body.action === 'approve') {
+    const lwd =
+      body.approved_last_working_day && /^\d{4}-\d{2}-\d{2}$/.test(body.approved_last_working_day)
+        ? body.approved_last_working_day
+        : row.calculated_last_working_day
+    await sb2
+      .from('employee_resignations')
+      .update({
+        status: 'approved',
+        approved_last_working_day: lwd,
+        reviewed_by: ctx.userId,
+        reviewed_by_name: ctx.name,
+        review_note: body.review_note?.trim() || null,
+        reviewed_at: now,
+      })
+      .eq('id', body.id)
+    return NextResponse.json({ success: true, status: 'approved', approved_last_working_day: lwd })
+  }
+
+  if (body.action === 'complete_offboarding') {
+    if (!ctx.isAdmin) {
+      return NextResponse.json({ error: 'Only Founder / Admin can complete offboarding.' }, { status: 403 })
+    }
+    await sb2
+      .from('employee_resignations')
+      .update({ status: 'completed', reviewed_by: ctx.userId, reviewed_by_name: ctx.name, reviewed_at: now })
+      .eq('id', body.id)
+    await sb2
+      .from('employee_job_assignments')
+      .update({ status: 'ended', updated_at: now })
+      .eq('employee_email', row.employee_email)
+    await supabaseAdmin
+      .from('user_profiles')
+      .update({ is_active: false })
+      .eq('id', row.user_id)
+    return NextResponse.json({ success: true, status: 'completed' })
+  }
+
+  return NextResponse.json({ error: 'Unsupported action.' }, { status: 400 })
+}

@@ -18,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react"
 import { getIstDateString, type DayPayBreakdown, type MonthlyPayrollSummary } from "@/lib/payroll"
+import { ResignationPanel } from "./resignation-panel"
 
 interface JobAssignmentData {
   id: string
@@ -764,6 +765,20 @@ export default function PayrollPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Resignation & Automatic Mandatory Notice Period */}
+      {!viewingUserId && (
+        <ResignationPanel
+          noticePeriodDays={
+            assignment?.notice_period_days != null
+              ? Number(assignment.notice_period_days)
+              : assignment?.track === "Full-Time"
+              ? 30
+              : 15
+          }
+          roleTitle={assignment?.role_title}
+        />
       )}
     </div>
   )

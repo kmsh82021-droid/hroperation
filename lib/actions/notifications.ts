@@ -432,6 +432,60 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
     } catch {
       // Ignore if employee_job_assignments table is not yet initialized in Supabase 2
     }
+
+    // Resignation & Notice Period notifications (in-app only, strictly targeted to Direct Manager)
+    try {
+      const [{ data: pendingResigs }, { data: myApprovedResigs }, resigReportsRes] = await Promise.all([
+        sb2
+          .from("employee_resignations")
+          .select("id, user_id, employee_name, manager_id, notice_period_days, calculated_last_working_day, created_at")
+          .eq("status", "pending")
+          .order("created_at", { ascending: false })
+          .limit(15),
+        sb2
+          .from("employee_resignations")
+          .select("id, notice_period_days, approved_last_working_day, reviewed_by_name, reviewed_at, created_at")
+          .eq("user_id", user.id)
+          .eq("status", "approved")
+          .gte("created_at", thirtyDaysAgoStr)
+          .limit(3),
+        supabaseAdmin.from("user_approvers").select("user_id").eq("approver_id", user.id),
+      ])
+
+      const reportSet = new Set(
+        (!resigReportsRes.error && resigReportsRes.data ? resigReportsRes.data : []).map(
+          (r: { user_id: string }) => r.user_id
+        )
+      )
+
+      for (const r of pendingResigs ?? []) {
+        const isDirectMgr = r.manager_id === user.id || reportSet.has(r.user_id)
+        const isFallbackAdmin = !r.manager_id && (isAdmin || isDirector)
+        if (!isDirectMgr && !isFallbackAdmin) continue
+
+        notifications.push({
+          id: `resig-mgr-${r.id}`,
+          kind: "task_pending_approval",
+          label: `${r.employee_name} submitted a resignation`,
+          sub: `Mandatory Notice: ${r.notice_period_days}d · LWD ${r.calculated_last_working_day}`,
+          timestamp: r.created_at,
+          link: "/payroll",
+        })
+      }
+
+      for (const r of myApprovedResigs ?? []) {
+        notifications.push({
+          id: `resig-emp-${r.id}`,
+          kind: "task_approved",
+          label: `Resignation approved — Last Working Day: ${r.approved_last_working_day}`,
+          sub: `${r.notice_period_days}-day notice period · Approved by ${r.reviewed_by_name || "Manager"}`,
+          timestamp: r.reviewed_at || r.created_at,
+          link: "/payroll",
+        })
+      }
+    } catch {
+      // Ignore if employee_resignations table is not yet initialized in Supabase 2
+    }
   }
 
   notifications.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
