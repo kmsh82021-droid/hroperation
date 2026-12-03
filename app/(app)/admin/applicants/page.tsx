@@ -68,6 +68,9 @@ interface OpenRole {
   leaves_per_month?: number | null
   leaves_per_year?: number | null
   leaves_total?: number | null
+  casual_leaves?: number | null
+  holiday_leaves?: number | null
+  medical_leaves?: number | null
   leave_clauses?: string
   status: "Recruiting" | "Not recruiting"
 }
@@ -153,10 +156,9 @@ export default function AdminApplicantsPage() {
   const [newWorkTimings, setNewWorkTimings] = useState("Mon–Sat, 10:00 AM – 6:30 PM IST")
   const [newHighlights, setNewHighlights] = useState("")
   const [newTerms, setNewTerms] = useState("")
-  const [newLeavesWeek, setNewLeavesWeek] = useState("1")
-  const [newLeavesMonth, setNewLeavesMonth] = useState("1")
-  const [newLeavesYear, setNewLeavesYear] = useState("12")
-  const [newLeavesTotal, setNewLeavesTotal] = useState("6")
+  const [newCasualLeaves, setNewCasualLeaves] = useState("6")
+  const [newHolidayLeaves, setNewHolidayLeaves] = useState("10")
+  const [newMedicalLeaves, setNewMedicalLeaves] = useState("6")
   const [newLeaveClauses, setNewLeaveClauses] = useState("")
   const [savingRole, setSavingRole] = useState(false)
 
@@ -386,10 +388,9 @@ export default function AdminApplicantsPage() {
     setNewWorkTimings(role.work_timings || "Mon–Sat, 10:00 AM – 6:30 PM IST")
     setNewHighlights(role.highlights || "")
     setNewTerms(role.terms_conditions || "")
-    setNewLeavesWeek(role.leaves_per_week != null ? String(role.leaves_per_week) : "")
-    setNewLeavesMonth(role.leaves_per_month != null ? String(role.leaves_per_month) : "")
-    setNewLeavesYear(role.leaves_per_year != null ? String(role.leaves_per_year) : "")
-    setNewLeavesTotal(role.leaves_total != null ? String(role.leaves_total) : "")
+    setNewCasualLeaves(String(role.casual_leaves ?? 6))
+    setNewHolidayLeaves(String(role.holiday_leaves ?? 10))
+    setNewMedicalLeaves(String(role.medical_leaves ?? 6))
     setNewLeaveClauses(role.leave_clauses || "")
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
@@ -409,10 +410,9 @@ export default function AdminApplicantsPage() {
     setNewWorkTimings("Mon–Sat, 10:00 AM – 6:30 PM IST")
     setNewHighlights("")
     setNewTerms("")
-    setNewLeavesWeek("1")
-    setNewLeavesMonth("1")
-    setNewLeavesYear("12")
-    setNewLeavesTotal("6")
+    setNewCasualLeaves("6")
+    setNewHolidayLeaves("10")
+    setNewMedicalLeaves("6")
     setNewLeaveClauses("")
   }
 
@@ -422,6 +422,11 @@ export default function AdminApplicantsPage() {
     setSavingRole(true)
     setRolesError(null)
     try {
+      const casualNum = newCasualLeaves === "" ? 0 : Number(newCasualLeaves)
+      const holidayNum = newHolidayLeaves === "" ? 0 : Number(newHolidayLeaves)
+      const medicalNum = newMedicalLeaves === "" ? 0 : Number(newMedicalLeaves)
+      const totalLeavesNum = casualNum + holidayNum + medicalNum
+
       const payload = {
         ...(editingRoleId ? { recordId: editingRoleId } : {}),
         title: newTitle.trim(),
@@ -437,10 +442,10 @@ export default function AdminApplicantsPage() {
         work_timings: newWorkTimings.trim() || "Mon–Sat, 10:00 AM – 6:30 PM IST",
         highlights: newHighlights.trim(),
         terms_conditions: newTerms.trim(),
-        leaves_per_week: newLeavesWeek === "" ? null : Number(newLeavesWeek),
-        leaves_per_month: newLeavesMonth === "" ? null : Number(newLeavesMonth),
-        leaves_per_year: newLeavesYear === "" ? null : Number(newLeavesYear),
-        leaves_total: newLeavesTotal === "" ? null : Number(newLeavesTotal),
+        casual_leaves: casualNum,
+        holiday_leaves: holidayNum,
+        medical_leaves: medicalNum,
+        leaves_total: totalLeavesNum,
         leave_clauses: newLeaveClauses.trim(),
       }
       const res = await fetch("/api/admin/roles", {
@@ -1042,56 +1047,53 @@ export default function AdminApplicantsPage() {
               className="w-full h-10 rounded-xl border border-border bg-background px-3.5 text-sm focus:border-orange-500 focus:outline-none"
             />
 
-            {/* Leave Policy Allowances */}
+            {/* Leave Policy Allowances (Casual + Holiday + Medical = Total) */}
             <div className="rounded-xl border border-border/80 bg-background/50 p-3.5 space-y-3">
-              <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                Leave Allowance &amp; Clauses
-              </p>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Total Leave Allowance (Casual + Holiday + Medical)
+                </p>
+                <span className="rounded-full bg-blue-500/15 px-2.5 py-0.5 text-xs font-bold text-blue-400">
+                  Total:{" "}
+                  {(Number(newCasualLeaves) || 0) +
+                    (Number(newHolidayLeaves) || 0) +
+                    (Number(newMedicalLeaves) || 0)}{" "}
+                  Leaves
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
-                  Leaves / Week
+                  Casual Leaves
                   <input
                     type="number"
                     min={0}
                     step="0.5"
-                    value={newLeavesWeek}
-                    onChange={(e) => setNewLeavesWeek(e.target.value)}
-                    placeholder="e.g. 1"
+                    value={newCasualLeaves}
+                    onChange={(e) => setNewCasualLeaves(e.target.value)}
+                    placeholder="e.g. 6"
                     className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
                   />
                 </label>
                 <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
-                  Leaves / Month
+                  Holiday Leaves
                   <input
                     type="number"
                     min={0}
                     step="0.5"
-                    value={newLeavesMonth}
-                    onChange={(e) => setNewLeavesMonth(e.target.value)}
-                    placeholder="e.g. 1"
+                    value={newHolidayLeaves}
+                    onChange={(e) => setNewHolidayLeaves(e.target.value)}
+                    placeholder="e.g. 10"
                     className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
                   />
                 </label>
                 <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
-                  Leaves / Year
+                  Medical Leaves
                   <input
                     type="number"
                     min={0}
                     step="0.5"
-                    value={newLeavesYear}
-                    onChange={(e) => setNewLeavesYear(e.target.value)}
-                    placeholder="e.g. 12"
-                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
-                  />
-                </label>
-                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
-                  Total Allowed Leaves
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.5"
-                    value={newLeavesTotal}
-                    onChange={(e) => setNewLeavesTotal(e.target.value)}
+                    value={newMedicalLeaves}
+                    onChange={(e) => setNewMedicalLeaves(e.target.value)}
                     placeholder="e.g. 6"
                     className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
                   />
@@ -1195,17 +1197,14 @@ export default function AdminApplicantsPage() {
                           /day)
                         </p>
                       )}
-                      {(r.leaves_per_week != null || r.leaves_per_month != null || r.leaves_per_year != null || r.leaves_total != null) && (
+                      {(r.casual_leaves != null || r.holiday_leaves != null || r.medical_leaves != null || r.leaves_total != null) && (
                         <p className="text-[11px] text-blue-400/90">
                           <strong>Leaves:</strong>{" "}
-                          {[
-                            r.leaves_per_week != null ? `${r.leaves_per_week}/wk` : null,
-                            r.leaves_per_month != null ? `${r.leaves_per_month}/mo` : null,
-                            r.leaves_per_year != null ? `${r.leaves_per_year}/yr` : null,
-                            r.leaves_total != null ? `${r.leaves_total} total` : null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
+                          {r.casual_leaves ?? 0} Casual · {r.holiday_leaves ?? 0} Holiday ·{" "}
+                          {r.medical_leaves ?? 0} Medical (
+                          {r.leaves_total ??
+                            (r.casual_leaves ?? 0) + (r.holiday_leaves ?? 0) + (r.medical_leaves ?? 0)}{" "}
+                          Total)
                           {r.leave_clauses ? ` — ${r.leave_clauses}` : ""}
                         </p>
                       )}

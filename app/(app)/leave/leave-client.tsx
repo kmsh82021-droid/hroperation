@@ -8,6 +8,7 @@ import { StatusBadge } from "@/components/shared/status-badge"
 import { EmptyState } from "@/components/shared/empty-state"
 import Link from "next/link"
 import { withdrawLeave } from "@/lib/actions/leave"
+import { LeaveCalendar } from "./leave-calendar"
 import { toast } from "sonner"
 import { useRouter } from "next/navigation"
 
@@ -30,10 +31,18 @@ type Request = {
 }
 
 const COLORS: Record<string, string> = {
-    annual: "#7C6F5E",
-    sick: "#E97766",
+    personal: "#f97316",
+    annual: "#10b981",
+    sick: "#ef4444",
     maternity: "#A78BCA",
     paternity: "#6B9AC4",
+}
+
+const LEAVE_LABELS: Record<string, string> = {
+    personal: "Casual Leaves",
+    annual: "Holiday Leaves",
+    sick: "Medical Leaves",
+    unpaid: "Unpaid Leaves",
 }
 
 interface Props {
@@ -96,8 +105,8 @@ export default function LeaveClient({ balances, requests }: Props) {
                         return (
                             <Card key={lb.id} className="rounded-2xl border-border shadow-sm">
                                 <CardContent className="p-4 space-y-3">
-                                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider capitalize">
-                                        {lb.leave_type}
+                                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                                        {LEAVE_LABELS[lb.leave_type] || lb.leave_type}
                                     </p>
                                     <div className="flex items-end gap-1">
                                         <span className="text-2xl font-bold text-foreground">{remaining}</span>
@@ -119,6 +128,9 @@ export default function LeaveClient({ balances, requests }: Props) {
                     })}
                 </div>
             )}
+
+            {/* Interactive Color-Coded Leave Calendar (Turns GREEN when Manager Approves) */}
+            <LeaveCalendar requests={requests} />
 
             {/* Requests */}
             <Card className="rounded-2xl border-border shadow-sm">

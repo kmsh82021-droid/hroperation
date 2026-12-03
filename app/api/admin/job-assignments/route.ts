@@ -246,7 +246,14 @@ export async function POST(request: NextRequest) {
     leaves_per_week: leavesPerWeek,
     leaves_per_month: leavesPerMonth,
     leaves_per_year: leavesPerYear,
-    leaves_total: leavesTotal,
+    casual_leaves: Number(role.casual_leaves ?? 0),
+    holiday_leaves: Number(role.holiday_leaves ?? 0),
+    medical_leaves: Number(role.medical_leaves ?? 0),
+    leaves_total:
+      leavesTotal ??
+      Number(role.casual_leaves ?? 0) +
+        Number(role.holiday_leaves ?? 0) +
+        Number(role.medical_leaves ?? 0),
     leave_clauses: role.leave_clauses || '',
     terms_conditions: role.terms_conditions || '',
     joined_date: joinedDate,
@@ -278,8 +285,11 @@ export async function POST(request: NextRequest) {
   if (resolvedUserId) {
     const syncRes = await syncJobAssignmentToSupabase1(resolvedUserId, {
       role_title: role.title,
+      casual_leaves: payload.casual_leaves,
+      holiday_leaves: payload.holiday_leaves,
+      medical_leaves: payload.medical_leaves,
       leaves_per_year: leavesPerYear,
-      leaves_total: leavesTotal,
+      leaves_total: payload.leaves_total,
       leaves_per_month: leavesPerMonth,
     })
     syncedLeaveAllowance = syncRes.syncedLeaveAllowance

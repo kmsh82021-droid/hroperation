@@ -83,6 +83,9 @@ export async function GET() {
     leaves_per_month: r.leaves_per_month ?? null,
     leaves_per_year: r.leaves_per_year ?? null,
     leaves_total: r.leaves_total ?? null,
+    casual_leaves: r.casual_leaves != null ? Number(r.casual_leaves) : 6,
+    holiday_leaves: r.holiday_leaves != null ? Number(r.holiday_leaves) : 10,
+    medical_leaves: r.medical_leaves != null ? Number(r.medical_leaves) : 6,
     leave_clauses: r.leave_clauses || '',
     status: r.status === 'Not recruiting' ? 'Not recruiting' : 'Recruiting',
   }))
@@ -119,6 +122,9 @@ export async function POST(request: NextRequest) {
     leaves_per_month?: number | null
     leaves_per_year?: number | null
     leaves_total?: number | null
+    casual_leaves?: number | null
+    holiday_leaves?: number | null
+    medical_leaves?: number | null
     leave_clauses?: string
   }
 
@@ -153,7 +159,14 @@ export async function POST(request: NextRequest) {
       leaves_per_week: toNumOrNull(body.leaves_per_week),
       leaves_per_month: toNumOrNull(body.leaves_per_month),
       leaves_per_year: toNumOrNull(body.leaves_per_year),
-      leaves_total: toNumOrNull(body.leaves_total),
+      casual_leaves: toNumOrNull(body.casual_leaves) ?? 0,
+      holiday_leaves: toNumOrNull(body.holiday_leaves) ?? 0,
+      medical_leaves: toNumOrNull(body.medical_leaves) ?? 0,
+      leaves_total:
+        toNumOrNull(body.leaves_total) ??
+        (toNumOrNull(body.casual_leaves) ?? 0) +
+          (toNumOrNull(body.holiday_leaves) ?? 0) +
+          (toNumOrNull(body.medical_leaves) ?? 0),
       leave_clauses: body.leave_clauses?.trim() || '',
       status: 'Recruiting',
     })
@@ -198,6 +211,9 @@ export async function PATCH(request: NextRequest) {
     leaves_per_month?: number | null
     leaves_per_year?: number | null
     leaves_total?: number | null
+    casual_leaves?: number | null
+    holiday_leaves?: number | null
+    medical_leaves?: number | null
     leave_clauses?: string
   }
 
@@ -233,7 +249,21 @@ export async function PATCH(request: NextRequest) {
   if (body.leaves_per_week !== undefined) patch.leaves_per_week = toNumOrNull(body.leaves_per_week)
   if (body.leaves_per_month !== undefined) patch.leaves_per_month = toNumOrNull(body.leaves_per_month)
   if (body.leaves_per_year !== undefined) patch.leaves_per_year = toNumOrNull(body.leaves_per_year)
-  if (body.leaves_total !== undefined) patch.leaves_total = toNumOrNull(body.leaves_total)
+  if (body.casual_leaves !== undefined) patch.casual_leaves = toNumOrNull(body.casual_leaves) ?? 0
+  if (body.holiday_leaves !== undefined) patch.holiday_leaves = toNumOrNull(body.holiday_leaves) ?? 0
+  if (body.medical_leaves !== undefined) patch.medical_leaves = toNumOrNull(body.medical_leaves) ?? 0
+  if (body.leaves_total !== undefined) {
+    patch.leaves_total = toNumOrNull(body.leaves_total)
+  } else if (
+    body.casual_leaves !== undefined ||
+    body.holiday_leaves !== undefined ||
+    body.medical_leaves !== undefined
+  ) {
+    patch.leaves_total =
+      (toNumOrNull(body.casual_leaves) ?? 0) +
+      (toNumOrNull(body.holiday_leaves) ?? 0) +
+      (toNumOrNull(body.medical_leaves) ?? 0)
+  }
   if (body.leave_clauses !== undefined) patch.leave_clauses = body.leave_clauses.trim()
 
   const { error } = await sb2
