@@ -165,7 +165,9 @@ export default function AdminApplicantsPage() {
   // Job Assignment modal state (Apply job role, salary & leave terms when hired)
   const [assignableRoles, setAssignableRoles] = useState<AssignableRole[]>([])
   const [assignmentsByEmail, setAssignmentsByEmail] = useState<Record<string, JobAssignment>>({})
-  const [offersByEmail, setOffersByEmail] = useState<Record<string, { status: string; accepted_at?: string | null; role_title?: string }>>({})
+  const [offersByEmail, setOffersByEmail] = useState<
+    Record<string, { status: string; token?: string; offer_ref?: string | null; accepted_at?: string | null; role_title?: string }>
+  >({})
   const [assignModalApplicant, setAssignModalApplicant] = useState<Applicant | null>(null)
   const [sendOfferOnSave, setSendOfferOnSave] = useState(false)
   const [selectedRoleId, setSelectedRoleId] = useState("")
@@ -235,7 +237,10 @@ export default function AdminApplicantsPage() {
       }
       if (offersRes.ok) {
         const oData = await offersRes.json()
-        const oMap: Record<string, { status: string; accepted_at?: string | null; role_title?: string }> = {}
+        const oMap: Record<
+          string,
+          { status: string; token?: string; offer_ref?: string | null; accepted_at?: string | null; role_title?: string }
+        > = {}
         for (const o of oData.offers || []) {
           const em = String(o.candidate_email || "").toLowerCase()
           if (em && !oMap[em]) {
@@ -893,20 +898,34 @@ export default function AdminApplicantsPage() {
                             return (
                               <div className="space-y-1">
                                 {offerLog && (
-                                  <div
-                                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                                      offerLog.status === "accepted"
-                                        ? "bg-emerald-500/20 text-emerald-400"
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <div
+                                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                        offerLog.status === "accepted"
+                                          ? "bg-emerald-500/20 text-emerald-400"
+                                          : offerLog.status === "declined"
+                                          ? "bg-red-500/20 text-red-400"
+                                          : "bg-blue-500/20 text-blue-400"
+                                      }`}
+                                    >
+                                      {offerLog.status === "accepted"
+                                        ? "Offer Accepted ✓ (D1 Logged)"
                                         : offerLog.status === "declined"
-                                        ? "bg-red-500/20 text-red-400"
-                                        : "bg-blue-500/20 text-blue-400"
-                                    }`}
-                                  >
-                                    {offerLog.status === "accepted"
-                                      ? "Offer Accepted ✓ (D1 Logged)"
-                                      : offerLog.status === "declined"
-                                      ? "Offer Declined"
-                                      : "Offer Emailed (Awaiting Sign)"}
+                                        ? "Offer Declined"
+                                        : "Offer Emailed (Awaiting Sign)"}
+                                    </div>
+                                    {offerLog.token && (
+                                      <a
+                                        href={`/api/offers/${encodeURIComponent(offerLog.token)}/pdf`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 rounded-md border border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/20 px-2 py-0.5 text-[10px] font-bold text-blue-400"
+                                        title={offerLog.offer_ref || "Open official Offer Letter PDF"}
+                                      >
+                                        <FileText className="h-3 w-3" />
+                                        {offerLog.status === "accepted" ? "Signed PDF" : "Offer PDF"}
+                                      </a>
+                                    )}
                                   </div>
                                 )}
                                 {assigned && (

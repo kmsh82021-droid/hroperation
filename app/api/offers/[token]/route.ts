@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getOfferByToken, recordOfferDecisionInD1 } from '@/lib/offers-d1'
+import { buildOfferRef, generateOfferLetterPdf, getOfferExpiryIso } from '@/lib/offer-letter-pdf'
 import { getLarkTenantAccessToken } from '@/lib/lark'
 import { sendEmail } from '@/lib/email'
 
@@ -59,6 +60,20 @@ export async function POST(
     )
   }
 
+  // Enforce 10-day automatic withdrawal / offer expiry (matching enterprise offer validity)
+  const expiryTime = new Date(getOfferExpiryIso(existing)).getTime()
+  if (!Number.isNaN(expiryTime) && Date.now() > expiryTime) {
+    return NextResponse.json(
+      {
+        error:
+          'This Offer Cum Appointment Letter has expired (10-day validity window elapsed) and stands automatically withdrawn. Please contact Zivic Nexus HR if you require a re-issued offer.',
+        expired: true,
+        offer: existing,
+      },
+      { status: 410 }
+    )
+  }
+
   const ip =
     request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
     request.headers.get('x-real-ip') ||
@@ -99,22 +114,46 @@ export async function POST(
     }
   }
 
-  // Archive signed acceptance email to BOTH candidate & Founder Lark Mail inbox
+  // Archive signed acceptance email (with Countersigned Executed PDF attached) to BOTH candidate & Founder inbox
   const founderEmail = process.env.NOTIFICATION_EMAIL?.trim() || 'founder@team.zivicnexus.com'
   const decisionLabel = body.decision === 'accepted' ? 'ACCEPTED' : 'DECLINED'
+  const offerRef = buildOfferRef(existing)
+
+  let signedPdfAttachments: { filename: string; content: Buffer }[] | undefined
+  if (body.decision === 'accepted' && updated) {
+    try {
+      const signedPdf = await generateOfferLetterPdf(updated)
+      const safeName = (existing.candidate_name || 'Candidate')
+        .replace(/[^a-zA-Z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 40)
+      signedPdfAttachments = [
+        {
+          filename: `Zivic_Nexus_Signed_Offer_Letter_${safeName}.pdf`,
+          content: signedPdf,
+        },
+      ]
+    } catch (err) {
+      console.error('[Offer Acceptance] Signed PDF generation failed:', err)
+    }
+  }
+
   await sendEmail({
     to: [existing.candidate_email, founderEmail],
-    subject: `Offer ${decisionLabel} — ${existing.candidate_name} (${existing.role_title})`,
+    subject: `Offer ${decisionLabel} — ${existing.candidate_name} (${existing.role_title}) [${offerRef}]`,
     skipLarkBot: true,
+    attachments: signedPdfAttachments,
     html: `
-      <div style="font-family:Arial,sans-serif;max-width:580px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:14px;">
+      <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:14px;">
         <h2 style="margin:0 0 8px;color:${body.decision === 'accepted' ? '#059669' : '#dc2626'};">
-          Offer ${decisionLabel}
+          Offer ${decisionLabel} — ${offerRef}
         </h2>
-        <p style="font-size:14px;">
+        <p style="font-size:14px;line-height:1.6;">
           <strong>${existing.candidate_name}</strong> (${existing.candidate_email}) has digitally <strong>${body.decision}</strong> the offer for <strong>${existing.role_title}</strong> at Zivic Nexus.
+          ${body.decision === 'accepted' ? 'The countersigned official Offer Cum Appointment Letter PDF (bearing both the Zivic Nexus Proprietor stamp and candidate digital audit stamp) is attached for your permanent records.' : ''}
         </p>
-        <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;padding:12px;font-size:12px;line-height:1.7;">
+        <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;padding:12px;font-size:12px;line-height:1.75;">
+          <div><strong>Offer Reference:</strong> ${offerRef}</div>
           <div><strong>Digital Signature:</strong> ${signedName}</div>
           <div><strong>Timestamp (UTC):</strong> ${updated?.accepted_at || new Date().toISOString()}</div>
           <div><strong>IP Address:</strong> ${ip || 'Recorded'}</div>

@@ -2,10 +2,14 @@
 
 import { useEffect, useState } from "react"
 import { useParams } from "next/navigation"
-import { CheckCircle2, XCircle, ShieldCheck, Clock, Calendar, FileText, AlertCircle } from "lucide-react"
+import { CheckCircle2, XCircle, ShieldCheck, Clock, Calendar, FileText, AlertCircle, Download } from "lucide-react"
 
 interface OfferData {
   id: string
+  token?: string
+  offer_ref?: string | null
+  expires_at?: string | null
+  created_at?: string | null
   candidate_name: string
   candidate_email: string
   role_title: string
@@ -115,18 +119,70 @@ export default function PublicOfferAcceptancePage() {
     Number(offer.holiday_leaves || 0) +
     Number(offer.medical_leaves || 0)
 
+  const expiryMs = offer.expires_at
+    ? new Date(offer.expires_at).getTime()
+    : offer.created_at
+    ? new Date(offer.created_at).getTime() + 10 * 24 * 60 * 60 * 1000
+    : null
+  const isExpired =
+    offer.status === "sent" && expiryMs != null && !Number.isNaN(expiryMs) && Date.now() > expiryMs
+  const expiryLabel =
+    expiryMs != null && !Number.isNaN(expiryMs)
+      ? new Date(expiryMs).toLocaleDateString("en-IN", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        })
+      : null
+  const pdfInlineUrl = `/api/offers/${encodeURIComponent(token)}/pdf`
+  const pdfDownloadUrl = `/api/offers/${encodeURIComponent(token)}/pdf?download=1`
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 py-10 px-4">
       <div className="max-w-2xl mx-auto rounded-3xl border border-orange-500/25 bg-zinc-900 shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="bg-gradient-to-r from-red-600 via-orange-600 to-orange-500 px-6 py-6 text-white">
-          <p className="text-xs font-bold uppercase tracking-widest text-white/80">
-            Zivic Nexus — Official Offer Letter
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold uppercase tracking-widest text-white/85">
+              Zivic Nexus — Official Offer Cum Appointment Letter
+            </p>
+            {offer.offer_ref && (
+              <span className="rounded-full bg-black/25 px-2.5 py-0.5 text-[11px] font-mono font-semibold text-white">
+                {offer.offer_ref}
+              </span>
+            )}
+          </div>
           <h1 className="text-2xl font-extrabold mt-1">{offer.role_title}</h1>
           <p className="text-sm text-white/90 mt-1">
             Prepared for <strong>{offer.candidate_name}</strong> ({offer.candidate_email})
           </p>
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+            <a
+              href={pdfDownloadUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white text-zinc-950 hover:bg-zinc-100 px-3.5 py-2 text-xs font-extrabold shadow-sm"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {offer.status === "accepted"
+                ? "Download Countersigned Offer PDF"
+                : "Download Complete Offer Pack (PDF)"}
+            </a>
+            <a
+              href={pdfInlineUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-black/25 hover:bg-black/35 border border-white/25 px-3.5 py-2 text-xs font-bold text-white"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              Preview PDF
+            </a>
+            {expiryLabel && offer.status === "sent" && (
+              <span className="text-[11px] font-semibold text-white/90 ml-auto">
+                {isExpired ? `Expired on ${expiryLabel}` : `Valid until ${expiryLabel}`}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="p-6 space-y-6">
@@ -204,14 +260,23 @@ export default function PublicOfferAcceptancePage() {
 
           {/* Decision Area */}
           {offer.status === "accepted" ? (
-            <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-5 text-center space-y-2">
+            <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-5 text-center space-y-3">
               <CheckCircle2 className="h-10 w-10 text-emerald-400 mx-auto" />
               <h3 className="text-lg font-extrabold text-emerald-300">Offer Accepted ✓</h3>
               <p className="text-xs text-emerald-200/85">
                 Digitally signed by <strong>{offer.signed_name}</strong> on{" "}
                 {offer.accepted_at ? new Date(offer.accepted_at).toLocaleString("en-IN") : "recorded"}.
-                A confirmation copy has been sent to your email and archived with Zivic Nexus HR.
+                A countersigned PDF copy has been emailed to you and archived with Zivic Nexus HR in Cloudflare D1.
               </p>
+              <a
+                href={pdfDownloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-bold text-white"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download Countersigned Offer Letter PDF
+              </a>
             </div>
           ) : offer.status === "declined" ? (
             <div className="rounded-2xl border border-red-500/40 bg-red-500/10 p-5 text-center space-y-2">
@@ -219,6 +284,14 @@ export default function PublicOfferAcceptancePage() {
               <h3 className="text-lg font-extrabold text-red-300">Offer Declined</h3>
               <p className="text-xs text-red-200/80">
                 Your response has been recorded. Thank you for your time.
+              </p>
+            </div>
+          ) : isExpired ? (
+            <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-5 text-center space-y-2">
+              <AlertCircle className="h-10 w-10 text-amber-400 mx-auto" />
+              <h3 className="text-lg font-extrabold text-amber-300">Offer Expired (Auto-Withdrawn)</h3>
+              <p className="text-xs text-amber-200/85">
+                This Offer Cum Appointment Letter was valid for 10 days (until {expiryLabel}) and has automatically stood withdrawn. Please contact <strong>founder@team.zivicnexus.com</strong> if you need a re-issued offer.
               </p>
             </div>
           ) : (

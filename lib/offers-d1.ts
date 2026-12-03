@@ -9,6 +9,8 @@ import { randomBytes, randomUUID } from 'node:crypto'
 export interface OfferAcceptanceRecord {
   id: string
   token: string
+  offer_ref: string | null
+  expires_at: string | null
   lark_record_id: string | null
   candidate_name: string
   candidate_email: string
@@ -85,6 +87,8 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
     CREATE TABLE IF NOT EXISTS offer_acceptances (
       id                     TEXT PRIMARY KEY,
       token                  TEXT UNIQUE NOT NULL,
+      offer_ref              TEXT,
+      expires_at             TEXT,
       lark_record_id         TEXT,
       candidate_name         TEXT NOT NULL,
       candidate_email        TEXT NOT NULL,
@@ -118,31 +122,51 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
   `)
   await d1Query(`CREATE INDEX IF NOT EXISTS idx_offer_acceptances_email ON offer_acceptances(candidate_email)`)
   await d1Query(`CREATE INDEX IF NOT EXISTS idx_offer_acceptances_token ON offer_acceptances(token)`)
+  // Safely add new columns if table already existed prior to this upgrade
+  for (const colSql of [
+    `ALTER TABLE offer_acceptances ADD COLUMN offer_ref TEXT`,
+    `ALTER TABLE offer_acceptances ADD COLUMN expires_at TEXT`,
+  ]) {
+    try {
+      await d1Query(colSql)
+    } catch {
+      // Column already exists
+    }
+  }
   tableReady = true
 }
 
 export async function createOfferInD1(
   input: Omit<
     OfferAcceptanceRecord,
-    'id' | 'token' | 'status' | 'signed_name' | 'accepted_at' | 'accepted_ip' | 'user_agent' | 'created_at'
-  >
+    'id' | 'token' | 'offer_ref' | 'expires_at' | 'status' | 'signed_name' | 'accepted_at' | 'accepted_ip' | 'user_agent' | 'created_at'
+  > & { valid_days?: number }
 ): Promise<OfferAcceptanceRecord> {
   await ensureOfferAcceptancesTable()
   const id = randomUUID()
   const token = randomBytes(24).toString('hex')
-  const createdAt = new Date().toISOString()
+  const now = new Date()
+  const createdAt = now.toISOString()
+  const validDays = Math.max(1, Number(input.valid_days ?? 10))
+  const expiresAt = new Date(now.getTime() + validDays * 24 * 60 * 60 * 1000).toISOString()
+  const yyyy = now.getUTCFullYear()
+  const mm = String(now.getUTCMonth() + 1).padStart(2, '0')
+  const dd = String(now.getUTCDate()).padStart(2, '0')
+  const offerRef = `ZN/OFFER/${yyyy}${mm}${dd}/${id.replace(/-/g, '').slice(0, 6).toUpperCase()}`
 
   await d1Query(
     `INSERT INTO offer_acceptances (
-      id, token, lark_record_id, candidate_name, candidate_email, candidate_phone,
+      id, token, offer_ref, expires_at, lark_record_id, candidate_name, candidate_email, candidate_phone,
       career_role_id, role_title, track, department, location, duration,
       compensation_label, monthly_salary, daily_target_hours, working_days_per_month,
       work_timings, notice_period_days, casual_leaves, holiday_leaves, medical_leaves,
       leave_clauses, terms_conditions, joined_date, status, sent_by_name, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?)`,
     [
       id,
       token,
+      offerRef,
+      expiresAt,
       input.lark_record_id,
       input.candidate_name,
       input.candidate_email.trim().toLowerCase(),
@@ -174,6 +198,8 @@ export async function createOfferInD1(
     ...input,
     id,
     token,
+    offer_ref: offerRef,
+    expires_at: expiresAt,
     candidate_email: input.candidate_email.trim().toLowerCase(),
     status: 'sent',
     signed_name: null,

@@ -5,6 +5,7 @@ import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getLarkTenantAccessToken } from '@/lib/lark'
 import { sendEmail } from '@/lib/email'
 import { createOfferInD1, listOffersFromD1 } from '@/lib/offers-d1'
+import { buildOfferRef, generateOfferLetterPdf, getOfferExpiryIso } from '@/lib/offer-letter-pdf'
 import { getIstDateString } from '@/lib/payroll'
 
 export const dynamic = 'force-dynamic'
@@ -130,50 +131,102 @@ export async function POST(request: NextRequest) {
     sent_by_name: guard.senderName,
   })
 
-  // Build public offer acceptance link
+  // Build public offer acceptance & PDF download links
   const origin = new URL(request.url).origin
   const acceptUrl = `${origin}/offer/${offer.token}`
+  const pdfUrl = `${origin}/api/offers/${offer.token}/pdf?download=1`
+  const offerRef = buildOfferRef(offer)
+  const expiryDateDisplay = new Date(getOfferExpiryIso(offer)).toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  })
 
-  // Send Official Offer Letter Email to Candidate via Lark Mail SMTP
+  // Generate enterprise 8-9 page Offer Cum Appointment Letter PDF attachment
+  let pdfAttachments: { filename: string; content: Buffer }[] | undefined
+  try {
+    const pdfBuffer = await generateOfferLetterPdf(offer)
+    const safeFileCandidate = candidateName
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 40)
+    pdfAttachments = [
+      {
+        filename: `Zivic_Nexus_Offer_Letter_${safeFileCandidate || 'Candidate'}.pdf`,
+        content: pdfBuffer,
+      },
+    ]
+  } catch (pdfErr) {
+    console.error('[Offers] PDF attachment generation failed (sending HTML email fallback):', pdfErr)
+  }
+
+  // Send Official Offer Letter Email (with attached multi-page PDF) via Lark Mail SMTP
   const totalLeaves = offer.casual_leaves + offer.holiday_leaves + offer.medical_leaves
   const emailRes = await sendEmail({
     to: candidateEmail,
-    subject: `Official Offer Letter — ${offer.role_title} at Zivic Nexus`,
+    subject: `Official Offer Cum Appointment Letter — ${offer.role_title} at Zivic Nexus (${offerRef})`,
     skipLarkBot: true,
+    attachments: pdfAttachments,
     html: `
-      <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:28px;border:1px solid #fed7aa;border-radius:16px;color:#111827;">
-        <h2 style="margin:0 0 8px;color:#ea580c;">Congratulations, ${candidateName}!</h2>
-        <p style="font-size:14px;line-height:1.6;">
-          We are pleased to extend an official offer for the position of <strong>${offer.role_title}</strong> (${offer.track}) at <strong>Zivic Nexus</strong>.
+      <div style="font-family:Arial,Helvetica,sans-serif;max-width:640px;margin:0 auto;padding:28px;border:1px solid #fed7aa;border-radius:16px;color:#111827;background:#ffffff;">
+        <div style="border-bottom:3px solid #ea580c;padding-bottom:14px;margin-bottom:20px;">
+          <p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:1.4px;color:#ea580c;text-transform:uppercase;">
+            Zivic Nexus · Official Offer Cum Appointment Letter
+          </p>
+          <h2 style="margin:6px 0 2px;color:#0f172a;font-size:21px;">
+            Dear ${candidateName}, Greetings and Welcome to the Zivic Nexus Family!
+          </h2>
+          <p style="margin:0;font-size:12px;color:#64748b;">Reference No: <strong>${offerRef}</strong></p>
+        </div>
+
+        <p style="font-size:14px;line-height:1.65;color:#1e293b;">
+          Further to our discussion and evaluation, we are pleased to offer you the position of
+          <strong>${offer.role_title}</strong> (${offer.track} · ${offer.department}) at <strong>Zivic Nexus</strong>.
+          Please find your complete branded <strong>Offer Cum Appointment Letter Pack (PDF)</strong> enclosed with this email.
         </p>
-        <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:16px;margin:18px 0;font-size:13px;line-height:1.7;">
-          <div><strong>Role:</strong> ${offer.role_title} (${offer.department})</div>
-          <div><strong>Compensation:</strong> ${offer.compensation_label}</div>
-          <div><strong>Work Timings:</strong> ${offer.work_timings} (${offer.daily_target_hours} hrs/day)</div>
+
+        <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:16px;margin:18px 0;font-size:13px;line-height:1.75;">
+          <div><strong>Offer Reference:</strong> ${offerRef}</div>
+          <div><strong>Role &amp; Department:</strong> ${offer.role_title} (${offer.track} · ${offer.department})</div>
+          <div><strong>Compensation / Stipend:</strong> ${offer.compensation_label}</div>
+          <div><strong>Work Timings:</strong> ${offer.work_timings} (${offer.daily_target_hours} hrs/day · ${offer.working_days_per_month} working days/mo)</div>
           <div><strong>Location:</strong> ${offer.location}</div>
           <div><strong>Leave Allowance:</strong> ${totalLeaves} Total (${offer.casual_leaves} Casual · ${offer.holiday_leaves} Holiday · ${offer.medical_leaves} Medical)</div>
           <div><strong>Mandatory Notice Period:</strong> ${offer.notice_period_days} Days</div>
           <div><strong>Tentative Joining Date:</strong> ${offer.joined_date}</div>
         </div>
-        ${
-          offer.terms_conditions
-            ? `<div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:12px;padding:14px;margin:16px 0;font-size:12px;line-height:1.6;">
-                <strong>Terms &amp; Conditions:</strong><br/>
-                ${offer.terms_conditions.replace(/\n/g, '<br/>')}
-               </div>`
-            : ''
-        }
-        <p style="font-size:14px;margin:20px 0;">
-          Please click the button below to review the full terms and digitally accept your offer:
+
+        <p style="font-size:13.5px;line-height:1.65;color:#1e293b;">
+          <strong>To ensure a smooth onboarding and joining process, kindly follow these steps:</strong>
         </p>
+        <ol style="font-size:13px;line-height:1.7;color:#334155;padding-left:20px;margin:8px 0 16px;">
+          <li>Review your attached Offer Cum Appointment Letter PDF (including <strong>Annexure I</strong> Compensation &amp; Leave Structure and <strong>Annexure II</strong> Terms &amp; Conditions).</li>
+          <li>Click the button below to digitally acknowledge and accept your offer on the Zivic Nexus Offer Portal.</li>
+          <li>Once accepted, complete your pre-boarding on the Staff Portal (<strong>zivicnexus.com/company</strong>) including Face ID, work location, and uploading your 6 verification documents (10th, 12th, Graduation/College ID, Aadhaar, PAN, and Character Certificate).</li>
+        </ol>
+
+        <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:12px 14px;margin:16px 0;font-size:12.5px;line-height:1.6;color:#991b1b;">
+          <strong>Important Validity Notice:</strong> This Offer Cum Appointment Letter shall automatically stand withdrawn if we do not receive your digital acknowledgement and acceptance within <strong>ten (10) days</strong> from issue (on or before <strong>${expiryDateDisplay}</strong>). Your joining is subject to timely acceptance and verification of your pre-boarding documents.
+        </div>
+
         <div style="text-align:center;margin:24px 0;">
-          <a href="${acceptUrl}" style="display:inline-block;background:#ea580c;color:#ffffff;font-weight:bold;text-decoration:none;padding:12px 28px;border-radius:10px;font-size:14px;">
-            Review &amp; Accept Offer →
+          <a href="${acceptUrl}" style="display:inline-block;background:#ea580c;color:#ffffff;font-weight:bold;text-decoration:none;padding:13px 28px;border-radius:10px;font-size:14px;">
+            Review Full Offer &amp; Accept Digitally →
           </a>
         </div>
-        <p style="font-size:12px;color:#6b7280;">
-          If the button does not work, copy this link: <a href="${acceptUrl}">${acceptUrl}</a>
+
+        <p style="font-size:12px;color:#64748b;text-align:center;margin-bottom:20px;">
+          Direct Offer Portal Link: <a href="${acceptUrl}" style="color:#ea580c;">${acceptUrl}</a><br/>
+          Download Offer PDF Copy: <a href="${pdfUrl}" style="color:#0f172a;">Download Official PDF</a>
         </p>
+
+        <div style="border-top:1px solid #e2e8f0;padding-top:14px;font-size:12.5px;line-height:1.6;color:#475569;">
+          For any clarification, please feel free to reach out:<br/>
+          <strong style="color:#0f172a;">Kumar Shaswat</strong> — Founder &amp; Proprietor, Zivic Nexus<br/>
+          <a href="mailto:founder@team.zivicnexus.com" style="color:#ea580c;">founder@team.zivicnexus.com</a> · <a href="mailto:contact@zivicnexus.com" style="color:#ea580c;">contact@zivicnexus.com</a><br/>
+          <em style="color:#64748b;">With warmth and ambition, from Zivic Nexus</em>
+        </div>
       </div>
     `,
   })
