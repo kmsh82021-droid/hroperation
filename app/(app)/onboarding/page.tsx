@@ -17,6 +17,7 @@ import {
 } from "lucide-react"
 import { captureFaceFromVideo, loadFaceApiModels } from "@/lib/face-id"
 import { GeofenceMap } from "@/components/shared/geofence-map"
+import { ProfileChangePanel } from "./profile-change-panel"
 import { toast } from "sonner"
 
 interface OnboardingRecord {
@@ -323,6 +324,14 @@ export default function OnboardingPage() {
             (wspinrmafrhwpgaegqni) SQL Editor to activate Face ID &amp; Work Location verification.
           </div>
         </div>
+      )}
+
+      {/* Manager Approval Queue & Employee Phone/Address Update Request Panel */}
+      {!missingTable && (
+        <ProfileChangePanel
+          hasLockedProfile={Boolean(existing)}
+          onApproved={loadStatus}
+        />
       )}
 
       {/* ADMIN VIEW: All Staff Registration Status */}
