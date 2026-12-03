@@ -1,15 +1,17 @@
 "use client"
 
-import { useState, useEffect, useTransition } from "react"
+import { useState, useEffect, useRef, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { EmptyState } from "@/components/shared/empty-state"
-import { Clock, LogIn, LogOut, Coffee, AlertCircle } from "lucide-react"
+import { Clock, LogIn, LogOut, Coffee, AlertCircle, Camera, MapPin, ShieldCheck, CheckCircle2, X } from "lucide-react"
 import { toast } from "sonner"
 import Link from "next/link"
 import { createClient } from "@/lib/supabase/client"
 import { toggleWfh, submitEarlyLeave, logRunningLate, checkWfhClockInBlock } from "@/lib/actions/attendance"
+import { captureFaceFromVideo, loadFaceApiModels } from "@/lib/face-id"
 
 type AttendanceRecord = {
     id: string
@@ -48,11 +50,32 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
     const [showLateModal, setShowLateModal] = useState(false)
     const [lateReason, setLateReason] = useState("")
 
+    // Face ID + GPS Verified Clock-In Modal State
+    const router = useRouter()
+    const verifyVideoRef = useRef<HTMLVideoElement | null>(null)
+    const verifyStreamRef = useRef<MediaStream | null>(null)
+    const [showVerifyModal, setShowVerifyModal] = useState(false)
+    const [verifyLoc, setVerifyLoc] = useState<{ lat: number; lng: number; accuracy: number } | null>(null)
+    const [verifyLocError, setVerifyLocError] = useState<string | null>(null)
+    const [verifyCamError, setVerifyCamError] = useState<string | null>(null)
+    const [verifying, setVerifying] = useState(false)
+    const [verifyError, setVerifyError] = useState<string | null>(null)
+
     const supabase = createClient()
+
+    const stopVerifyCamera = () => {
+        if (verifyStreamRef.current) {
+            verifyStreamRef.current.getTracks().forEach(t => t.stop())
+            verifyStreamRef.current = null
+        }
+    }
 
     useEffect(() => {
         const interval = setInterval(() => setCurrentTime(new Date()), 1000)
-        return () => clearInterval(interval)
+        return () => {
+            clearInterval(interval)
+            stopVerifyCamera()
+        }
     }, [])
 
     const today = new Date().toISOString().split("T")[0]
@@ -60,47 +83,106 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
         ? new Date(todayRecord.clock_in).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
         : null
 
+    const closeVerifyModal = () => {
+        stopVerifyCamera()
+        setShowVerifyModal(false)
+        setVerifyError(null)
+    }
+
     const handleClockIn = () => {
         startTransition(async () => {
             const block = await checkWfhClockInBlock(userId, today)
             if (block) { toast.error(block); return }
 
-            // Try to capture location — non-blocking, clock-in proceeds regardless
-            const loc = await new Promise<{ lat: number; lng: number } | null>(resolve => {
-                if (!navigator.geolocation) { resolve(null); return }
-                navigator.geolocation.getCurrentPosition(
-                    p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
-                    () => resolve(null),
-                    { timeout: 8000, maximumAge: 0 }
-                )
-            })
+            setVerifyError(null)
+            setVerifyLoc(null)
+            setVerifyLocError(null)
+            setVerifyCamError(null)
+            setShowVerifyModal(true)
 
-            let distanceM: number | null = null
-            if (loc) {
-                const OFFICE_LAT = 51.53281376631702
-                const OFFICE_LNG = -0.29630791349377844
-                const dLat = (loc.lat - OFFICE_LAT) * Math.PI / 180
-                const dLng = (loc.lng - OFFICE_LNG) * Math.PI / 180
-                const a = Math.sin(dLat / 2) ** 2 + Math.cos(OFFICE_LAT * Math.PI / 180) * Math.cos(loc.lat * Math.PI / 180) * Math.sin(dLng / 2) ** 2
-                distanceM = Math.round(6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)))
+            // 1. Pre-warm Face ID AI models
+            loadFaceApiModels().catch(() => {})
+
+            // 2. Capture live GPS
+            if (!navigator.geolocation) {
+                setVerifyLocError("GPS Location is not supported on this browser.")
+            } else {
+                navigator.geolocation.getCurrentPosition(
+                    p => setVerifyLoc({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy) }),
+                    err => setVerifyLocError(err.code === 1 ? "Location permission denied. Allow Location to clock in." : "Could not read GPS location."),
+                    { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+                )
             }
 
-            const now = new Date().toISOString()
-            const { error } = await supabase.from("attendance").upsert({
-                user_id: userId,
-                work_date: today,
-                clock_in: now,
-                status: "present",
-                ...(loc ? { clock_in_lat: loc.lat, clock_in_lng: loc.lng, clock_in_distance_m: distanceM } : {}),
-            } as any, { onConflict: "user_id,work_date" })
-            if (error) { toast.error(error.message); return }
-            setClockedIn(true)
-            if (distanceM !== null && distanceM > 300) {
-                toast.warning(`Clocked in — you appear to be ${distanceM > 999 ? (distanceM / 1000).toFixed(1) + "km" : distanceM + "m"} from the office`)
-            } else {
-                toast.success("Clocked in!")
+            // 3. Start front-facing webcam
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+                    audio: false,
+                })
+                verifyStreamRef.current = stream
+                setTimeout(() => {
+                    if (verifyVideoRef.current) {
+                        verifyVideoRef.current.srcObject = stream
+                        verifyVideoRef.current.play().catch(() => {})
+                    }
+                }, 60)
+            } catch {
+                setVerifyCamError("Camera permission denied. Allow Camera access to verify Face ID.")
             }
         })
+    }
+
+    const handleVerifyAndClockIn = async () => {
+        if (!verifyLoc) {
+            setVerifyError("Waiting for live GPS location. Please allow Location access.")
+            return
+        }
+        if (!verifyVideoRef.current) {
+            setVerifyError("Camera is not ready yet.")
+            return
+        }
+
+        setVerifying(true)
+        setVerifyError(null)
+        try {
+            const faceRes = await captureFaceFromVideo(verifyVideoRef.current)
+            if (!faceRes.ok) {
+                setVerifyError(faceRes.error)
+                return
+            }
+
+            const res = await fetch("/api/attendance/verify-clock-in", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    lat: verifyLoc.lat,
+                    lng: verifyLoc.lng,
+                    face_descriptor: faceRes.descriptor,
+                }),
+            })
+            const data = await res.json()
+            if (!res.ok) {
+                if (data.needsOnboarding) {
+                    closeVerifyModal()
+                    toast.error(data.error)
+                    router.push("/onboarding")
+                    return
+                }
+                setVerifyError(data.error || "Verification failed.")
+                toast.error(data.error || "Verification failed.")
+                return
+            }
+
+            closeVerifyModal()
+            setClockedIn(true)
+            toast.success(`Clocked in! Face ID & Work Location verified (${data.distanceM}m away) ✓`)
+            router.refresh()
+        } catch (err: any) {
+            setVerifyError(err?.message || "Could not verify Face ID. Please try again.")
+        } finally {
+            setVerifying(false)
+        }
     }
 
     const handleClockOut = () => {
@@ -521,6 +603,86 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
                     </Card>
                 </div>
             </div>
+
+            {/* Face ID + Work Location Verification Modal */}
+            {showVerifyModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+                    <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-2xl space-y-4">
+                        <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                                <ShieldCheck className="h-5 w-5 text-orange-500" />
+                                <h3 className="font-bold text-base">Verify Location &amp; Face ID</h3>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={closeVerifyModal}
+                                className="rounded-lg p-1 text-muted-foreground hover:bg-muted"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+
+                        <p className="text-xs text-muted-foreground">
+                            Attendance is marked only when your live GPS matches your registered work address (within 500m) and your live photo matches your Face ID.
+                        </p>
+
+                        {/* GPS Status */}
+                        <div className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center gap-2 ${
+                            verifyLoc
+                                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400"
+                                : verifyLocError
+                                ? "border-red-500/35 bg-red-500/10 text-red-400"
+                                : "border-border bg-muted/40 text-muted-foreground"
+                        }`}>
+                            {verifyLoc ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <MapPin className="h-4 w-4 shrink-0" />}
+                            <span>
+                                {verifyLoc
+                                    ? `GPS Ready (${verifyLoc.lat.toFixed(4)}, ${verifyLoc.lng.toFixed(4)} ±${verifyLoc.accuracy}m)`
+                                    : verifyLocError || "Reading your live GPS location..."}
+                            </span>
+                        </div>
+
+                        {/* Live Camera Feed */}
+                        {verifyCamError ? (
+                            <div className="rounded-xl border border-red-500/35 bg-red-500/10 p-4 text-xs text-red-400">
+                                {verifyCamError}
+                            </div>
+                        ) : (
+                            <div className="relative overflow-hidden rounded-2xl border-2 border-orange-500/40 bg-black aspect-video">
+                                <video
+                                    ref={verifyVideoRef}
+                                    autoPlay
+                                    playsInline
+                                    muted
+                                    className="h-full w-full object-cover"
+                                />
+                            </div>
+                        )}
+
+                        {verifyError && (
+                            <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-400 flex items-start gap-2">
+                                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                                <span>{verifyError}</span>
+                            </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                            <Button type="button" variant="outline" onClick={closeVerifyModal} disabled={verifying}>
+                                Cancel
+                            </Button>
+                            <Button
+                                type="button"
+                                onClick={handleVerifyAndClockIn}
+                                disabled={verifying || !verifyLoc || Boolean(verifyCamError)}
+                                className="bg-gradient-to-r from-red-600 to-orange-500 text-white hover:opacity-95 gap-1.5"
+                            >
+                                <Camera className="h-4 w-4" />
+                                {verifying ? "Verifying Face & GPS..." : "Verify Face & Clock In"}
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     )
 }

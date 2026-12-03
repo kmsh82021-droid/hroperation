@@ -5,10 +5,12 @@ import { Topbar } from "@/components/layout/topbar"
 import { MobileBottomNav } from "@/components/layout/mobile-nav"
 import { Footer } from "@/components/shared/footer"
 import { ChatBubble } from "@/components/chat/chat-bubble"
+import { OnboardingGate } from "@/components/layout/onboarding-gate"
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex h-dvh overflow-hidden bg-background print:block print:h-auto print:overflow-visible">
+      <OnboardingGate />
       <div className="print:hidden"><AppSidebar /></div>
       <div className="flex flex-1 flex-col overflow-hidden print:block print:overflow-visible">
         <div className="print:hidden"><Topbar /></div>

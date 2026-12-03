@@ -1,0 +1,153 @@
+import { NextResponse, type NextRequest } from 'next/server'
+import { createClient } from '@/lib/supabase/server'
+import { supabaseAdmin } from '@/lib/supabase/admin'
+import { checkWfhClockInBlock } from '@/lib/actions/attendance'
+
+export const dynamic = 'force-dynamic'
+
+const FACE_MATCH_THRESHOLD = 0.55
+
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180
+  const dLat = toRad(lat2 - lat1)
+  const dLng = toRad(lng2 - lng1)
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2
+  return Math.round(6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)))
+}
+
+function euclideanDistance(a: number[], b: number[]): number {
+  let sum = 0
+  for (let i = 0; i < a.length; i++) {
+    const diff = a[i] - b[i]
+    sum += diff * diff
+  }
+  return Math.sqrt(sum)
+}
+
+export async function POST(request: NextRequest) {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+
+  const today = new Date().toISOString().split('T')[0]
+  const wfhBlock = await checkWfhClockInBlock(user.id, today)
+  if (wfhBlock) {
+    return NextResponse.json({ error: wfhBlock }, { status: 400 })
+  }
+
+  const body = (await request.json()) as {
+    lat?: number
+    lng?: number
+    face_descriptor?: number[]
+  }
+
+  const lat = Number(body.lat)
+  const lng = Number(body.lng)
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return NextResponse.json(
+      { error: 'Live GPS location is required to clock in. Please allow Location access.' },
+      { status: 400 }
+    )
+  }
+
+  if (!Array.isArray(body.face_descriptor) || body.face_descriptor.length !== 128) {
+    return NextResponse.json(
+      { error: 'Live Face ID verification is required to clock in.' },
+      { status: 400 }
+    )
+  }
+
+  // Fetch registered onboarding profile (work location + Face ID vector)
+  const { data: profile, error: profErr } = await (supabaseAdmin as any)
+    .from('employee_onboarding_profiles')
+    .select('work_address, work_lat, work_lng, allowed_radius_m, face_descriptor, terms_accepted')
+    .eq('user_id', user.id)
+    .maybeSingle()
+
+  if (profErr) {
+    return NextResponse.json({ error: profErr.message }, { status: 500 })
+  }
+
+  if (!profile || !profile.terms_accepted || !Array.isArray(profile.face_descriptor)) {
+    return NextResponse.json(
+      {
+        error:
+          'You must complete your Employee Registration (Work Address + Face ID) before clocking in.',
+        needsOnboarding: true,
+      },
+      { status: 403 }
+    )
+  }
+
+  // 1. Verify Work Location GPS Geofence
+  const allowedRadiusM = Number(profile.allowed_radius_m) || 500
+  const distanceM = haversineMeters(lat, lng, Number(profile.work_lat), Number(profile.work_lng))
+
+  if (distanceM > allowedRadiusM) {
+    const distLabel =
+      distanceM >= 1000 ? `${(distanceM / 1000).toFixed(2)} km` : `${distanceM} m`
+    return NextResponse.json(
+      {
+        error: `Location mismatch: You are ${distLabel} away from your registered work location (allowed: ${allowedRadiusM} m). Clock-in is only allowed at your registered work address.`,
+        reason: 'location_mismatch',
+        distanceM,
+        allowedRadiusM,
+      },
+      { status: 403 }
+    )
+  }
+
+  // 2. Verify Face ID Match
+  const storedDescriptor = (profile.face_descriptor as number[]).map(Number)
+  const liveDescriptor = body.face_descriptor.map(Number)
+  const faceDistance = Math.round(euclideanDistance(storedDescriptor, liveDescriptor) * 1000) / 1000
+
+  if (faceDistance > FACE_MATCH_THRESHOLD) {
+    return NextResponse.json(
+      {
+        error: `Face ID mismatch (score ${faceDistance.toFixed(2)} > ${FACE_MATCH_THRESHOLD}). Your live photo does not match your registered Face ID. Please face the camera in good lighting and try again.`,
+        reason: 'face_mismatch',
+        faceDistance,
+      },
+      { status: 403 }
+    )
+  }
+
+  // 3. BOTH Location & Face ID matched -> Mark Attendance!
+  const nowIso = new Date().toISOString()
+  const { error: attErr } = await (supabaseAdmin as any)
+    .from('attendance')
+    .upsert(
+      {
+        user_id: user.id,
+        work_date: today,
+        clock_in: nowIso,
+        status: 'present',
+        clock_in_lat: lat,
+        clock_in_lng: lng,
+        clock_in_distance_m: distanceM,
+        face_match_distance: faceDistance,
+        face_verified: true,
+      },
+      { onConflict: 'user_id,work_date' }
+    )
+
+  if (attErr) {
+    return NextResponse.json({ error: attErr.message }, { status: 500 })
+  }
+
+  return NextResponse.json({
+    success: true,
+    clockIn: nowIso,
+    distanceM,
+    allowedRadiusM,
+    faceDistance,
+  })
+}

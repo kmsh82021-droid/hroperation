@@ -93,7 +93,8 @@ const navGroups: NavGroup[] = [
   {
     label: "ACCOUNT",
     items: [
-      { href: "/settings",      label: "Settings",      icon: Settings,    roles: ["employee", "admin", "director", "accounts", "reception"] },
+      { href: "/onboarding",    label: "Face ID & Location", icon: Shield,      roles: ["employee", "admin", "director", "accounts", "reception", "manager"] },
+      { href: "/settings",      label: "Settings",           icon: Settings,    roles: ["employee", "admin", "director", "accounts", "reception"] },
       { href: "/notifications", label: "Email Guide",   icon: Bell,        roles: ["employee", "admin", "director", "accounts", "reception"] },
       { href: "/newsletters",    label: "Newsletters",   icon: BookOpen,    roles: ["employee", "admin", "director", "accounts", "reception"] },
       { href: "/help",          label: "How It Works",  icon: HelpCircle,  roles: ["employee", "admin", "director", "accounts", "reception"] },
