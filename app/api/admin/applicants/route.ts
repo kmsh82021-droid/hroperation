@@ -1,7 +1,16 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
+import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getLarkTenantAccessToken } from '@/lib/lark'
+
+function normalizeEmailKey(email: string): string {
+  return email
+    .trim()
+    .toLowerCase()
+    .replace(/@/g, '_at_')
+    .replace(/[^a-z0-9._-]/g, '_')
+}
 
 const LARK_API_BASE = 'https://open.larksuite.com/open-apis'
 const BASE_TOKEN = process.env.LARK_HIRING_BASE_TOKEN?.trim() || 'UPjZbxNA3asuOasy0AgjChX6pbf'
@@ -53,13 +62,36 @@ export async function GET() {
 
   try {
     const token = await getLarkTenantAccessToken()
-    const res = await fetch(
-      `${LARK_API_BASE}/bitable/v1/apps/${BASE_TOKEN}/tables/${TABLE_ID}/records?page_size=100`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: 'no-store',
-      }
-    )
+    const sb2 = getSupabase2Admin()
+
+    const [res, sb2FilesRes] = await Promise.all([
+      fetch(
+        `${LARK_API_BASE}/bitable/v1/apps/${BASE_TOKEN}/tables/${TABLE_ID}/records?page_size=100`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        }
+      ),
+      sb2
+        ? sb2.storage.from('resumes').list('', { limit: 500, sortBy: { column: 'created_at', order: 'desc' } })
+        : Promise.resolve({ data: [], error: null }),
+    ])
+
+    // Index Supabase 2 resumes by normalized candidate email prefix
+    const sb2ResumesByEmail = new Map<string, Array<{ file_token: string; name: string; size: number }>>()
+    for (const obj of sb2FilesRes.data ?? []) {
+      const parts = obj.name.split('__')
+      if (parts.length < 3) continue
+      const emailKey = parts[0]
+      const cleanName = parts.slice(2).join('__') || 'Resume.pdf'
+      const list = sb2ResumesByEmail.get(emailKey) ?? []
+      list.push({
+        file_token: `sb2:${obj.name}`,
+        name: cleanName,
+        size: Number((obj.metadata as any)?.size) || 0,
+      })
+      sb2ResumesByEmail.set(emailKey, list)
+    }
 
     const data = (await res.json()) as {
       code: number
@@ -85,8 +117,9 @@ export async function GET() {
         const candidateName = readTextField(f['Candidate Name'])
         const email = readTextField(f['Email'])
         const phone = readTextField(f['Phone Number'])
+        const sb2Resumes = email ? sb2ResumesByEmail.get(normalizeEmailKey(email)) ?? [] : []
         const resumesRaw = Array.isArray(f['Resume']) ? f['Resume'] : []
-        const resumes = resumesRaw
+        const larkResumes = resumesRaw
           .map((r: unknown) => {
             const obj = r as { file_token?: string; name?: string; size?: number }
             return obj?.file_token
@@ -94,6 +127,7 @@ export async function GET() {
               : null
           })
           .filter(Boolean)
+        const resumes = [...sb2Resumes, ...larkResumes]
 
         return {
           recordId: rec.record_id,

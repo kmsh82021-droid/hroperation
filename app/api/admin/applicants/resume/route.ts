@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
+import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getLarkTenantAccessToken } from '@/lib/lark'
 
 const LARK_API_BASE = 'https://open.larksuite.com/open-apis'
@@ -37,6 +38,32 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    // 1. Primary: Supabase 2 (wspinrmafrhwpgaegqni) private "resumes" bucket
+    if (fileToken.startsWith('sb2:')) {
+      const objectName = fileToken.slice(4)
+      const sb2 = getSupabase2Admin()
+      if (!sb2) {
+        return NextResponse.json({ error: 'Supabase 2 is not configured' }, { status: 500 })
+      }
+      const { data: blob, error: dlErr } = await sb2.storage.from('resumes').download(objectName)
+      if (dlErr || !blob) {
+        return NextResponse.json(
+          { error: dlErr?.message || 'Could not download resume from Supabase 2' },
+          { status: 502 }
+        )
+      }
+      const arrayBuffer = await blob.arrayBuffer()
+      const contentType = blob.type || 'application/pdf'
+      return new NextResponse(arrayBuffer, {
+        status: 200,
+        headers: {
+          'Content-Type': contentType,
+          'Content-Disposition': `inline; filename="${filename}"`,
+        },
+      })
+    }
+
+    // 2. Legacy fallback: Lark Drive
     const token = await getLarkTenantAccessToken()
     const res = await fetch(
       `${LARK_API_BASE}/drive/v1/medias/${encodeURIComponent(fileToken)}/download`,
