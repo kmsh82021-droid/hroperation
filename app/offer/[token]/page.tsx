@@ -1,0 +1,277 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import { useParams } from "next/navigation"
+import { CheckCircle2, XCircle, ShieldCheck, Clock, Calendar, FileText, AlertCircle } from "lucide-react"
+
+interface OfferData {
+  id: string
+  candidate_name: string
+  candidate_email: string
+  role_title: string
+  track: string
+  department: string
+  location: string
+  duration: string
+  compensation_label: string
+  monthly_salary: number
+  daily_target_hours: number
+  working_days_per_month: number
+  work_timings: string
+  notice_period_days: number
+  casual_leaves: number
+  holiday_leaves: number
+  medical_leaves: number
+  leave_clauses: string
+  terms_conditions: string
+  joined_date: string
+  status: "sent" | "accepted" | "declined"
+  signed_name: string | null
+  accepted_at: string | null
+}
+
+export default function PublicOfferAcceptancePage() {
+  const params = useParams<{ token: string }>()
+  const token = params?.token || ""
+
+  const [offer, setOffer] = useState<OfferData | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [signedName, setSignedName] = useState("")
+  const [agreed, setAgreed] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    if (!token) return
+    ;(async () => {
+      setLoading(true)
+      try {
+        const res = await fetch(`/api/offers/${encodeURIComponent(token)}`, { cache: "no-store" })
+        const data = await res.json()
+        if (!res.ok || !data.offer) {
+          setError(data.error || "Offer link is invalid or expired.")
+        } else {
+          setOffer(data.offer)
+          setSignedName(data.offer.candidate_name || "")
+        }
+      } catch {
+        setError("Could not load offer details.")
+      } finally {
+        setLoading(false)
+      }
+    })()
+  }, [token])
+
+  async function handleDecision(decision: "accepted" | "declined") {
+    if (!signedName.trim()) {
+      setError("Please type your full name as your digital signature.")
+      return
+    }
+    if (decision === "accepted" && !agreed) {
+      setError("Please check the box confirming you accept the Terms & Conditions.")
+      return
+    }
+    setSubmitting(true)
+    setError(null)
+    try {
+      const res = await fetch(`/api/offers/${encodeURIComponent(token)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision, signed_name: signedName.trim() }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setError(data.error || "Could not record your response.")
+        return
+      }
+      setOffer(data.offer)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-6">
+        <p className="text-sm text-zinc-400">Loading your Zivic Nexus offer letter...</p>
+      </div>
+    )
+  }
+
+  if (!offer) {
+    return (
+      <div className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-2xl border border-red-500/30 bg-zinc-900 p-6 text-center space-y-2">
+          <AlertCircle className="h-8 w-8 text-red-400 mx-auto" />
+          <h1 className="text-lg font-bold">Offer Not Found</h1>
+          <p className="text-sm text-zinc-400">{error || "This offer link is invalid."}</p>
+        </div>
+      </div>
+    )
+  }
+
+  const totalLeaves =
+    Number(offer.casual_leaves || 0) +
+    Number(offer.holiday_leaves || 0) +
+    Number(offer.medical_leaves || 0)
+
+  return (
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 py-10 px-4">
+      <div className="max-w-2xl mx-auto rounded-3xl border border-orange-500/25 bg-zinc-900 shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="bg-gradient-to-r from-red-600 via-orange-600 to-orange-500 px-6 py-6 text-white">
+          <p className="text-xs font-bold uppercase tracking-widest text-white/80">
+            Zivic Nexus — Official Offer Letter
+          </p>
+          <h1 className="text-2xl font-extrabold mt-1">{offer.role_title}</h1>
+          <p className="text-sm text-white/90 mt-1">
+            Prepared for <strong>{offer.candidate_name}</strong> ({offer.candidate_email})
+          </p>
+        </div>
+
+        <div className="p-6 space-y-6">
+          {/* Role Terms Summary */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5">
+              <p className="text-xs text-zinc-400">Track &amp; Department</p>
+              <p className="font-bold mt-0.5">
+                {offer.track} · {offer.department}
+              </p>
+            </div>
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5">
+              <p className="text-xs text-zinc-400">Compensation / Stipend</p>
+              <p className="font-bold text-emerald-400 mt-0.5">{offer.compensation_label}</p>
+            </div>
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5">
+              <p className="text-xs text-zinc-400 flex items-center gap-1">
+                <Clock className="h-3.5 w-3.5 text-orange-400" /> Work Timings &amp; Pay Grade
+              </p>
+              <p className="font-semibold mt-0.5">
+                {offer.work_timings} ({offer.daily_target_hours}h/day)
+              </p>
+            </div>
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5">
+              <p className="text-xs text-zinc-400 flex items-center gap-1">
+                <Calendar className="h-3.5 w-3.5 text-orange-400" /> Joining &amp; Mandatory Notice
+              </p>
+              <p className="font-semibold mt-0.5">
+                Joining: {offer.joined_date} · Notice: {offer.notice_period_days} Days
+              </p>
+            </div>
+          </div>
+
+          {/* Leave Policy */}
+          <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-2 text-xs">
+            <p className="font-bold text-zinc-200 uppercase tracking-wider">
+              Leave Allowance ({totalLeaves} Total)
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <span className="rounded-md bg-orange-500/15 px-2.5 py-1 font-semibold text-orange-300">
+                {offer.casual_leaves} Casual Leaves
+              </span>
+              <span className="rounded-md bg-emerald-500/15 px-2.5 py-1 font-semibold text-emerald-300">
+                {offer.holiday_leaves} Holiday Leaves
+              </span>
+              <span className="rounded-md bg-red-500/15 px-2.5 py-1 font-semibold text-red-300">
+                {offer.medical_leaves} Medical Leaves
+              </span>
+            </div>
+            {offer.leave_clauses && (
+              <p className="text-zinc-400 whitespace-pre-line pt-1 leading-relaxed">
+                <strong className="text-zinc-200">Leave Clauses: </strong>
+                {offer.leave_clauses}
+              </p>
+            )}
+          </div>
+
+          {/* Exact Job Terms & Conditions */}
+          <div className="rounded-xl border border-orange-500/30 bg-zinc-950/80 p-4 space-y-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
+              <FileText className="h-4 w-4" />
+              Role Terms &amp; Conditions
+            </h2>
+            <p className="text-xs sm:text-sm text-zinc-300 whitespace-pre-line leading-relaxed">
+              {offer.terms_conditions ||
+                "Standard Zivic Nexus internship/employment terms apply, including verified attendance, confidentiality, and adherence to company policies."}
+            </p>
+          </div>
+
+          {error && (
+            <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-400">
+              {error}
+            </div>
+          )}
+
+          {/* Decision Area */}
+          {offer.status === "accepted" ? (
+            <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-5 text-center space-y-2">
+              <CheckCircle2 className="h-10 w-10 text-emerald-400 mx-auto" />
+              <h3 className="text-lg font-extrabold text-emerald-300">Offer Accepted ✓</h3>
+              <p className="text-xs text-emerald-200/85">
+                Digitally signed by <strong>{offer.signed_name}</strong> on{" "}
+                {offer.accepted_at ? new Date(offer.accepted_at).toLocaleString("en-IN") : "recorded"}.
+                A confirmation copy has been sent to your email and archived with Zivic Nexus HR.
+              </p>
+            </div>
+          ) : offer.status === "declined" ? (
+            <div className="rounded-2xl border border-red-500/40 bg-red-500/10 p-5 text-center space-y-2">
+              <XCircle className="h-10 w-10 text-red-400 mx-auto" />
+              <h3 className="text-lg font-extrabold text-red-300">Offer Declined</h3>
+              <p className="text-xs text-red-200/80">
+                Your response has been recorded. Thank you for your time.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4 pt-2 border-t border-zinc-800">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-400 mb-1.5">
+                  Digital Signature (Type Your Full Name) *
+                </label>
+                <input
+                  type="text"
+                  value={signedName}
+                  onChange={(e) => setSignedName(e.target.value)}
+                  placeholder="Type your full legal name"
+                  className="w-full h-11 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 text-sm text-white focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+
+              <label className="flex items-start gap-2.5 cursor-pointer text-xs text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={agreed}
+                  onChange={(e) => setAgreed(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-orange-500"
+                />
+                <span>
+                  I have read and agree to the <strong>Terms &amp; Conditions</strong>, leave
+                  policy, work timings, and <strong>{offer.notice_period_days}-day mandatory notice period</strong> stated above.
+                </span>
+              </label>
+
+              <div className="flex flex-col sm:flex-row gap-3">
+                <button
+                  type="button"
+                  disabled={submitting || !agreed || !signedName.trim()}
+                  onClick={() => handleDecision("accepted")}
+                  className="flex-1 h-11 rounded-xl bg-gradient-to-r from-emerald-600 to-green-500 hover:opacity-95 text-sm font-extrabold text-white inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  {submitting ? "Recording Acceptance..." : "Accept Offer & Sign ✓"}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleDecision("declined")}
+                  className="h-11 rounded-xl border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 px-5 text-xs font-bold text-red-400 cursor-pointer"
+                >
+                  Decline Offer
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

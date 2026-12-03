@@ -165,7 +165,9 @@ export default function AdminApplicantsPage() {
   // Job Assignment modal state (Apply job role, salary & leave terms when hired)
   const [assignableRoles, setAssignableRoles] = useState<AssignableRole[]>([])
   const [assignmentsByEmail, setAssignmentsByEmail] = useState<Record<string, JobAssignment>>({})
+  const [offersByEmail, setOffersByEmail] = useState<Record<string, { status: string; accepted_at?: string | null; role_title?: string }>>({})
   const [assignModalApplicant, setAssignModalApplicant] = useState<Applicant | null>(null)
+  const [sendOfferOnSave, setSendOfferOnSave] = useState(false)
   const [selectedRoleId, setSelectedRoleId] = useState("")
   const [overrideSalary, setOverrideSalary] = useState("")
   const [overrideHours, setOverrideHours] = useState("9")
@@ -216,9 +218,12 @@ export default function AdminApplicantsPage() {
 
   async function fetchJobAssignments() {
     try {
-      const res = await fetch("/api/admin/job-assignments", { cache: "no-store" })
-      const data = await res.json()
-      if (res.ok) {
+      const [assignRes, offersRes] = await Promise.all([
+        fetch("/api/admin/job-assignments", { cache: "no-store" }),
+        fetch("/api/admin/offers", { cache: "no-store" }),
+      ])
+      if (assignRes.ok) {
+        const data = await assignRes.json()
         setAssignableRoles(data.roles || [])
         const map: Record<string, JobAssignment> = {}
         for (const a of data.assignments || []) {
@@ -227,6 +232,17 @@ export default function AdminApplicantsPage() {
           }
         }
         setAssignmentsByEmail(map)
+      }
+      if (offersRes.ok) {
+        const oData = await offersRes.json()
+        const oMap: Record<string, { status: string; accepted_at?: string | null; role_title?: string }> = {}
+        for (const o of oData.offers || []) {
+          const em = String(o.candidate_email || "").toLowerCase()
+          if (em && !oMap[em]) {
+            oMap[em] = o
+          }
+        }
+        setOffersByEmail(oMap)
       }
     } catch {
       // Non-fatal
@@ -244,12 +260,17 @@ export default function AdminApplicantsPage() {
     }
   }, [isStrictAdmin])
 
-  function openAssignModal(applicant: Applicant) {
+  function openAssignModal(applicant: Applicant, withOfferEmail = false) {
+    setSendOfferOnSave(withOfferEmail)
     const existing = applicant.email
       ? assignmentsByEmail[applicant.email.trim().toLowerCase()]
       : undefined
+    // Auto-match the job role they applied for from Candidate Name "[Track: Role]" if present
+    const matchedFromName = assignableRoles.find((r) =>
+      applicant.candidateName.toLowerCase().includes(r.title.toLowerCase())
+    )
     const defaultRoleId =
-      existing?.career_role_id || assignableRoles[0]?.id || ""
+      existing?.career_role_id || matchedFromName?.id || assignableRoles[0]?.id || ""
     const matchedRole = assignableRoles.find((r) => r.id === defaultRoleId)
 
     setAssignModalApplicant(applicant)
@@ -310,17 +331,42 @@ export default function AdminApplicantsPage() {
         return
       }
 
-      // Ensure Lark Hiring Status is marked Hired if not already
-      if (assignModalApplicant.hiringStatus !== "Hired") {
-        await updateField(assignModalApplicant.recordId, { hiringStatus: "Hired" })
+      if (sendOfferOnSave) {
+        const offerRes = await fetch("/api/admin/offers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            lark_record_id: assignModalApplicant.recordId,
+            candidate_name: assignModalApplicant.candidateName || "",
+            candidate_email: assignModalApplicant.email.trim().toLowerCase(),
+            candidate_phone: assignModalApplicant.phone || "",
+            career_role_id: selectedRoleId,
+            joined_date: overrideJoinedDate,
+          }),
+        })
+        const offerData = await offerRes.json()
+        if (!offerRes.ok) {
+          toast.error(offerData.error || "Job assigned, but could not send Offer Email.")
+        } else {
+          toast.success(
+            `Candidate accepted! Official Offer Letter emailed to ${assignModalApplicant.email} & logged in Cloudflare D1.`
+          )
+        }
+      } else {
+        // Ensure Lark Hiring Status is marked Hired if not already
+        if (assignModalApplicant.hiringStatus !== "Hired") {
+          await updateField(assignModalApplicant.recordId, { hiringStatus: "Hired" })
+        }
+        toast.success(
+          data.linkedUserId
+            ? `Job terms applied & synced to ${assignModalApplicant.candidateName}'s portal account!`
+            : `Job terms saved! They will auto-apply when ${assignModalApplicant.email} logs into the portal.`
+        )
       }
 
       await fetchJobAssignments()
-      toast.success(
-        data.linkedUserId
-          ? `Job terms applied & synced to ${assignModalApplicant.candidateName}'s portal account!`
-          : `Job terms saved! They will auto-apply when ${assignModalApplicant.email} logs into the portal.`
-      )
+      await fetchApplicants()
+      setSendOfferOnSave(false)
       setAssignModalApplicant(null)
     } finally {
       setSavingAssignment(false)
@@ -818,29 +864,51 @@ export default function AdminApplicantsPage() {
                         </td>
 
                         <td className="px-4 py-3.5 align-top space-y-2">
-                          <select
-                            disabled={updatingId === a.recordId}
-                            value={a.hiringStatus}
-                            onChange={(e) => {
-                              const nextVal = e.target.value
-                              updateField(a.recordId, { hiringStatus: nextVal })
-                              if (nextVal === "Hired" && a.email) {
-                                openAssignModal({ ...a, hiringStatus: nextVal })
-                              }
-                            }}
-                            className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium w-full"
-                          >
-                            {HIRING_OPTIONS.map((o) => (
-                              <option key={o || "pending"} value={o}>
-                                {o || "— Pending —"}
-                              </option>
-                            ))}
-                          </select>
+                          {/* Primary 2-Button Accept (Send Offer) & Reject (Purge) */}
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={updatingId === a.recordId || !a.email}
+                              onClick={() => openAssignModal(a, true)}
+                              className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Accept
+                            </button>
+                            <button
+                              type="button"
+                              disabled={updatingId === a.recordId}
+                              onClick={() => updateField(a.recordId, { resumeEvaluation: "Rejected" })}
+                              className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 px-2.5 py-1.5 text-xs font-bold text-red-400 cursor-pointer disabled:opacity-50"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              Reject
+                            </button>
+                          </div>
 
                           {a.email && (() => {
-                            const assigned = assignmentsByEmail[a.email.trim().toLowerCase()]
+                            const emailLower = a.email.trim().toLowerCase()
+                            const assigned = assignmentsByEmail[emailLower]
+                            const offerLog = offersByEmail[emailLower]
                             return (
                               <div className="space-y-1">
+                                {offerLog && (
+                                  <div
+                                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                      offerLog.status === "accepted"
+                                        ? "bg-emerald-500/20 text-emerald-400"
+                                        : offerLog.status === "declined"
+                                        ? "bg-red-500/20 text-red-400"
+                                        : "bg-blue-500/20 text-blue-400"
+                                    }`}
+                                  >
+                                    {offerLog.status === "accepted"
+                                      ? "Offer Accepted ✓ (D1 Logged)"
+                                      : offerLog.status === "declined"
+                                      ? "Offer Declined"
+                                      : "Offer Emailed (Awaiting Sign)"}
+                                  </div>
+                                )}
                                 {assigned && (
                                   <div className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-500 max-w-[180px] truncate" title={`${assigned.role_title} · ₹${Number(assigned.monthly_salary || 0).toLocaleString("en-IN")}/mo`}>
                                     <BadgeCheck className="h-3 w-3 shrink-0" />
@@ -849,7 +917,7 @@ export default function AdminApplicantsPage() {
                                 )}
                                 <button
                                   type="button"
-                                  onClick={() => openAssignModal(a)}
+                                  onClick={() => openAssignModal(a, false)}
                                   className="inline-flex items-center gap-1 rounded-lg border border-orange-500/30 bg-orange-500/10 px-2 py-1 text-[11px] font-semibold text-orange-500 hover:bg-orange-500/20 cursor-pointer"
                                 >
                                   <IndianRupee className="h-3 w-3" />
@@ -1268,7 +1336,7 @@ export default function AdminApplicantsPage() {
               <div>
                 <h2 className="text-base font-bold flex items-center gap-2">
                   <IndianRupee className="h-4 w-4 text-orange-500" />
-                  Apply Job Terms &amp; Pay Grade
+                  {sendOfferOnSave ? "Accept Candidate & Send Offer Letter" : "Apply Job Terms & Pay Grade"}
                 </h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {assignModalApplicant.candidateName} ({assignModalApplicant.email})
@@ -1399,7 +1467,10 @@ export default function AdminApplicantsPage() {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setAssignModalApplicant(null)}
+                  onClick={() => {
+                    setSendOfferOnSave(false)
+                    setAssignModalApplicant(null)
+                  }}
                   className="h-9 rounded-xl border border-border px-4 text-xs font-semibold hover:bg-accent cursor-pointer"
                 >
                   Cancel
@@ -1407,9 +1478,19 @@ export default function AdminApplicantsPage() {
                 <button
                   type="submit"
                   disabled={savingAssignment || !selectedRoleId}
-                  className="h-9 rounded-xl bg-gradient-to-r from-red-600 to-orange-500 px-5 text-xs font-bold text-white hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                  className={
+                    sendOfferOnSave
+                      ? "h-9 rounded-xl bg-emerald-600 px-5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+                      : "h-9 rounded-xl bg-gradient-to-r from-red-600 to-orange-500 px-5 text-xs font-bold text-white hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                  }
                 >
-                  {savingAssignment ? "Applying..." : "Apply Job Terms to Employee"}
+                  {savingAssignment
+                    ? sendOfferOnSave
+                      ? "Sending Offer & Logging to D1..."
+                      : "Applying..."
+                    : sendOfferOnSave
+                      ? "Accept & Send Offer Email"
+                      : "Apply Job Terms to Employee"}
                 </button>
               </div>
             </form>

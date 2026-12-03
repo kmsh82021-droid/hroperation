@@ -89,9 +89,6 @@ export async function syncJobAssignmentToSupabase1(
         if (!error) syncedLeaveAllowance = true
       }
     } catch {
-      // Non-fatal
-    }
-  }
       // Non-fatal if leave_balances has different constraints
     }
   }

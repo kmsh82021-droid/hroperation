@@ -1,0 +1,129 @@
+import { NextResponse, type NextRequest } from 'next/server'
+import { getOfferByToken, recordOfferDecisionInD1 } from '@/lib/offers-d1'
+import { getLarkTenantAccessToken } from '@/lib/lark'
+import { sendEmail } from '@/lib/email'
+
+export const dynamic = 'force-dynamic'
+
+const LARK_API_BASE = 'https://open.larksuite.com/open-apis'
+const BASE_TOKEN = process.env.LARK_HIRING_BASE_TOKEN?.trim() || 'UPjZbxNA3asuOasy0AgjChX6pbf'
+const TABLE_ID = process.env.LARK_HIRING_TABLE_ID?.trim() || 'tblHU7E2Zrft5keP'
+
+export async function GET(
+  _request: NextRequest,
+  context: { params: Promise<{ token: string }> }
+) {
+  const { token } = await context.params
+  if (!token) return NextResponse.json({ error: 'Missing offer token' }, { status: 400 })
+
+  try {
+    const offer = await getOfferByToken(token)
+    if (!offer) {
+      return NextResponse.json({ error: 'Offer link not found or expired.' }, { status: 404 })
+    }
+    return NextResponse.json({ offer })
+  } catch (err: any) {
+    return NextResponse.json({ error: err?.message || 'Could not load offer' }, { status: 500 })
+  }
+}
+
+export async function POST(
+  request: NextRequest,
+  context: { params: Promise<{ token: string }> }
+) {
+  const { token } = await context.params
+  if (!token) return NextResponse.json({ error: 'Missing offer token' }, { status: 400 })
+
+  const body = (await request.json()) as {
+    decision?: 'accepted' | 'declined'
+    signed_name?: string
+  }
+
+  if (body.decision !== 'accepted' && body.decision !== 'declined') {
+    return NextResponse.json({ error: 'Invalid decision.' }, { status: 400 })
+  }
+
+  const signedName = (body.signed_name || '').trim()
+  if (!signedName || signedName.length < 2) {
+    return NextResponse.json({ error: 'Please type your full name as your digital signature.' }, { status: 400 })
+  }
+
+  const existing = await getOfferByToken(token)
+  if (!existing) {
+    return NextResponse.json({ error: 'Offer not found.' }, { status: 404 })
+  }
+  if (existing.status !== 'sent') {
+    return NextResponse.json(
+      { error: `This offer was already ${existing.status}.`, offer: existing },
+      { status: 409 }
+    )
+  }
+
+  const ip =
+    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    request.headers.get('x-real-ip') ||
+    null
+  const userAgent = request.headers.get('user-agent') || null
+
+  const updated = await recordOfferDecisionInD1({
+    token,
+    status: body.decision,
+    signedName,
+    ipAddress: ip,
+    userAgent,
+  })
+
+  // Update Lark Base candidate status
+  if (existing.lark_record_id) {
+    try {
+      const larkToken = await getLarkTenantAccessToken()
+      await fetch(
+        `${LARK_API_BASE}/bitable/v1/apps/${BASE_TOKEN}/tables/${TABLE_ID}/records/${encodeURIComponent(existing.lark_record_id)}`,
+        {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${larkToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            fields:
+              body.decision === 'accepted'
+                ? { 'Offer Status': 'Accepted', 'Hiring Status': 'Hired' }
+                : { 'Offer Status': 'Declined' },
+          }),
+          cache: 'no-store',
+        }
+      )
+    } catch {
+      // Non-blocking
+    }
+  }
+
+  // Archive signed acceptance email to BOTH candidate & Founder Lark Mail inbox
+  const founderEmail = process.env.NOTIFICATION_EMAIL?.trim() || 'founder@team.zivicnexus.com'
+  const decisionLabel = body.decision === 'accepted' ? 'ACCEPTED' : 'DECLINED'
+  await sendEmail({
+    to: [existing.candidate_email, founderEmail],
+    subject: `Offer ${decisionLabel} — ${existing.candidate_name} (${existing.role_title})`,
+    skipLarkBot: true,
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:580px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:14px;">
+        <h2 style="margin:0 0 8px;color:${body.decision === 'accepted' ? '#059669' : '#dc2626'};">
+          Offer ${decisionLabel}
+        </h2>
+        <p style="font-size:14px;">
+          <strong>${existing.candidate_name}</strong> (${existing.candidate_email}) has digitally <strong>${body.decision}</strong> the offer for <strong>${existing.role_title}</strong> at Zivic Nexus.
+        </p>
+        <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;padding:12px;font-size:12px;line-height:1.7;">
+          <div><strong>Digital Signature:</strong> ${signedName}</div>
+          <div><strong>Timestamp (UTC):</strong> ${updated?.accepted_at || new Date().toISOString()}</div>
+          <div><strong>IP Address:</strong> ${ip || 'Recorded'}</div>
+          <div><strong>Mandatory Notice Period:</strong> ${existing.notice_period_days} Days</div>
+          <div><strong>Logged in Cloudflare D1:</strong> Record ID <code>${existing.id}</code></div>
+        </div>
+      </div>
+    `,
+  }).catch(() => {})
+
+  return NextResponse.json({ success: true, offer: updated })
+}

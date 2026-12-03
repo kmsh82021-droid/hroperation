@@ -65,6 +65,12 @@ export default function OnboardingPage() {
   const [isAdmin, setIsAdmin] = useState(false)
   const [missingTable, setMissingTable] = useState(false)
   const [existing, setExisting] = useState<OnboardingRecord | null>(null)
+  const [jobTerms, setJobTerms] = useState<{
+    role_title?: string
+    terms_conditions?: string
+    leave_clauses?: string
+    notice_period_days?: number
+  } | null>(null)
   const [allProfiles, setAllProfiles] = useState<AdminStaffRow[]>([])
   const [activeTab, setActiveTab] = useState<"register" | "admin">("register")
 
@@ -96,6 +102,7 @@ export default function OnboardingPage() {
       setIsAdmin(Boolean(data.isAdmin))
       setMissingTable(Boolean(data.missingTable))
       setExisting(data.profile ?? null)
+      setJobTerms(data.jobTerms ?? null)
       setAllProfiles(data.allProfiles ?? [])
       if (data.profile) {
         setPhone(data.profile.phone || "")
@@ -796,8 +803,28 @@ export default function OnboardingPage() {
             </div>
           </div>
 
-          {/* Step 5: Terms & Conditions */}
+          {/* Step 5: Terms & Conditions (Displays exact Terms & Conditions from the employee's assigned job) */}
           <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
+            {jobTerms?.terms_conditions && (
+              <div className="rounded-xl border border-orange-500/30 bg-orange-500/5 p-3.5 space-y-1.5 text-xs">
+                <p className="font-bold text-orange-400 uppercase tracking-wider">
+                  Role Terms &amp; Conditions — {jobTerms.role_title}
+                </p>
+                <p className="whitespace-pre-line text-foreground/90 leading-relaxed">
+                  {jobTerms.terms_conditions}
+                </p>
+                {jobTerms.leave_clauses && (
+                  <p className="whitespace-pre-line text-muted-foreground pt-1">
+                    <strong>Leave Clauses:</strong> {jobTerms.leave_clauses}
+                  </p>
+                )}
+                {jobTerms.notice_period_days != null && jobTerms.notice_period_days > 0 && (
+                  <p className="text-amber-400 font-semibold pt-0.5">
+                    Mandatory Notice Period: {jobTerms.notice_period_days} Days
+                  </p>
+                )}
+              </div>
+            )}
             <label className="flex items-start gap-3 cursor-pointer">
               <input
                 type="checkbox"

@@ -1,0 +1,219 @@
+// ============================================================
+// Cloudflare D1 Offer & Candidate Acceptance Log Store
+// Stores all sent offers and tamper-proof digital acceptances
+// in HR Portal's Cloudflare D1 (5 GB free).
+// ============================================================
+
+import { randomBytes, randomUUID } from 'node:crypto'
+
+export interface OfferAcceptanceRecord {
+  id: string
+  token: string
+  lark_record_id: string | null
+  candidate_name: string
+  candidate_email: string
+  candidate_phone: string | null
+  career_role_id: string | null
+  role_title: string
+  track: string
+  department: string
+  location: string
+  duration: string
+  compensation_label: string
+  monthly_salary: number
+  daily_target_hours: number
+  working_days_per_month: number
+  work_timings: string
+  notice_period_days: number
+  casual_leaves: number
+  holiday_leaves: number
+  medical_leaves: number
+  leave_clauses: string
+  terms_conditions: string
+  joined_date: string
+  status: 'sent' | 'accepted' | 'declined'
+  signed_name: string | null
+  accepted_at: string | null
+  accepted_ip: string | null
+  user_agent: string | null
+  sent_by_name: string | null
+  created_at: string
+}
+
+function getD1Config() {
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim()
+  const dbId = process.env.CLOUDFLARE_DB_ID?.trim()
+  const token = process.env.CLOUDFLARE_API_TOKEN?.trim()
+  if (!accountId || !dbId || !token) {
+    throw new Error('Cloudflare D1 credentials (CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_DB_ID / CLOUDFLARE_API_TOKEN) are not configured.')
+  }
+  return {
+    url: `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${dbId}/query`,
+    token,
+  }
+}
+
+async function d1Query<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+  const cfg = getD1Config()
+  const res = await fetch(cfg.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ sql, params }),
+    cache: 'no-store',
+  })
+
+  const data = (await res.json()) as {
+    success?: boolean
+    result?: Array<{ results?: T[] }>
+    errors?: Array<{ message?: string }>
+  }
+
+  if (!res.ok || !data.success) {
+    throw new Error(data.errors?.[0]?.message || `Cloudflare D1 error (${res.status})`)
+  }
+  return data.result?.[0]?.results ?? []
+}
+
+let tableReady = false
+
+export async function ensureOfferAcceptancesTable(): Promise<void> {
+  if (tableReady) return
+  await d1Query(`
+    CREATE TABLE IF NOT EXISTS offer_acceptances (
+      id                     TEXT PRIMARY KEY,
+      token                  TEXT UNIQUE NOT NULL,
+      lark_record_id         TEXT,
+      candidate_name         TEXT NOT NULL,
+      candidate_email        TEXT NOT NULL,
+      candidate_phone        TEXT,
+      career_role_id         TEXT,
+      role_title             TEXT NOT NULL,
+      track                  TEXT NOT NULL DEFAULT 'Internship',
+      department             TEXT NOT NULL DEFAULT 'Operations',
+      location               TEXT NOT NULL DEFAULT 'Lucknow',
+      duration               TEXT NOT NULL DEFAULT '',
+      compensation_label     TEXT NOT NULL DEFAULT '',
+      monthly_salary         REAL NOT NULL DEFAULT 0,
+      daily_target_hours     REAL NOT NULL DEFAULT 9,
+      working_days_per_month INTEGER NOT NULL DEFAULT 26,
+      work_timings           TEXT NOT NULL DEFAULT '',
+      notice_period_days     INTEGER NOT NULL DEFAULT 15,
+      casual_leaves          REAL NOT NULL DEFAULT 0,
+      holiday_leaves         REAL NOT NULL DEFAULT 0,
+      medical_leaves         REAL NOT NULL DEFAULT 0,
+      leave_clauses          TEXT NOT NULL DEFAULT '',
+      terms_conditions       TEXT NOT NULL DEFAULT '',
+      joined_date            TEXT NOT NULL DEFAULT '',
+      status                 TEXT NOT NULL DEFAULT 'sent',
+      signed_name            TEXT,
+      accepted_at            TEXT,
+      accepted_ip            TEXT,
+      user_agent             TEXT,
+      sent_by_name           TEXT,
+      created_at             TEXT NOT NULL
+    )
+  `)
+  await d1Query(`CREATE INDEX IF NOT EXISTS idx_offer_acceptances_email ON offer_acceptances(candidate_email)`)
+  await d1Query(`CREATE INDEX IF NOT EXISTS idx_offer_acceptances_token ON offer_acceptances(token)`)
+  tableReady = true
+}
+
+export async function createOfferInD1(
+  input: Omit<
+    OfferAcceptanceRecord,
+    'id' | 'token' | 'status' | 'signed_name' | 'accepted_at' | 'accepted_ip' | 'user_agent' | 'created_at'
+  >
+): Promise<OfferAcceptanceRecord> {
+  await ensureOfferAcceptancesTable()
+  const id = randomUUID()
+  const token = randomBytes(24).toString('hex')
+  const createdAt = new Date().toISOString()
+
+  await d1Query(
+    `INSERT INTO offer_acceptances (
+      id, token, lark_record_id, candidate_name, candidate_email, candidate_phone,
+      career_role_id, role_title, track, department, location, duration,
+      compensation_label, monthly_salary, daily_target_hours, working_days_per_month,
+      work_timings, notice_period_days, casual_leaves, holiday_leaves, medical_leaves,
+      leave_clauses, terms_conditions, joined_date, status, sent_by_name, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?)`,
+    [
+      id,
+      token,
+      input.lark_record_id,
+      input.candidate_name,
+      input.candidate_email.trim().toLowerCase(),
+      input.candidate_phone,
+      input.career_role_id,
+      input.role_title,
+      input.track,
+      input.department,
+      input.location,
+      input.duration,
+      input.compensation_label,
+      input.monthly_salary,
+      input.daily_target_hours,
+      input.working_days_per_month,
+      input.work_timings,
+      input.notice_period_days,
+      input.casual_leaves,
+      input.holiday_leaves,
+      input.medical_leaves,
+      input.leave_clauses,
+      input.terms_conditions,
+      input.joined_date,
+      input.sent_by_name,
+      createdAt,
+    ]
+  )
+
+  return {
+    ...input,
+    id,
+    token,
+    candidate_email: input.candidate_email.trim().toLowerCase(),
+    status: 'sent',
+    signed_name: null,
+    accepted_at: null,
+    accepted_ip: null,
+    user_agent: null,
+    created_at: createdAt,
+  }
+}
+
+export async function getOfferByToken(token: string): Promise<OfferAcceptanceRecord | null> {
+  await ensureOfferAcceptancesTable()
+  const rows = await d1Query<OfferAcceptanceRecord>(
+    `SELECT * FROM offer_acceptances WHERE token = ? LIMIT 1`,
+    [token]
+  )
+  return rows[0] ?? null
+}
+
+export async function listOffersFromD1(): Promise<OfferAcceptanceRecord[]> {
+  await ensureOfferAcceptancesTable()
+  return d1Query<OfferAcceptanceRecord>(
+    `SELECT * FROM offer_acceptances ORDER BY created_at DESC LIMIT 200`
+  )
+}
+
+export async function recordOfferDecisionInD1(params: {
+  token: string
+  status: 'accepted' | 'declined'
+  signedName: string
+  ipAddress: string | null
+  userAgent: string | null
+}): Promise<OfferAcceptanceRecord | null> {
+  await ensureOfferAcceptancesTable()
+  const nowIso = new Date().toISOString()
+  await d1Query(
+    `UPDATE offer_acceptances
+     SET status = ?, signed_name = ?, accepted_at = ?, accepted_ip = ?, user_agent = ?
+     WHERE token = ? AND status = 'sent'`,
+    [params.status, params.signedName, nowIso, params.ipAddress, params.userAgent, params.token]
+  )
+  return getOfferByToken(params.token)
+}

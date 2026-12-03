@@ -87,11 +87,32 @@ export async function GET(request: NextRequest) {
     }))
   }
 
+  // Also fetch the employee's assigned job Terms & Conditions so onboarding displays the exact job T&C
+  const emailLower = (ctx.user.email || '').trim().toLowerCase()
+  const [jobById, jobByEmail] = await Promise.all([
+    sb2
+      .from('employee_job_assignments')
+      .select('role_title, terms_conditions, leave_clauses, notice_period_days')
+      .eq('user_id', ctx.user.id)
+      .eq('status', 'active')
+      .maybeSingle(),
+    emailLower
+      ? sb2
+          .from('employee_job_assignments')
+          .select('role_title, terms_conditions, leave_clauses, notice_period_days')
+          .eq('employee_email', emailLower)
+          .eq('status', 'active')
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+  ])
+  const jobTerms = jobById.data || jobByEmail.data || null
+
   return NextResponse.json({
     completed: Boolean(own && own.terms_accepted),
     missingTable: false,
     isAdmin: ctx.isAdmin,
     profile: own ?? null,
+    jobTerms,
     allProfiles,
   })
 }
