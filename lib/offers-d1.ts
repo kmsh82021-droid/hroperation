@@ -39,6 +39,9 @@ export interface OfferAcceptanceRecord {
   accepted_ip: string | null
   user_agent: string | null
   sent_by_name: string | null
+  official_email?: string | null
+  credentials_sent_at?: string | null
+  credentials_sent_by?: string | null
   created_at: string
 }
 
@@ -126,6 +129,9 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
   for (const colSql of [
     `ALTER TABLE offer_acceptances ADD COLUMN offer_ref TEXT`,
     `ALTER TABLE offer_acceptances ADD COLUMN expires_at TEXT`,
+    `ALTER TABLE offer_acceptances ADD COLUMN official_email TEXT`,
+    `ALTER TABLE offer_acceptances ADD COLUMN credentials_sent_at TEXT`,
+    `ALTER TABLE offer_acceptances ADD COLUMN credentials_sent_by TEXT`,
   ]) {
     try {
       await d1Query(colSql)
@@ -242,4 +248,46 @@ export async function recordOfferDecisionInD1(params: {
     [params.status, params.signedName, nowIso, params.ipAddress, params.userAgent, params.token]
   )
   return getOfferByToken(params.token)
+}
+
+/**
+ * Accepted offers (last N days) whose official @team.zivicnexus.com credentials
+ * have NOT been delivered yet — drives the "create official ID" notification.
+ */
+export async function listPendingOfficialAccounts(days = 30): Promise<OfferAcceptanceRecord[]> {
+  await ensureOfferAcceptancesTable()
+  const cutoff = new Date(Date.now() - Math.max(1, days) * 24 * 60 * 60 * 1000).toISOString()
+  return d1Query<OfferAcceptanceRecord>(
+    `SELECT * FROM offer_acceptances
+     WHERE status = 'accepted' AND credentials_sent_at IS NULL AND accepted_at >= ?
+     ORDER BY accepted_at DESC LIMIT 50`,
+    [cutoff]
+  )
+}
+
+/**
+ * Records ONLY that credentials were sent (official email + who/when).
+ * The password is intentionally never persisted anywhere.
+ */
+export async function markCredentialsSentInD1(params: {
+  offerId: string
+  officialEmail: string
+  sentBy: string
+}): Promise<void> {
+  await ensureOfferAcceptancesTable()
+  await d1Query(
+    `UPDATE offer_acceptances
+     SET official_email = ?, credentials_sent_at = ?, credentials_sent_by = ?
+     WHERE id = ? AND status = 'accepted'`,
+    [params.officialEmail, new Date().toISOString(), params.sentBy, params.offerId]
+  )
+}
+
+export async function getOfferById(id: string): Promise<OfferAcceptanceRecord | null> {
+  await ensureOfferAcceptancesTable()
+  const rows = await d1Query<OfferAcceptanceRecord>(
+    `SELECT * FROM offer_acceptances WHERE id = ? LIMIT 1`,
+    [id]
+  )
+  return rows[0] ?? null
 }

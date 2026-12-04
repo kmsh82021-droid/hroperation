@@ -919,3 +919,11 @@ export function resolveInitialAccessFromLark(email: string, jobTitle?: string | 
   }
   return 'employee'
 }
+
+/**
+ * Creating/sending official @team.zivicnexus.com credentials is a privileged
+ * onboarding action: Founder, Admin, Director and HR Admin only.
+ */
+export function canManageOfficialAccounts(level: AccessLevel): boolean {
+  return level === 'founder' || level === 'admin' || level === 'director' || level === 'hr_admin'
+}

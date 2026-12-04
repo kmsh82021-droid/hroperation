@@ -591,6 +591,25 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
     }
   }
 
+  // Candidates who accepted their offer but still need an official @team.zivicnexus.com ID
+  if (canManageOfficialAccounts(accessLevel)) {
+    try {
+      const pendingAccounts = await listPendingOfficialAccounts(30)
+      for (const o of pendingAccounts) {
+        notifications.push({
+          id: `offer-accepted-${o.id}`,
+          kind: "offer_accepted",
+          label: `Offer accepted: ${o.candidate_name}`,
+          sub: `${o.role_title} · Create official email ID & send credentials`,
+          timestamp: o.accepted_at || o.created_at,
+          link: "/admin/applicants",
+        })
+      }
+    } catch {
+      // Non-blocking: Cloudflare D1 unavailable must never break notifications
+    }
+  }
+
   notifications.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
   const top = notifications.slice(0, 10)
 
