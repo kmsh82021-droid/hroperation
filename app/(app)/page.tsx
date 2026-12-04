@@ -3,15 +3,11 @@ export const dynamic = "force-dynamic"
 
 import { supabaseAdmin } from "@/lib/supabase/admin"
 import DashboardClient from "./dashboard-client"
-import type { NotificationItem } from "@/lib/actions/notifications"
+import { getNotifications } from "@/lib/actions/notifications"
 import { getWorkSchedule } from "@/lib/actions/schedule"
 import { calcExpectedHoursThisWeek, scheduledDaysPassedThisWeek, contractedHoursThisWeek } from "@/lib/schedule-helpers"
 import { getServerAccessContext } from "@/lib/rbac-server"
 import { canManageOrg } from "@/lib/rbac"
-
-function fmtDate(d: string) {
-  return new Date(d + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" })
-}
 
 export default async function DashboardPage() {
   const caller = await getServerAccessContext()
@@ -54,10 +50,9 @@ export default async function DashboardPage() {
     { count: myPendingLeave },
     { data: ownLeave },
     { count: visitorsCount },
-    { data: teamPendingRaw },
-    { data: recentCheckinsRaw },
     { data: diaryRemindersRaw },
     { data: myPendingRows },
+    notifResult,
   ] = await Promise.all([
     supabaseAdmin
       .from("attendance")
@@ -105,24 +100,6 @@ export default async function DashboardPage() {
     isAdmin || isReception
       ? supabaseAdmin.from("visitors").select("*", { count: "exact", head: true }).eq("visit_date", today)
       : Promise.resolve({ count: 0, data: null, error: null }),
-    isLeaveApprover
-      ? supabaseAdmin
-          .from("leave_requests")
-          .select("id, leave_type, start_date, days_count, created_at, user_profiles!leave_requests_user_id_fkey(display_name, full_name)")
-          .eq("status", "pending")
-          .in("user_id", approvedUserIds)
-          .order("created_at", { ascending: false })
-          .limit(5)
-      : Promise.resolve({ data: [], error: null }),
-    isAdmin || isReception
-      ? supabaseAdmin
-          .from("visitors")
-          .select("id, visitor_name, company, checked_in_at")
-          .eq("visit_date", today)
-          .not("checked_in_at", "is", null)
-          .order("checked_in_at", { ascending: false })
-          .limit(3)
-      : Promise.resolve({ data: [], error: null }),
     supabase
       .from("diary_entries")
       .select("id, title, reminder_at, tags")
@@ -137,6 +114,7 @@ export default async function DashboardPage() {
       .select("leave_type, days_count")
       .eq("user_id", userId)
       .eq("status", "pending"),
+    getNotifications().catch(() => ({ notifications: [], badgeCount: 0 })),
   ])
 
   const pendingByType = new Map<string, number>()
@@ -158,8 +136,6 @@ export default async function DashboardPage() {
   }))
 
   const visitorsToday = visitorsCount ?? 0
-  const teamPending: any[] = teamPendingRaw ?? []
-  const recentCheckins: any[] = recentCheckinsRaw ?? []
   const diaryReminders: any[] = diaryRemindersRaw ?? []
 
   const todayAtt = todayAttArr?.[0] ?? null
@@ -189,47 +165,7 @@ export default async function DashboardPage() {
   const contractedWeeklyHours = contractedHoursThisWeek(userSchedule)
   const { passed: scheduledDaysPassed, total: scheduledDaysTotal } = scheduledDaysPassedThisWeek(userSchedule)
 
-  const notifications: NotificationItem[] = []
-  for (const lr of ownLeave ?? []) {
-    const type = lr.leave_type.charAt(0).toUpperCase() + lr.leave_type.slice(1)
-    const range = lr.start_date === lr.end_date ? fmtDate(lr.start_date) : `${fmtDate(lr.start_date)} – ${fmtDate(lr.end_date)}`
-    const days = `${lr.days_count} day${lr.days_count !== 1 ? "s" : ""}`
-    if (lr.status === "approved") {
-      notifications.push({ id: lr.id, kind: "leave_approved", label: `${type} leave approved`, sub: `${days} · ${range}`, timestamp: lr.updated_at, link: "/leave" })
-    } else if (lr.status === "rejected") {
-      notifications.push({ id: lr.id, kind: "leave_rejected", label: `${type} leave declined`, sub: `${days} · ${range}`, timestamp: lr.updated_at, link: "/leave" })
-    } else {
-      notifications.push({ id: lr.id, kind: "leave_pending", label: `${type} leave awaiting approval`, sub: `${days} · ${range}`, timestamp: lr.created_at, link: "/leave" })
-    }
-  }
-
-  for (const lr of teamPending) {
-    const name = (lr.user_profiles as any)?.display_name || (lr.user_profiles as any)?.full_name || "Someone"
-    const type = (lr.leave_type as string).charAt(0).toUpperCase() + (lr.leave_type as string).slice(1)
-    const days = `${lr.days_count} day${lr.days_count !== 1 ? "s" : ""}`
-    notifications.push({
-      id: `tp-${lr.id}`,
-      kind: "team_leave_pending",
-      label: `${name} requested ${type} leave`,
-      sub: `${days} from ${fmtDate(lr.start_date)}`,
-      timestamp: lr.created_at,
-      link: "/manager/approvals",
-    })
-  }
-
-  for (const v of recentCheckins) {
-    const time = new Date(v.checked_in_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })
-    notifications.push({
-      id: `vi-${v.id}`,
-      kind: "visitor_checkin",
-      label: `${v.visitor_name} checked in`,
-      sub: `${v.company ? v.company + " · " : ""}${time}`,
-      timestamp: v.checked_in_at,
-      link: "/reception/today",
-    })
-  }
-
-  notifications.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+  const notifications = notifResult.notifications
 
   const tomorrow = new Date()
   tomorrow.setDate(tomorrow.getDate() + 1)

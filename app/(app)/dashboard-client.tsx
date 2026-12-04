@@ -5,12 +5,12 @@ import {
   Clock, CalendarDays, UserPlus, CheckCircle, LogIn, LogOut, ArrowRight,
   AlertCircle, TrendingUp, Zap, Coffee, FileText, XCircle, Bell, BookOpen, Users, HelpCircle,
   ChevronLeft, ChevronRight, LayoutGrid, Check, GripVertical, X, Plus,
-  Plane, ClipboardList, Receipt, Megaphone, Ticket, Heart,
+  Plane, ClipboardList, Receipt, Megaphone, Ticket, Heart, Briefcase,
 } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
-import type { NotificationItem } from "@/lib/actions/notifications"
+import type { NotificationItem } from "@/lib/notification-helpers"
 import { logRunningLate } from "@/lib/actions/attendance"
 import { toast } from "sonner"
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, DragOverlay } from "@dnd-kit/core"
@@ -305,6 +305,10 @@ const NOTIF_CONFIG: Record<NotificationItem["kind"], { icon: React.ElementType; 
   pr_rejected:             { icon: XCircle,       iconClass: "text-rose-400",    bgClass: "bg-rose-500/10 border-rose-500/20"      },
   pr_pending:              { icon: Clock,         iconClass: "text-amber-400",   bgClass: "bg-amber-500/10 border-amber-500/20"    },
   pr_submitted:            { icon: ClipboardList, iconClass: "text-violet-400",  bgClass: "bg-violet-500/10 border-violet-500/20"  },
+  task_assigned:           { icon: ClipboardList, iconClass: "text-blue-400",    bgClass: "bg-blue-500/10 border-blue-500/20"      },
+  task_pending_approval:   { icon: AlertCircle,   iconClass: "text-amber-400",   bgClass: "bg-amber-500/10 border-amber-500/20"    },
+  task_approved:           { icon: CheckCircle,   iconClass: "text-emerald-400", bgClass: "bg-emerald-500/10 border-emerald-500/20"},
+  new_applicant:           { icon: Briefcase,     iconClass: "text-orange-400",  bgClass: "bg-orange-500/10 border-orange-500/20"  },
 }
 
 // ── Widget: Quick Actions ──────────────────────────────────
@@ -486,6 +490,10 @@ const NOTIF_BORDER: Record<NotificationItem["kind"], string> = {
   pr_rejected:              "border-l-rose-500",
   pr_pending:               "border-l-amber-500",
   pr_submitted:             "border-l-violet-500",
+  task_assigned:            "border-l-blue-500",
+  task_pending_approval:    "border-l-amber-500",
+  task_approved:            "border-l-emerald-500",
+  new_applicant:            "border-l-orange-500",
 }
 
 function NotificationsWidget({ notifications }: { notifications: NotificationItem[] }) {
@@ -512,7 +520,7 @@ function NotificationsWidget({ notifications }: { notifications: NotificationIte
       ) : (
         <div className="flex-1 overflow-y-auto pb-2 px-2.5 space-y-0.5">
           {recent.map((n) => {
-            const cfg = NOTIF_CONFIG[n.kind]
+            const cfg = NOTIF_CONFIG[n.kind] ?? NOTIF_CONFIG.leave_pending
             const Icon = cfg.icon
             return (
               <Link key={n.id} href={n.link}
@@ -522,6 +530,7 @@ function NotificationsWidget({ notifications }: { notifications: NotificationIte
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-[11px] font-medium text-foreground truncate group-hover:text-primary transition-colors">{n.label}</p>
+                  {n.sub && <p className="text-[10px] text-muted-foreground truncate">{n.sub}</p>}
                 </div>
                 <span className="text-[9px] text-muted-foreground shrink-0 tabular-nums opacity-0 group-hover:opacity-100 transition-opacity">
                   {new Date(n.timestamp).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}

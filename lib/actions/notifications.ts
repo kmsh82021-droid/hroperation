@@ -3,32 +3,87 @@
 import { createClient } from "@/lib/supabase/server"
 import { supabaseAdmin } from "@/lib/supabase/admin"
 import { getSupabase2Admin } from "@/lib/supabase/admin2"
+import { getServerAccessContext } from "@/lib/rbac-server"
+import { getLarkTenantAccessToken, isLarkConfigured } from "@/lib/lark"
+import {
+  type NotificationItem,
+  type LarkBitableRecord,
+  canReceiveApplicantNotifications,
+  isActionableNotificationKind,
+  parseUnreviewedApplicantNotifications,
+} from "@/lib/notification-helpers"
 
-export type NotificationItem = {
-  id: string
-  kind: "leave_approved" | "leave_rejected" | "leave_pending" | "team_leave_pending" | "visitor_checkin" | "expense_approved" | "expense_rejected" | "expense_pending" | "expense_pending_approval" | "pr_approved" | "pr_rejected" | "pr_pending" | "pr_submitted" | "task_assigned" | "task_pending_approval" | "task_approved"
-  label: string
-  sub?: string
-  timestamp: string
-  link: string
-}
+const LARK_API_BASE = "https://open.larksuite.com/open-apis"
+const LARK_HIRING_BASE_TOKEN =
+  process.env.LARK_HIRING_BASE_TOKEN?.trim() || "UPjZbxNA3asuOasy0AgjChX6pbf"
+const LARK_HIRING_TABLE_ID =
+  process.env.LARK_HIRING_TABLE_ID?.trim() || "tblHU7E2Zrft5keP"
 
 function fmtDate(d: string) {
   return new Date(d + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" })
 }
 
+async function fetchPendingApplicantNotifications(): Promise<NotificationItem[]> {
+  if (!isLarkConfigured()) return []
+
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 3500)
+
+  try {
+    const token = await Promise.race<string>([
+      getLarkTenantAccessToken(),
+      new Promise<string>((_, reject) =>
+        setTimeout(() => reject(new Error("Lark token timeout")), 2500)
+      ),
+    ])
+
+    const res = await fetch(
+      `${LARK_API_BASE}/bitable/v1/apps/${LARK_HIRING_BASE_TOKEN}/tables/${LARK_HIRING_TABLE_ID}/records?page_size=100&automatic_fields=true`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+        signal: controller.signal,
+      }
+    )
+
+    if (!res.ok) return []
+
+    const data = (await res.json()) as {
+      code?: number
+      data?: { items?: LarkBitableRecord[] }
+    }
+
+    if (data.code !== 0) return []
+    return parseUnreviewedApplicantNotifications(data.data?.items, new Date().toISOString(), 8)
+  } catch {
+    // Non-blocking: never break or slow down notifications if Lark is unreachable
+    return []
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
 export async function getNotifications(): Promise<{ notifications: NotificationItem[]; badgeCount: number }> {
+  const caller = await getServerAccessContext()
+  if (!caller) return { notifications: [], badgeCount: 0 }
+
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { notifications: [], badgeCount: 0 }
+  const user = { id: caller.userId, email: caller.email }
 
   const today = new Date().toISOString().split("T")[0]
   const thirtyDaysAgo = new Date()
   thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30)
   const thirtyDaysAgoStr = thirtyDaysAgo.toISOString()
 
-  const [{ data: rolesData }, { data: ownLeave }, { data: ownExpenses }] = await Promise.all([
-    supabase.from("user_roles").select("role").eq("user_id", user.id),
+  const accessLevel = caller.access.accessLevel
+  const isAdmin = accessLevel === "founder" || accessLevel === "admin"
+  const isDirector = accessLevel === "director"
+  const isHrAdmin = accessLevel === "hr_admin"
+  const isReception = accessLevel === "reception" || caller.dbRoles.includes("reception")
+  const canApproveExpenses = isAdmin || isDirector || accessLevel === "manager"
+  const canSeeApplicants = canReceiveApplicantNotifications(accessLevel)
+
+  const [{ data: ownLeave }, { data: ownExpenses }, applicantNotifs] = await Promise.all([
     supabase
       .from("leave_requests")
       .select("id, leave_type, start_date, end_date, days_count, status, created_at, updated_at")
@@ -43,17 +98,12 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
       .gte("updated_at", thirtyDaysAgoStr)
       .order("updated_at", { ascending: false })
       .limit(6),
+    canSeeApplicants ? fetchPendingApplicantNotifications() : Promise.resolve([] as NotificationItem[]),
   ])
 
-  const roles = (rolesData ?? []).map((r: any) => r.role)
-  const isAdmin = roles.includes("admin")
-  const isDirector = roles.includes("director")
-  const isReception = roles.includes("reception")
-  const canApproveExpenses = isAdmin || isDirector || roles.includes("manager")
-
-  // Team pending leave — admins/directors see all; approvers see their assigned people
+  // Team pending leave — admins/directors/hr_admin see all; approvers see their assigned people
   let teamPending: any[] = []
-  if (isAdmin || isDirector) {
+  if (isAdmin || isDirector || isHrAdmin) {
     const { data } = await supabaseAdmin
       .from("leave_requests")
       .select("id, leave_type, start_date, days_count, created_at, user_profiles!leave_requests_user_id_fkey(display_name, full_name)")
@@ -115,7 +165,13 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
     .order("submitted_at", { ascending: false })
     .limit(5)
   // Fetch submitter names for pending PRs separately (schema cache FK issue)
-  const prUserIds = [...new Set((pendingPRs ?? []).map((p: any) => p.user_id).filter(Boolean))]
+  const prUserIds: string[] = Array.from(
+    new Set<string>(
+      ((pendingPRs ?? []) as Array<{ user_id?: unknown }>)
+        .map(p => p.user_id)
+        .filter((id): id is string => typeof id === "string" && id.length > 0)
+    )
+  )
   let prProfiles: any[] = []
   if (prUserIds.length) {
     const { data: pp } = await supabaseAdmin.from("user_profiles").select("id,full_name,display_name").in("id", prUserIds)
@@ -135,7 +191,8 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
     recentCheckins = data ?? []
   }
 
-  const notifications: NotificationItem[] = []
+  // Start with live unreviewed Hiring / Form Submission notifications (RBAC-gated)
+  const notifications: NotificationItem[] = [...applicantNotifs]
 
   // Own leave requests
   for (const lr of ownLeave ?? []) {
@@ -491,21 +548,8 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
   notifications.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
   const top = notifications.slice(0, 10)
 
-  // Badge count = items needing action or attention
-  const badgeCount = top.filter(n =>
-    n.kind === "team_leave_pending" ||
-    n.kind === "leave_approved" ||
-    n.kind === "leave_rejected" ||
-    n.kind === "expense_pending_approval" ||
-    n.kind === "expense_approved" ||
-    n.kind === "expense_rejected" ||
-    n.kind === "pr_submitted" ||
-    n.kind === "pr_approved" ||
-    n.kind === "pr_rejected" ||
-    n.kind === "task_assigned" ||
-    n.kind === "task_pending_approval" ||
-    n.kind === "task_approved"
-  ).length
+  // Badge count = items needing action or attention (including new_applicant)
+  const badgeCount = top.filter(n => isActionableNotificationKind(n.kind)).length
 
   return { notifications: top, badgeCount }
 }

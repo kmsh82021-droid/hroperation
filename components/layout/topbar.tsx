@@ -3,7 +3,7 @@
 import { useAuth, useDisplayName } from "@/lib/providers"
 import { signOut } from "@/lib/actions/auth"
 import { getNotifications } from "@/lib/actions/notifications"
-import type { NotificationItem } from "@/lib/actions/notifications"
+import type { NotificationItem } from "@/lib/notification-helpers"
 import {
   Sun,
   Moon,
@@ -27,7 +27,9 @@ import {
   FileSpreadsheet,
   Ticket,
   KeyRound,
+  Briefcase,
 } from "lucide-react"
+import { isActionableNotificationKind } from "@/lib/notification-helpers"
 import { useTheme } from "next-themes"
 import { useState, useEffect, useTransition } from "react"
 import {
@@ -66,6 +68,7 @@ const NOTIF_CONFIG: Record<NotificationItem["kind"], { icon: React.ElementType; 
   task_assigned:            { icon: ClipboardList, iconClass: "text-blue-400",    bgClass: "bg-blue-500/10 border-blue-500/20"       },
   task_pending_approval:    { icon: AlertCircle,   iconClass: "text-amber-400",   bgClass: "bg-amber-500/10 border-amber-500/20"     },
   task_approved:            { icon: CheckCircle,   iconClass: "text-emerald-400", bgClass: "bg-emerald-500/10 border-emerald-500/20" },
+  new_applicant:            { icon: Briefcase,     iconClass: "text-orange-400",  bgClass: "bg-orange-500/10 border-orange-500/20"   },
 }
 
 export function Topbar() {
@@ -98,20 +101,7 @@ export function Topbar() {
         ? result.notifications.filter(n => new Date(n.timestamp).getTime() > clearedAt)
         : result.notifications
       setNotifications(filtered)
-      setBadgeCount(
-        filtered.filter(
-          n =>
-            n.kind === "team_leave_pending" ||
-            n.kind === "leave_approved" ||
-            n.kind === "leave_rejected" ||
-            n.kind === "expense_pending_approval" ||
-            n.kind === "expense_approved" ||
-            n.kind === "expense_rejected" ||
-            n.kind === "pr_submitted" ||
-            n.kind === "pr_approved" ||
-            n.kind === "pr_rejected"
-        ).length
-      )
+      setBadgeCount(filtered.filter(n => isActionableNotificationKind(n.kind)).length)
     }
     load()
     const interval = setInterval(load, 60_000)
@@ -209,12 +199,12 @@ export function Topbar() {
               <div className="flex flex-col items-center justify-center gap-2 py-8 px-4 text-center">
                 <Bell className="h-8 w-8 text-muted-foreground/30" />
                 <p className="text-xs font-semibold text-foreground">All quiet!</p>
-                <p className="text-[11px] text-muted-foreground">No recent leave or visitor activity.</p>
+                <p className="text-[11px] text-muted-foreground">No recent applicant, leave, or team activity.</p>
               </div>
             ) : (
               <div className="max-h-[340px] overflow-y-auto divide-y divide-border/30">
                 {notifications.map(n => {
-                  const cfg = NOTIF_CONFIG[n.kind]
+                  const cfg = NOTIF_CONFIG[n.kind] ?? NOTIF_CONFIG.leave_pending
                   const Icon = cfg.icon
                   return (
                     <Link
