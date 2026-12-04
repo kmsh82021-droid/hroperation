@@ -175,6 +175,15 @@ export async function POST(
           <div><strong>Mandatory Notice Period:</strong> ${existing.notice_period_days} Days</div>
           <div><strong>Logged in Cloudflare D1:</strong> Record ID <code>${safeRecordId}</code></div>
         </div>
+        ${
+          body.decision === 'accepted'
+            ? `<div style="margin-top:14px;padding:12px 14px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;font-size:12.5px;line-height:1.65;color:#0c4a6e;">
+                <strong>What happens next:</strong> We will deliver you your official email ID and password. Using them, first log in at
+                <a href="https://www.larksuite.com/" style="color:#0369a1;">www.larksuite.com</a> in your browser, then open
+                <a href="https://zivicnexus.com/company" style="color:#0369a1;">zivicnexus.com/company</a> and sign in using Lark.
+              </div>`
+            : ''
+        }
       </div>
     `,
   }).catch(() => {})

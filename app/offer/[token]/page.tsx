@@ -267,7 +267,7 @@ export default function PublicOfferAcceptancePage() {
               <FileText className="h-4 w-4" />
               Role Terms &amp; Conditions
             </h2>
-            <p className="text-xs sm:text-sm text-zinc-300 whitespace-pre-line leading-relaxed">
+            <p className="max-h-72 overflow-y-auto pr-2 text-xs sm:text-sm text-zinc-300 whitespace-pre-line leading-relaxed rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 [scrollbar-width:thin]">
               {offer.terms_conditions ||
                 "Standard Zivic Nexus internship/employment terms apply, including verified attendance, confidentiality, and adherence to company policies."}
             </p>
@@ -289,6 +289,30 @@ export default function PublicOfferAcceptancePage() {
                 {offer.accepted_at ? new Date(offer.accepted_at).toLocaleString("en-IN") : "recorded"}.
                 A countersigned PDF copy has been emailed to you and archived with Zivic Nexus HR in Cloudflare D1.
               </p>
+              <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-4 text-left text-xs text-sky-100 space-y-1.5">
+                <p className="font-bold text-sky-300">What happens next</p>
+                <p>
+                  We will deliver you your <strong>official email ID and password</strong>. Using them, first log in
+                  at{" "}
+                  <a
+                    href="https://www.larksuite.com/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline font-semibold text-sky-300"
+                  >
+                    www.larksuite.com
+                  </a>{" "}
+                  in your browser, then open{" "}
+                  <a
+                    href="https://zivicnexus.com/company"
+                    target="_top"
+                    className="underline font-semibold text-sky-300"
+                  >
+                    zivicnexus.com/company
+                  </a>{" "}
+                  and sign in using <strong>Lark</strong>.
+                </p>
+              </div>
               <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                 <a
                   href={pdfDownloadUrl}

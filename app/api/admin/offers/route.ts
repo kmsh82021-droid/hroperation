@@ -167,9 +167,9 @@ export async function POST(request: NextRequest) {
     valid_days: validDays,
   })
 
-  const origin = new URL(request.url).origin
-  const acceptUrl = `${origin}/offer/${offer.token}`
-  const pdfUrl = `${origin}/api/offers/${offer.token}/pdf?download=1`
+  // Professional branded entry point: candidates accept inside zivicnexus.com/company (never expose the raw Vercel host)
+  const publicOrigin = (process.env.PUBLIC_MAIN_SITE_URL || 'https://zivicnexus.com').replace(/\/+$/, '')
+  const acceptUrl = `${publicOrigin}/company?offer=${offer.token}`
   const offerRef = buildOfferRef(offer)
   const expiryDateDisplay = new Date(getOfferExpiryIso(offer)).toLocaleDateString('en-IN', {
     day: 'numeric',
@@ -218,7 +218,6 @@ export async function POST(request: NextRequest) {
   const safeLocation = escapeHtml(offer.location)
   const safeJoinedDate = escapeHtml(offer.joined_date)
   const safeAcceptUrl = escapeHtml(acceptUrl)
-  const safePdfUrl = escapeHtml(pdfUrl)
   const safeMailtoUrl = escapeHtml(mandatoryMailtoUrl)
 
   const emailRes = await sendEmail({
@@ -275,16 +274,11 @@ export async function POST(request: NextRequest) {
           </div>
         </div>
 
-        <div style="text-align:center;margin:24px 0;">
-          <a href="${safeAcceptUrl}" style="display:inline-block;background:#ea580c;color:#ffffff;font-weight:bold;text-decoration:none;padding:13px 28px;border-radius:10px;font-size:14px;">
-            Review Full Offer &amp; Accept Digitally →
-          </a>
+        <div style="margin:22px 0;padding:14px 16px;background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;font-size:13px;line-height:1.7;color:#1e293b;">
+          <strong>How to accept digitally:</strong> open
+          <a href="${safeAcceptUrl}" style="color:#ea580c;font-weight:bold;">zivicnexus.com/company</a>
+          using the link above, review your offer, and sign. Your offer letter PDF is attached to this email.
         </div>
-
-        <p style="font-size:12px;color:#64748b;text-align:center;margin-bottom:20px;">
-          Direct Offer Portal Link: <a href="${safeAcceptUrl}" style="color:#ea580c;">${safeAcceptUrl}</a><br/>
-          Download Offer PDF Copy: <a href="${safePdfUrl}" style="color:#0f172a;">Download Official PDF</a>
-        </p>
 
         <div style="border-top:1px solid #e2e8f0;padding-top:14px;font-size:12.5px;line-height:1.6;color:#475569;">
           For any query, email to <a href="mailto:contact@zivicnexus.com" style="color:#ea580c;font-weight:bold;">contact@zivicnexus.com</a>.
