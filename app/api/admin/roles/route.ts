@@ -145,7 +145,7 @@ export async function POST(request: NextRequest) {
     .insert({
       title,
       track,
-      department: body.department?.trim() || 'Operations',
+      department: body.department?.trim() || '',
       location: body.location?.trim() || 'Lucknow / Hybrid',
       duration: body.duration?.trim() || (track === 'Full-Time' ? 'Full-Time' : '3 – 6 Months'),
       compensation: body.compensation?.trim() || '',

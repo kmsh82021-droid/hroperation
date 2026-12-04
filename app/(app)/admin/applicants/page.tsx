@@ -149,7 +149,7 @@ export default function AdminApplicantsPage() {
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null)
   const [newTitle, setNewTitle] = useState("")
   const [newTrack, setNewTrack] = useState<"Internship" | "Full-Time">("Internship")
-  const [newDept, setNewDept] = useState("Operations")
+  const [newDept, setNewDept] = useState("")
   const [newLocation, setNewLocation] = useState("Lucknow / Hybrid")
   const [newDuration, setNewDuration] = useState("3 – 6 Months")
   const [newCompensation, setNewCompensation] = useState("")
@@ -459,7 +459,7 @@ export default function AdminApplicantsPage() {
     setEditingRoleId(null)
     setNewTitle("")
     setNewTrack("Internship")
-    setNewDept("Operations")
+    setNewDept("")
     setNewLocation("Lucknow / Hybrid")
     setNewDuration("3 – 6 Months")
     setNewCompensation("")
@@ -1025,17 +1025,7 @@ export default function AdminApplicantsPage() {
               </select>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <select
-                value={newDept}
-                onChange={(e) => setNewDept(e.target.value)}
-                className="h-10 rounded-xl border border-border bg-background px-3 text-sm"
-              >
-                <option value="R&D">R&amp;D / Tech</option>
-                <option value="Sales">Sales &amp; Marketing</option>
-                <option value="Operations">Operations &amp; HR</option>
-                <option value="Product">Product &amp; Design</option>
-              </select>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <input
                 type="text"
                 value={newLocation}
@@ -1277,7 +1267,8 @@ export default function AdminApplicantsPage() {
                         </span>
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        {r.department} &middot; {r.location} &middot; {r.duration}
+                        {r.department && r.department !== "General" ? `${r.department} · ` : ""}
+                        {r.location} &middot; {r.duration}
                         {r.compensation ? ` · ${r.compensation}` : ""}
                         {r.work_timings ? ` · ${r.work_timings}` : ""}
                         {r.highlights ? ` — ${r.highlights}` : ""}

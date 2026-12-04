@@ -130,7 +130,7 @@ export async function POST(request: NextRequest) {
     career_role_id: role.id,
     role_title: role.title,
     track: role.track || 'Internship',
-    department: role.department || 'Operations',
+    department: role.department || '',
     location: role.location || 'Lucknow',
     duration: role.duration || '',
     compensation_label: compensationLabel,

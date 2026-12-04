@@ -221,7 +221,8 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
   const candidatePhone = sanitizePdfText(offer.candidate_phone)
   const roleTitle = sanitizePdfText(offer.role_title)
   const track = sanitizePdfText(offer.track || 'Internship')
-  const department = sanitizePdfText(offer.department || 'Operations')
+  const rawDept = sanitizePdfText(offer.department || '')
+  const department = rawDept && rawDept.toLowerCase() !== 'general' ? rawDept : ''
   const location = sanitizePdfText(offer.location || 'Lucknow / Hybrid')
   const duration = sanitizePdfText(offer.duration)
   const workTimings = sanitizePdfText(offer.work_timings || 'Mon-Sat, 10:00 AM - 6:30 PM IST')
@@ -578,7 +579,7 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
 
     const welcomeParas = [
       'We are delighted to welcome you to the Zivic Nexus family!',
-      `Zivic Nexus is on an ambitious mission to transform how businesses grow and how clients experience services across India. Following your application and interaction with our team, it gives us immense pleasure to offer you the role of ${roleTitle} (${track}) in our ${department} team.`,
+      `Zivic Nexus is on an ambitious mission to transform how businesses grow and how clients experience services across India. Following your application and interaction with our team, it gives us immense pleasure to offer you the role of ${roleTitle} (${track})${department ? ` in our ${department} team` : ' at Zivic Nexus'}.`,
       'As a fast-moving, AI-first technology company, every single team member at Zivic Nexus directly shapes live products, automation pipelines, and real customer outcomes. You are not joining as a passive spectator - you are joining as a builder.',
     ]
     for (const p of welcomeParas) {
@@ -922,7 +923,7 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
       .font('Helvetica')
       .fontSize(10.5)
       .fillColor(SLATE_TEXT)
-      .text(`Position: ${roleTitle}  (${track}  -  ${department})`, tx, ty, { width: CONTENT_W - 36 })
+      .text(`Position: ${roleTitle}  (${track}${department ? `  -  ${department}` : ''})`, tx, ty, { width: CONTENT_W - 36 })
     ty = doc.y + 8
     doc.font('Helvetica').fontSize(10.5).fillColor(SLATE_TEXT).text(`Posting Location: ${location}`, tx, ty)
 
@@ -963,7 +964,7 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
       .text(
         `With reference to your application and subsequent evaluation/interview with us, we are pleased to offer you ${
           isInternship ? 'an internship engagement' : 'employment'
-        } with ${COMPANY_LEGAL} in the ${department} department as ${roleTitle} (${track}) on the following terms and conditions:`,
+        } with ${COMPANY_LEGAL}${department ? ` in the ${department} department` : ''} as ${roleTitle} (${track}) on the following terms and conditions:`,
         M_L,
         y,
         { width: CONTENT_W, lineGap: 3 }
