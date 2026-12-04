@@ -287,9 +287,7 @@ export async function POST(request: NextRequest) {
         </p>
 
         <div style="border-top:1px solid #e2e8f0;padding-top:14px;font-size:12.5px;line-height:1.6;color:#475569;">
-          For any clarification, please feel free to reach out:<br/>
-          <strong style="color:#0f172a;">Kumar Shaswat</strong> — Founder &amp; Proprietor, Zivic Nexus<br/>
-          <a href="mailto:founder@team.zivicnexus.com" style="color:#ea580c;">founder@team.zivicnexus.com</a> · <a href="mailto:contact@zivicnexus.com" style="color:#ea580c;">contact@zivicnexus.com</a>
+          For any query, email to <a href="mailto:contact@zivicnexus.com" style="color:#ea580c;font-weight:bold;">contact@zivicnexus.com</a>.
         </div>
       </div>
     `,
