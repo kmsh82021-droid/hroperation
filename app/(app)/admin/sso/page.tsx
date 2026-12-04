@@ -1,17 +1,16 @@
 import { redirect } from "next/navigation"
-import { createClient } from "@/lib/supabase/server"
 import { listSsoConnections } from "@/lib/actions/sso"
+import { getServerAccessContext } from "@/lib/rbac-server"
+import { canManageSso } from "@/lib/rbac"
 import SsoClient from "./sso-client"
 
+export const dynamic = "force-dynamic"
+
 export default async function AdminSsoPage() {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) redirect("/login")
+  const caller = await getServerAccessContext()
+  if (!caller) redirect("/login")
+  if (!canManageSso(caller.access.accessLevel)) redirect("/")
 
-    const { data: rolesData } = await supabase.from("user_roles").select("role").eq("user_id", user.id)
-    const roles = (rolesData ?? []).map((r: { role: string }) => r.role)
-    if (!roles.includes("admin")) redirect("/")
-
-    const { connections } = await listSsoConnections()
-    return <SsoClient initialConnections={connections} />
+  const { connections } = await listSsoConnections()
+  return <SsoClient initialConnections={connections} />
 }

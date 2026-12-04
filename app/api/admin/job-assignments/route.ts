@@ -1,43 +1,24 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { parseSalaryFromText, getIstDateString } from '@/lib/payroll'
 import { syncJobAssignmentToSupabase1 } from '@/lib/sync-job-assignment'
+import {
+  getServerAccessContext,
+  listAllStaffAccessMap,
+  resolveTargetUserAccess,
+} from '@/lib/rbac-server'
+import {
+  canDeleteJobAssignments,
+  canManageJobAssignments,
+  canOverrideOfferSalary,
+  canViewTargetCompensation,
+  canWriteJobAssignments,
+  hasPermission,
+  isExecutiveTier,
+} from '@/lib/rbac'
 
 export const dynamic = 'force-dynamic'
-
-const ALLOWED_ROLES = new Set(['admin', 'director', 'manager'])
-
-async function requireHiringAdmin() {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
-    return { ok: false as const, status: 401, error: 'Unauthorized' }
-  }
-
-  const [{ data: roleRows }, { data: profile }] = await Promise.all([
-    supabaseAdmin.from('user_roles').select('role').eq('user_id', user.id),
-    supabaseAdmin
-      .from('user_profiles')
-      .select('full_name, display_name, email')
-      .eq('id', user.id)
-      .maybeSingle(),
-  ])
-
-  const roles = (roleRows || []).map((r: { role: string }) => String(r.role).toLowerCase())
-  if (!roles.some((r) => ALLOWED_ROLES.has(r))) {
-    return { ok: false as const, status: 403, error: 'Restricted to Admin, Director & Manager only.' }
-  }
-
-  const displayName =
-    profile?.display_name || profile?.full_name || profile?.email || user.email || 'Admin'
-
-  return { ok: true as const, user, roles, displayName }
-}
 
 function isMissingTableError(err: { code?: string; message?: string } | null | undefined): boolean {
   if (!err) return false
@@ -56,9 +37,15 @@ function toNumOrNull(v: unknown): number | null {
 }
 
 export async function GET() {
-  const guard = await requireHiringAdmin()
-  if (!guard.ok) {
-    return NextResponse.json({ error: guard.error }, { status: guard.status })
+  const caller = await getServerAccessContext()
+  if (!caller) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+  if (!canManageJobAssignments(caller.access.accessLevel)) {
+    return NextResponse.json(
+      { error: 'Restricted to Founder, Admin, Director, HR Admin & Accounts.' },
+      { status: 403 }
+    )
   }
 
   const sb2 = getSupabase2Admin()
@@ -66,19 +53,17 @@ export async function GET() {
     return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
   }
 
-  const [rolesRes, assignmentsRes] = await Promise.all([
+  const [rolesRes, assignmentsRes, staffAccess] = await Promise.all([
     sb2.from('career_roles').select('*').order('created_at', { ascending: true }),
-    sb2
-      .from('employee_job_assignments')
-      .select('*')
-      .order('updated_at', { ascending: false }),
+    sb2.from('employee_job_assignments').select('*').order('updated_at', { ascending: false }),
+    listAllStaffAccessMap(),
   ])
 
   if (assignmentsRes.error && isMissingTableError(assignmentsRes.error)) {
     return NextResponse.json(
       {
         error:
-          'employee_job_assignments table not created yet in Supabase 2 (wspinrmafrhwpgaegqni). Run supabase/migrations/20261203_supabase2_job_assignments_payroll.sql in Supabase 2 SQL Editor.',
+          'employee_job_assignments table not created yet in Supabase 2.',
         needsMigration: true,
         roles: rolesRes.data || [],
         assignments: [],
@@ -91,8 +76,36 @@ export async function GET() {
     return NextResponse.json({ error: assignmentsRes.error.message }, { status: 500 })
   }
 
+  const maskedAssignments = (assignmentsRes.data || []).map((a: any) => {
+    const emailLower = (a.employee_email || '').trim().toLowerCase()
+    const targetAccess =
+      (a.user_id ? staffAccess.accessByUserId.get(a.user_id) : undefined) ??
+      (emailLower ? staffAccess.accessByEmail.get(emailLower) : undefined)
+    const targetLevel = targetAccess?.accessLevel ?? 'employee'
+    const isSelf = a.user_id === caller.userId
+    const showComp = canViewTargetCompensation({
+      actor: caller.access,
+      targetLevel,
+      isSelf,
+    })
+
+    if (!showComp) {
+      return {
+        ...a,
+        monthly_salary: null,
+        compensation_label: 'Restricted',
+        compensation_masked: true,
+      }
+    }
+    return { ...a, compensation_masked: false }
+  })
+
+  const canSeeRoleComp =
+    ['founder', 'admin', 'director', 'accounts'].includes(caller.access.accessLevel) ||
+    hasPermission(caller.access, 'view_compensation')
+
   return NextResponse.json({
-    assignments: assignmentsRes.data || [],
+    assignments: maskedAssignments,
     roles: (rolesRes.data || []).map((r: any) => ({
       id: r.id,
       title: r.title,
@@ -100,8 +113,10 @@ export async function GET() {
       department: r.department,
       location: r.location,
       duration: r.duration,
-      compensation: r.compensation || '',
-      monthly_salary: Number(r.monthly_salary) || parseSalaryFromText(r.compensation),
+      compensation: canSeeRoleComp ? r.compensation || '' : 'Restricted',
+      monthly_salary: canSeeRoleComp
+        ? Number(r.monthly_salary) || parseSalaryFromText(r.compensation)
+        : null,
       daily_target_hours: Number(r.daily_target_hours) || 9,
       working_days_per_month: Number(r.working_days_per_month) || 26,
       work_timings: r.work_timings || '',
@@ -126,9 +141,15 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const guard = await requireHiringAdmin()
-  if (!guard.ok) {
-    return NextResponse.json({ error: guard.error }, { status: guard.status })
+  const caller = await getServerAccessContext()
+  if (!caller) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+  if (!canWriteJobAssignments(caller.access.accessLevel)) {
+    return NextResponse.json(
+      { error: 'Restricted to Founder, Admin, Director & HR Admin.' },
+      { status: 403 }
+    )
   }
 
   const sb2 = getSupabase2Admin()
@@ -155,7 +176,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'career_role_id is required.' }, { status: 400 })
   }
 
-  // 1. Fetch selected career role template from Supabase 2
   const { data: role, error: roleErr } = await sb2
     .from('career_roles')
     .select('*')
@@ -169,7 +189,6 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  // 2. Resolve employee profile in Supabase 1 (by user_id or email)
   let resolvedUserId: string | null = body.user_id?.trim() || null
   let resolvedEmail = body.employee_email?.trim().toLowerCase() || ''
   let resolvedName = body.employee_name?.trim() || ''
@@ -204,12 +223,31 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  // 3. Snapshot role terms + any per-employee overrides
+  // Separation of duties: no self-salary modification & HR cannot modify Founder/Director assignments
+  if (resolvedUserId === caller.userId && caller.access.accessLevel !== 'founder') {
+    return NextResponse.json(
+      { error: 'You cannot modify your own job assignment or salary terms.' },
+      { status: 403 }
+    )
+  }
+  if (resolvedUserId && caller.access.accessLevel !== 'founder') {
+    const targetInfo = await resolveTargetUserAccess(resolvedUserId, resolvedEmail)
+    if (isExecutiveTier(targetInfo.access.accessLevel)) {
+      return NextResponse.json(
+        { error: 'Only the Founder can modify Founder or Director job assignments.' },
+        { status: 403 }
+      )
+    }
+  }
+
   const baseSalary =
     Number(role.monthly_salary) > 0
       ? Number(role.monthly_salary)
       : parseSalaryFromText(role.compensation)
-  const monthlySalary = toNumOrNull(body.monthly_salary) ?? baseSalary
+
+  // Only Founder or callers with `override_offer_salary` can override salary outside the role band
+  const allowSalaryOverride = canOverrideOfferSalary(caller.access)
+  const monthlySalary = allowSalaryOverride ? (toNumOrNull(body.monthly_salary) ?? baseSalary) : baseSalary
   const dailyTargetHours = toNumOrNull(body.daily_target_hours) ?? (Number(role.daily_target_hours) || 9)
   const workingDaysPerMonth = Math.max(
     1,
@@ -267,8 +305,8 @@ export async function POST(request: NextRequest) {
     terms_conditions: role.terms_conditions || '',
     joined_date: joinedDate,
     status: 'active',
-    assigned_by: guard.user.id,
-    assigned_by_name: guard.displayName,
+    assigned_by: caller.userId,
+    assigned_by_name: caller.displayName,
     updated_at: new Date().toISOString(),
   }
 
@@ -279,17 +317,9 @@ export async function POST(request: NextRequest) {
     .single()
 
   if (saveErr) {
-    return NextResponse.json(
-      {
-        error: isMissingTableError(saveErr)
-          ? 'employee_job_assignments table not created yet in Supabase 2 (wspinrmafrhwpgaegqni). Run supabase/migrations/20261203_supabase2_job_assignments_payroll.sql in Supabase 2 SQL Editor.'
-          : saveErr.message,
-      },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: saveErr.message }, { status: 500 })
   }
 
-  // 4. Sync job_title & annual leave balance to Supabase 1 when the employee has a portal account
   let syncedLeaveAllowance = false
   if (resolvedUserId) {
     const syncRes = await syncJobAssignmentToSupabase1(resolvedUserId, {
@@ -313,14 +343,13 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const guard = await requireHiringAdmin()
-  if (!guard.ok) {
-    return NextResponse.json({ error: guard.error }, { status: guard.status })
+  const caller = await getServerAccessContext()
+  if (!caller) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
-
-  if (!guard.roles.includes('admin') && !guard.roles.includes('director')) {
+  if (!canDeleteJobAssignments(caller.access.accessLevel)) {
     return NextResponse.json(
-      { error: 'Only Admin or Director can remove job assignments.' },
+      { error: 'Only Founder, Admin, or Director can remove job assignments.' },
       { status: 403 }
     )
   }

@@ -1,9 +1,14 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getLarkTenantAccessToken } from '@/lib/lark'
 import { listSanityPassportPhotosMap, deleteSanityPassportPhotosByEmail } from '@/lib/sanity'
+import { getServerAccessContext } from '@/lib/rbac-server'
+import {
+  canPurgeApplicants,
+  canUpdateApplicantStage,
+  canViewApplicants,
+} from '@/lib/rbac'
 
 function normalizeEmailKey(email: string): string {
   return email
@@ -17,37 +22,11 @@ const LARK_API_BASE = 'https://open.larksuite.com/open-apis'
 const BASE_TOKEN = process.env.LARK_HIRING_BASE_TOKEN?.trim() || 'UPjZbxNA3asuOasy0AgjChX6pbf'
 const TABLE_ID = process.env.LARK_HIRING_TABLE_ID?.trim() || 'tblHU7E2Zrft5keP'
 
-const ALLOWED_ROLES = new Set(['admin', 'director', 'manager'])
-
-async function requireHrOrAdmin() {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
-    return { ok: false as const, status: 401, error: 'Unauthorized' }
-  }
-
-  const { data: roleRows } = await supabaseAdmin
-    .from('user_roles')
-    .select('role')
-    .eq('user_id', user.id)
-
-  const roles = (roleRows || []).map((r: { role: string }) => String(r.role).toLowerCase())
-  const allowed = roles.some((r) => ALLOWED_ROLES.has(r))
-  if (!allowed) {
-    return { ok: false as const, status: 403, error: 'Restricted to Founder & HR admins only.' }
-  }
-
-  return { ok: true as const, user }
-}
-
 function readTextField(val: unknown): string {
   if (typeof val === 'string') return val.trim()
   if (Array.isArray(val)) {
     return val
-      .map((item) => (typeof item === 'string' ? item : (item as { text?: string })?.text || ''))
+      .map(item => (typeof item === 'string' ? item : (item as { text?: string })?.text || ''))
       .filter(Boolean)
       .join(', ')
       .trim()
@@ -56,14 +35,31 @@ function readTextField(val: unknown): string {
 }
 
 export async function GET() {
-  const guard = await requireHrOrAdmin()
-  if (!guard.ok) {
-    return NextResponse.json({ error: guard.error }, { status: guard.status })
+  const caller = await getServerAccessContext()
+  if (!caller) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+  if (!canViewApplicants(caller.access.accessLevel)) {
+    return NextResponse.json(
+      { error: 'Restricted to Founder, Admin, Director, HR & Department Managers.' },
+      { status: 403 }
+    )
   }
 
   try {
     const token = await getLarkTenantAccessToken()
     const sb2 = getSupabase2Admin()
+
+    // If caller is a Manager (not HR/Admin/Founder/Director), resolve their department name for strict scoping
+    let managerDeptName: string | null = null
+    if (caller.access.accessLevel === 'manager' && caller.departmentId) {
+      const { data: deptRow } = await supabaseAdmin
+        .from('departments')
+        .select('name')
+        .eq('id', caller.departmentId)
+        .maybeSingle()
+      managerDeptName = deptRow?.name?.trim().toLowerCase() ?? null
+    }
 
     const [res, sb2FilesRes, passportPhotoMap] = await Promise.all([
       fetch(
@@ -79,7 +75,6 @@ export async function GET() {
       listSanityPassportPhotosMap(),
     ])
 
-    // Index Supabase 2 resumes by normalized candidate email prefix
     const sb2ResumesByEmail = new Map<string, Array<{ file_token: string; name: string; size: number }>>()
     for (const obj of sb2FilesRes.data ?? []) {
       const parts = obj.name.split('__')
@@ -113,8 +108,8 @@ export async function GET() {
       )
     }
 
-    const items = (data.data?.items || [])
-      .map((rec) => {
+    let items = (data.data?.items || [])
+      .map(rec => {
         const f = rec.fields || {}
         const candidateName = readTextField(f['Candidate Name'])
         const email = readTextField(f['Email'])
@@ -131,6 +126,7 @@ export async function GET() {
           .filter(Boolean)
         const resumes = [...sb2Resumes, ...larkResumes]
         const passportPhotoUrl = email ? passportPhotoMap.get(normalizeEmailKey(email)) ?? null : null
+        const tags = Array.isArray(f['Multiple Options']) ? (f['Multiple Options'] as string[]) : []
 
         return {
           recordId: rec.record_id,
@@ -144,16 +140,30 @@ export async function GET() {
           offerStatus: readTextField(f['Offer Status']),
           hiringStatus: readTextField(f['Hiring Status']),
           verified: Boolean(f['Checkbox']),
-          tags: Array.isArray(f['Multiple Options']) ? (f['Multiple Options'] as string[]) : [],
+          tags,
           resumes,
         }
       })
-      .filter((row) => Boolean(row.candidateName || row.email || row.phone))
+      .filter(row => Boolean(row.candidateName || row.email || row.phone))
       .reverse()
+
+    // Department scoping for Manager tier
+    if (caller.access.accessLevel === 'manager') {
+      if (!managerDeptName) {
+        items = []
+      } else {
+        items = items.filter(row => {
+          const hay = `${row.channel} ${row.tags.join(' ')}`.toLowerCase()
+          return hay.includes(managerDeptName!)
+        })
+      }
+    }
 
     return NextResponse.json({
       applicants: items,
       baseUrl: `https://sjp924zz9ubo.jp.larksuite.com/base/${BASE_TOKEN}?table=${TABLE_ID}`,
+      canPurge: canPurgeApplicants(caller.access.accessLevel),
+      canEditStage: canUpdateApplicantStage(caller.access.accessLevel),
     })
   } catch (err) {
     return NextResponse.json(
@@ -167,7 +177,6 @@ async function purgeRejectedCandidate(recordId: string, emailHint?: string) {
   const token = await getLarkTenantAccessToken()
   let candidateEmail = (emailHint || '').trim().toLowerCase()
 
-  // 1. If email not provided, read it from Lark record before deleting
   if (!candidateEmail) {
     try {
       const getRes = await fetch(
@@ -183,7 +192,6 @@ async function purgeRejectedCandidate(recordId: string, emailHint?: string) {
     }
   }
 
-  // 2. Delete candidate record from Lark Base (removes Name, Email, Phone, Channel, Evaluation, etc.)
   const delRes = await fetch(
     `${LARK_API_BASE}/bitable/v1/apps/${BASE_TOKEN}/tables/${TABLE_ID}/records/${encodeURIComponent(recordId)}`,
     {
@@ -204,13 +212,12 @@ async function purgeRejectedCandidate(recordId: string, emailHint?: string) {
     const emailPrefix = `${normalizeEmailKey(candidateEmail)}__`
     const sb2 = getSupabase2Admin()
 
-    // 3. Delete all candidate resume files from Supabase 2 private "resumes" bucket
     if (sb2) {
       try {
         const { data: files } = await sb2.storage.from('resumes').list('', { limit: 500 })
         const matching = (files ?? [])
-          .map((f) => f.name)
-          .filter((name) => name.startsWith(emailPrefix))
+          .map(f => f.name)
+          .filter(name => name.startsWith(emailPrefix))
         if (matching.length > 0) {
           await sb2.storage.from('resumes').remove(matching)
           deletedResumes = matching.length
@@ -219,7 +226,6 @@ async function purgeRejectedCandidate(recordId: string, emailHint?: string) {
         // Best-effort cleanup
       }
 
-      // 4. Delete any unlinked job assignment row for this rejected email
       try {
         await sb2
           .from('employee_job_assignments')
@@ -227,11 +233,10 @@ async function purgeRejectedCandidate(recordId: string, emailHint?: string) {
           .eq('employee_email', candidateEmail)
           .is('user_id', null)
       } catch {
-        // Table may not exist yet
+        // Non-fatal
       }
     }
 
-    // 5. Delete candidate's passport photo(s) from Sanity CDN
     deletedPhotos = await deleteSanityPassportPhotosByEmail(candidateEmail)
   }
 
@@ -239,9 +244,15 @@ async function purgeRejectedCandidate(recordId: string, emailHint?: string) {
 }
 
 export async function PATCH(request: NextRequest) {
-  const guard = await requireHrOrAdmin()
-  if (!guard.ok) {
-    return NextResponse.json({ error: guard.error }, { status: guard.status })
+  const caller = await getServerAccessContext()
+  if (!caller) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+  if (!canUpdateApplicantStage(caller.access.accessLevel)) {
+    return NextResponse.json(
+      { error: 'Only Founder, Admin, Director, HR Admin & HR Executive can update applicant stages.' },
+      { status: 403 }
+    )
   }
 
   try {
@@ -258,8 +269,13 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'recordId is required' }, { status: 400 })
     }
 
-    // When Admin/HR rejects a candidate -> permanently purge ALL associated data (Name, Email, Phone, Resume, Photo)
     if (body.resumeEvaluation === 'Rejected' || body.hiringStatus === 'Not hired') {
+      if (!canPurgeApplicants(caller.access.accessLevel)) {
+        return NextResponse.json(
+          { error: 'Only Founder, Admin, Director, or HR Admin can reject and purge candidate records.' },
+          { status: 403 }
+        )
+      }
       const result = await purgeRejectedCandidate(body.recordId, body.email)
       return NextResponse.json({ success: true, ...result })
     }
@@ -302,9 +318,15 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const guard = await requireHrOrAdmin()
-  if (!guard.ok) {
-    return NextResponse.json({ error: guard.error }, { status: guard.status })
+  const caller = await getServerAccessContext()
+  if (!caller) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+  if (!canPurgeApplicants(caller.access.accessLevel)) {
+    return NextResponse.json(
+      { error: 'Only Founder, Admin, Director, or HR Admin can purge applicant records.' },
+      { status: 403 }
+    )
   }
 
   try {

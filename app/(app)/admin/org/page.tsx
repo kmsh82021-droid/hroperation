@@ -5,31 +5,37 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Trash2, Plus } from "lucide-react"
 import { createDepartment, deleteDepartment, createLocation, deleteLocation } from "@/lib/actions/admin"
-import { getCurrentUser } from "@/lib/actions/auth"
 import { getSupabase2Admin } from "@/lib/supabase/admin2"
 import { parseSalaryFromText } from "@/lib/payroll"
 import DeptHeadSelect from "./dept-head-select"
 import { TeamManagerAssignments, type StaffAssignmentRow, type CareerRoleOption } from "./team-manager-assignments"
+import {
+  getDepartmentHeadMap,
+  getServerAccessContext,
+  listAllStaffAccessMap,
+} from "@/lib/rbac-server"
+import { canManageOrg, canViewTargetCompensation } from "@/lib/rbac"
+
+export const dynamic = "force-dynamic"
 
 export default async function AdminOrgPage() {
-  const _authCtx = await getCurrentUser()
-  const user = _authCtx!
-
-  const { data: rolesData } = await supabaseAdmin.from("user_roles").select("role").eq("user_id", user.id)
-  const roles = (rolesData ?? []).map((r: { role: string }) => r.role)
-  if (!roles.includes("admin") && !roles.includes("director")) redirect("/")
+  const caller = await getServerAccessContext()
+  if (!caller) redirect("/login")
+  if (!canManageOrg(caller.access.accessLevel)) redirect("/")
 
   const sb2 = getSupabase2Admin()
   const [
-    { data: departments },
+    { data: departmentsRaw },
     { data: locations },
     { data: usersData },
     { data: allRoles },
     approversRes,
     careerRolesRes,
     jobAssignmentsRes,
+    deptHeadMap,
+    staffAccess,
   ] = await Promise.all([
-    supabaseAdmin.from("departments").select("id, name, description, head_user_id").order("name"),
+    supabaseAdmin.from("departments").select("id, name, description").order("name"),
     supabaseAdmin.from("locations").select("id, name, address, city").order("name"),
     supabaseAdmin
       .from("user_profiles")
@@ -41,21 +47,31 @@ export default async function AdminOrgPage() {
       .from("user_approvers")
       .select("user_id, approver_id, priority")
       .order("priority", { ascending: true }),
+    sb2 ? sb2.from("career_roles").select("*").order("title") : Promise.resolve({ data: [], error: null }),
     sb2
-      ? sb2.from("career_roles").select("*").order("title")
+      ? sb2
+          .from("employee_job_assignments")
+          .select("user_id, employee_email, career_role_id, role_title, monthly_salary")
+          .eq("status", "active")
       : Promise.resolve({ data: [], error: null }),
-    sb2
-      ? sb2.from("employee_job_assignments").select("user_id, employee_email, career_role_id, role_title, monthly_salary").eq("status", "active")
-      : Promise.resolve({ data: [], error: null }),
+    getDepartmentHeadMap(),
+    listAllStaffAccessMap(),
   ])
 
-  const careerRoles: CareerRoleOption[] = (!careerRolesRes.error && careerRolesRes.data ? careerRolesRes.data : []).map((r: any) => ({
-    id: r.id,
-    title: r.title,
-    track: r.track || "Full-Time",
-    monthly_salary: Number(r.monthly_salary) || parseSalaryFromText(r.compensation),
-    daily_target_hours: Number(r.daily_target_hours) || 9,
+  const departments = (departmentsRaw ?? []).map((d: any) => ({
+    ...d,
+    head_user_id: deptHeadMap.get(d.id) ?? null,
   }))
+
+  const careerRoles: CareerRoleOption[] = (!careerRolesRes.error && careerRolesRes.data ? careerRolesRes.data : []).map(
+    (r: any) => ({
+      id: r.id,
+      title: r.title,
+      track: r.track || "Full-Time",
+      monthly_salary: Number(r.monthly_salary) || parseSalaryFromText(r.compensation),
+      daily_target_hours: Number(r.daily_target_hours) || 9,
+    })
+  )
 
   const jobByUserId = new Map<string, { career_role_id: string | null; role_title: string; monthly_salary: number }>()
   const jobByEmail = new Map<string, { career_role_id: string | null; role_title: string; monthly_salary: number }>()
@@ -98,6 +114,13 @@ export default async function AdminOrgPage() {
       : "employee"
     const emailLower = (u.email || "").trim().toLowerCase()
     const assignedJob = jobByUserId.get(u.id) ?? jobByEmail.get(emailLower) ?? null
+    const targetLevel = staffAccess.accessByUserId.get(u.id)?.accessLevel ?? "employee"
+    const showComp = canViewTargetCompensation({
+      actor: caller.access,
+      targetLevel,
+      isSelf: u.id === caller.userId,
+    })
+
     return {
       id: u.id,
       name: (u.display_name || u.full_name || u.email?.split("@")[0] || "Staff").trim(),
@@ -107,7 +130,7 @@ export default async function AdminOrgPage() {
       primary_role: primaryRole,
       career_role_id: assignedJob?.career_role_id ?? null,
       assigned_role_title: assignedJob?.role_title ?? null,
-      monthly_salary: assignedJob?.monthly_salary ?? null,
+      monthly_salary: showComp ? assignedJob?.monthly_salary ?? null : null,
     }
   })
 
@@ -115,18 +138,21 @@ export default async function AdminOrgPage() {
     <div className="space-y-6 p-4 md:p-6">
       <div>
         <h1 className="text-2xl font-bold text-foreground">Organisation</h1>
-        <p className="text-sm text-muted-foreground">Manage departments and office locations</p>
+        <p className="text-sm text-muted-foreground">Manage departments, heads (Cloudflare D1), and office locations</p>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Departments */}
         <Card className="rounded-2xl border-border shadow-sm">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold">Departments ({departments?.length ?? 0})</CardTitle>
+            <CardTitle className="text-base font-semibold">Departments ({departments.length})</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            {(departments ?? []).map((d: any) => (
-              <div key={d.id} className="flex items-center justify-between rounded-xl border border-border bg-muted/20 px-4 py-3">
+            {departments.map((d: any) => (
+              <div
+                key={d.id}
+                className="flex items-center justify-between rounded-xl border border-border bg-muted/20 px-4 py-3"
+              >
                 <div>
                   <p className="text-sm font-medium text-foreground">{d.name}</p>
                   {d.description && <p className="text-xs text-muted-foreground">{d.description}</p>}
@@ -134,7 +160,12 @@ export default async function AdminOrgPage() {
                 <div className="flex items-center gap-2">
                   <DeptHeadSelect deptId={d.id} currentHeadId={d.head_user_id} users={usersData || []} />
                   <form action={deleteDepartment.bind(null, d.id)}>
-                    <Button type="submit" variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-destructive">
+                    <Button
+                      type="submit"
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7 rounded-lg text-muted-foreground hover:text-destructive"
+                    >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   </form>
@@ -158,15 +189,25 @@ export default async function AdminOrgPage() {
           </CardHeader>
           <CardContent className="space-y-3">
             {(locations ?? []).map((l: any) => (
-              <div key={l.id} className="flex items-center justify-between rounded-xl border border-border bg-muted/20 px-4 py-3">
+              <div
+                key={l.id}
+                className="flex items-center justify-between rounded-xl border border-border bg-muted/20 px-4 py-3"
+              >
                 <div>
                   <p className="text-sm font-medium text-foreground">{l.name}</p>
                   {(l.address || l.city) && (
-                    <p className="text-xs text-muted-foreground">{[l.address, l.city].filter(Boolean).join(", ")}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {[l.address, l.city].filter(Boolean).join(", ")}
+                    </p>
                   )}
                 </div>
                 <form action={deleteLocation.bind(null, l.id)}>
-                  <Button type="submit" variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-destructive">
+                  <Button
+                    type="submit"
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 rounded-lg text-muted-foreground hover:text-destructive"
+                  >
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 </form>
@@ -183,12 +224,11 @@ export default async function AdminOrgPage() {
         </Card>
       </div>
 
-      {/* Team Members: Direct Manager, Department, Job Role & Access Role Assignments */}
       <TeamManagerAssignments
         initialStaff={staffRows}
-        departments={(departments ?? []).map((d: any) => ({ id: d.id, name: d.name }))}
+        departments={departments.map((d: any) => ({ id: d.id, name: d.name }))}
         careerRoles={careerRoles}
-        currentUserId={user.id}
+        currentUserId={caller.userId}
       />
     </div>
   )

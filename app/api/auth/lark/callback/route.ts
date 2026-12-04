@@ -2,6 +2,15 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { writeAuditLog } from '@/lib/audit'
+import {
+  type AccessLevel,
+  isFounderEmail,
+  resolveInitialAccessFromLark,
+} from '@/lib/rbac'
+import {
+  persistUserAccessControl,
+  readD1StaffAccess,
+} from '@/lib/rbac-server'
 
 const LARK_API_BASE = 'https://open.larksuite.com/open-apis'
 
@@ -113,40 +122,38 @@ async function fetchLarkContactDetail(userAccessToken: string, openId?: string) 
   }
 }
 
-function resolveRolesFromLark(email: string, jobTitle?: string): string[] {
-  const e = email.trim().toLowerCase()
-  const title = (jobTitle || '').trim().toLowerCase()
+/**
+ * Seeds initial RBAC access tier ONLY for brand-new or unconfigured accounts.
+ * CRITICAL SECURITY INVARIANT:
+ * - Never overwrites manually customized access levels (`hr_access_customized`).
+ * - HR titles map to `hr_admin` / `hr_executive` (`hr` DB role), NEVER `admin`.
+ */
+async function seedInitialAccessIfUnconfigured(userId: string, email: string, jobTitle?: string) {
+  const [{ data: authRes }, d1Rec] = await Promise.all([
+    supabaseAdmin.auth.admin.getUserById(userId),
+    readD1StaffAccess(userId, email),
+  ])
+  const appMeta = (authRes?.user?.app_metadata ?? {}) as Record<string, unknown>
+  const alreadyCustomized = Boolean(appMeta.hr_access_customized || d1Rec?.is_customized)
 
-  const roles = new Set<string>(['employee'])
-
-  if (
-    e === 'founder@team.zivicnexus.com' ||
-    e === 'contact@zivicnexus.com' ||
-    e === 'zivicnexus@gmail.com' ||
-    /\b(founder|co-founder|ceo|director|admin|hr head|head of hr)\b/.test(title) ||
-    e === 'hr@team.zivicnexus.com'
-  ) {
-    roles.add('admin')
-    roles.add('manager')
-  } else if (/\b(manager|lead|head|hrbp|supervisor)\b/.test(title)) {
-    roles.add('manager')
+  if (alreadyCustomized && !isFounderEmail(email)) {
+    return // Respect manually assigned portal access tier!
   }
 
-  return Array.from(roles)
-}
-
-async function syncUserRoles(userId: string, desiredRoles: string[]) {
-  const { data: currentRows } = await supabaseAdmin
-    .from('user_roles')
-    .select('role')
-    .eq('user_id', userId)
-
-  const existing = new Set((currentRows || []).map((r: { role: string }) => r.role))
-  for (const role of desiredRoles) {
-    if (!existing.has(role)) {
-      await supabaseAdmin.from('user_roles').insert({ user_id: userId, role: role as never })
-    }
+  // If Founder, ensure founder metadata is seeded; if brand-new user, seed initial tier from Lark title
+  const desiredLevel: AccessLevel = resolveInitialAccessFromLark(email, jobTitle)
+  if (appMeta.hr_access_level === desiredLevel && d1Rec?.access_level === desiredLevel) {
+    return
   }
+
+  await persistUserAccessControl({
+    targetUserId: userId,
+    targetEmail: email,
+    accessLevel: desiredLevel,
+    isCustomized: false,
+    actorId: userId,
+    actorEmail: 'lark-sso@system',
+  })
 }
 
 async function findOrCreateSupabaseUser(params: {
@@ -157,36 +164,47 @@ async function findOrCreateSupabaseUser(params: {
   phone?: string
 }) {
   const { email, fullName, avatarUrl, jobTitle, phone } = params
-  const desiredRoles = resolveRolesFromLark(email, jobTitle)
 
-  // 1. Check existing profile by email first (fast path + dynamic sync from Lark)
+  // 1. Check existing profile by email
   const { data: existingProfile } = await supabaseAdmin
     .from('user_profiles')
-    .select('id, is_active')
-    .eq('email', email)
+    .select('id, is_active, designation')
+    .ilike('email', email)
     .maybeSingle()
 
   if (existingProfile) {
     if (existingProfile.is_active === false) {
       throw new Error('Your staff account is inactive. Please contact HR.')
     }
-    await supabaseAdmin
+
+    // Update live SB1 columns only (never avatar_url or is_email_verified!)
+    await (supabaseAdmin as any)
       .from('user_profiles')
       .update({
         full_name: fullName,
         display_name: fullName,
-        ...(avatarUrl ? { avatar_url: avatarUrl } : {}),
         ...(phone ? { phone } : {}),
+        ...(jobTitle && !existingProfile.designation ? { designation: jobTitle } : {}),
       })
       .eq('id', existingProfile.id)
-    await syncUserRoles(existingProfile.id, desiredRoles)
+
+    // Store avatarUrl in auth.users.user_metadata
+    if (avatarUrl) {
+      const { data: existingAuth } = await supabaseAdmin.auth.admin.getUserById(existingProfile.id)
+      const prevMeta = (existingAuth?.user?.user_metadata ?? {}) as Record<string, unknown>
+      await supabaseAdmin.auth.admin.updateUserById(existingProfile.id, {
+        user_metadata: { ...prevMeta, avatar_url: avatarUrl, full_name: fullName },
+      })
+    }
+
+    await seedInitialAccessIfUnconfigured(existingProfile.id, email, jobTitle)
     return existingProfile.id
   }
 
-  // 2. Check existing Auth user (in case profile wasn't created yet)
+  // 2. Check existing Auth user
   const { data: usersList } = await supabaseAdmin.auth.admin.listUsers({ perPage: 1000 })
   const existingAuthUser = usersList?.users?.find(
-    (u) => u.email?.toLowerCase() === email.toLowerCase()
+    u => u.email?.toLowerCase() === email.toLowerCase()
   )
 
   let userId = existingAuthUser?.id
@@ -206,9 +224,14 @@ async function findOrCreateSupabaseUser(params: {
       throw new Error(createErr?.message || 'Failed to provision staff account')
     }
     userId = created.user.id
+  } else if (avatarUrl) {
+    const prevMeta = (existingAuthUser?.user_metadata ?? {}) as Record<string, unknown>
+    await supabaseAdmin.auth.admin.updateUserById(userId, {
+      user_metadata: { ...prevMeta, avatar_url: avatarUrl, full_name: fullName },
+    })
   }
 
-  // 3. Ensure user_profiles row exists and reflects latest Lark profile
+  // 3. Ensure user_profiles row exists strictly using live SB1 columns
   const { data: profileCheck } = await supabaseAdmin
     .from('user_profiles')
     .select('id')
@@ -216,30 +239,28 @@ async function findOrCreateSupabaseUser(params: {
     .maybeSingle()
 
   if (!profileCheck) {
-    await supabaseAdmin.from('user_profiles').insert({
+    await (supabaseAdmin as any).from('user_profiles').insert({
       id: userId,
       email,
       full_name: fullName,
       display_name: fullName,
-      avatar_url: avatarUrl ?? null,
+      designation: jobTitle ?? null,
       phone: phone ?? null,
       is_active: true,
-      is_email_verified: true,
     })
   } else {
-    await supabaseAdmin
+    await (supabaseAdmin as any)
       .from('user_profiles')
       .update({
         full_name: fullName,
         display_name: fullName,
-        ...(avatarUrl ? { avatar_url: avatarUrl } : {}),
         ...(phone ? { phone } : {}),
       })
       .eq('id', userId)
   }
 
-  // 4. Sync roles dynamically based on Lark job title / email
-  await syncUserRoles(userId, desiredRoles)
+  // 4. Seed initial RBAC access tier (only if unconfigured; never overwrites customized access)
+  await seedInitialAccessIfUnconfigured(userId, email, jobTitle)
 
   // 5. Ensure standard leave balances exist for the current year
   const currentYear = new Date().getFullYear()
@@ -250,10 +271,10 @@ async function findOrCreateSupabaseUser(params: {
     .eq('year', currentYear)
 
   if (!balances || balances.length === 0) {
-    await supabaseAdmin.from('leave_balances').insert([
-      { user_id: userId, leave_type: 'annual' as never, total: 25, year: currentYear },
-      { user_id: userId, leave_type: 'sick' as never, total: 10, year: currentYear },
-      { user_id: userId, leave_type: 'unpaid' as never, total: 365, year: currentYear },
+    await (supabaseAdmin as any).from('leave_balances').insert([
+      { user_id: userId, leave_type: 'annual', total: 25, used: 0, year: currentYear },
+      { user_id: userId, leave_type: 'sick', total: 10, used: 0, year: currentYear },
+      { user_id: userId, leave_type: 'unpaid', total: 365, used: 0, year: currentYear },
     ])
   }
 
@@ -301,7 +322,7 @@ export async function GET(request: NextRequest) {
       email
         .split('@')[0]
         .split('.')
-        .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+        .map(p => p.charAt(0).toUpperCase() + p.slice(1))
         .join(' ')
 
     const avatarUrl =
@@ -317,7 +338,6 @@ export async function GET(request: NextRequest) {
       phone: larkContact?.mobile,
     })
 
-    // Create a server-side Supabase session via one-time magiclink token_hash
     const { data: linkData, error: linkErr } = await supabaseAdmin.auth.admin.generateLink({
       type: 'magiclink',
       email,

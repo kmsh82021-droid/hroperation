@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation"
-import { getCurrentUser } from "@/lib/actions/auth"
+import { getServerAccessContext } from "@/lib/rbac-server"
+import { canViewSystemStatus } from "@/lib/rbac"
 import { getSystemStatus, GitHubWorkflowRun } from "@/lib/actions/system-status"
 import { Badge } from "@/components/ui/badge"
 import { Database, HardDrive, Users, Clock, GitBranch, Github, Server, CheckCircle2, XCircle, RefreshCcw, Activity } from "lucide-react"
@@ -107,8 +108,8 @@ function Section({ title, subtitle, icon: Icon, accent, children }: {
 }
 
 export default async function SystemStatusPage() {
-    const user = await getCurrentUser()
-    if (!user?.isAdmin && !user?.isDirector) redirect("/")
+    const caller = await getServerAccessContext()
+    if (!caller || !canViewSystemStatus(caller.access.accessLevel)) redirect("/")
 
     const status = await getSystemStatus()
 

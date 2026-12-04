@@ -1,5 +1,4 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import {
@@ -11,6 +10,12 @@ import {
   type WfhRecordInput,
 } from '@/lib/payroll'
 import { syncJobAssignmentToSupabase1 } from '@/lib/sync-job-assignment'
+import {
+  getServerAccessContext,
+  listAllStaffAccessMap,
+  resolveTargetUserAccess,
+} from '@/lib/rbac-server'
+import { canViewTargetCompensation } from '@/lib/rbac'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,9 +29,8 @@ function isMissingTableError(err: { code?: string; message?: string } | null | u
   )
 }
 
-function parseMonthParam(monthParam: string | null, istToday: string): { year: number; month: number; monthStr: string; monthStart: string; monthEnd: string } {
+function parseMonthParam(monthParam: string | null, istToday: string) {
   const [fallbackYear, fallbackMonth] = istToday.split('-').map(Number)
-
   let year = fallbackYear
   let month = fallbackMonth
 
@@ -51,13 +55,29 @@ function parseMonthParam(monthParam: string | null, istToday: string): { year: n
   }
 }
 
-export async function GET(request: NextRequest) {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+function maskPayrollSummary(summary: any) {
+  return {
+    ...summary,
+    monthlySalary: 0,
+    dailyPayRate: 0,
+    earnedAmount: 0,
+    projectedFullMonthAmount: 0,
+    deductionAmount: 0,
+    compensationMasked: true,
+  }
+}
 
-  if (!user) {
+function maskPayrollDays(days: any[]) {
+  return days.map(d => ({
+    ...d,
+    dayPayGrade: 0,
+    earnedPay: 0,
+  }))
+}
+
+export async function GET(request: NextRequest) {
+  const caller = await getServerAccessContext()
+  if (!caller) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
@@ -75,31 +95,33 @@ export async function GET(request: NextRequest) {
   const requestedUserId = searchParams.get('userId')?.trim() || null
   const mode = searchParams.get('mode')?.trim() || 'self'
 
-  const [{ data: roleRows }, { data: myApproverRows }] = await Promise.all([
-    supabaseAdmin.from('user_roles').select('role').eq('user_id', user.id),
-    supabaseAdmin.from('user_approvers').select('user_id').eq('approver_id', user.id),
-  ])
+  const { data: myApproverRows } = await supabaseAdmin
+    .from('user_approvers')
+    .select('user_id')
+    .eq('approver_id', caller.userId)
 
-  const roles = (roleRows || []).map((r: { role: string }) => String(r.role).toLowerCase())
-  const isFullAdmin =
-    roles.includes('admin') || roles.includes('director') || roles.includes('accounts')
-  const directReportIds = new Set(
-    (myApproverRows || []).map((r: { user_id: string }) => r.user_id)
+  const directReportIds = new Set((myApproverRows || []).map((r: { user_id: string }) => r.user_id))
+  const isOrgWideTeamViewer = ['founder', 'admin', 'director', 'accounts', 'hr_admin'].includes(
+    caller.access.accessLevel
   )
-  const isManager = roles.includes('manager') || directReportIds.size > 0
-  const canViewTeam = isFullAdmin || isManager
+  const isFullAdmin = ['founder', 'admin', 'director', 'accounts'].includes(caller.access.accessLevel)
+  const isManager = caller.access.accessLevel === 'manager' || directReportIds.size > 0
+  const canViewTeam = isOrgWideTeamViewer || isManager
 
-  // ── TEAM SUMMARY MODE (Admin / Director / Accounts / Manager) ──
+  // ── TEAM SUMMARY MODE ──
   if (mode === 'team') {
     if (!canViewTeam) {
-      return NextResponse.json({ error: 'Restricted to Admin, Accounts, Director & Managers.' }, { status: 403 })
+      return NextResponse.json(
+        { error: 'Restricted to Founder, Admin, Director, Accounts, HR Admin & Managers.' },
+        { status: 403 }
+      )
     }
 
-    const scopedIds = isFullAdmin ? null : Array.from(new Set([user.id, ...directReportIds]))
+    const scopedIds = isOrgWideTeamViewer ? null : Array.from(new Set([caller.userId, ...directReportIds]))
 
     let profilesQuery = supabaseAdmin
       .from('user_profiles')
-      .select('id, email, full_name, display_name, job_title, is_active')
+      .select('id, email, full_name, display_name, designation, is_active')
       .eq('is_active', true)
       .order('full_name')
     if (scopedIds) profilesQuery = profilesQuery.in('id', scopedIds)
@@ -125,19 +147,19 @@ export async function GET(request: NextRequest) {
       .lte('wfh_date', monthEnd)
     if (scopedIds) wfhQuery = wfhQuery.in('user_id', scopedIds)
 
-    const [profilesRes, assignmentsRes, attRes, leavesRes, wfhRes] = await Promise.all([
+    const [profilesRes, assignmentsRes, attRes, leavesRes, wfhRes, staffAccess] = await Promise.all([
       profilesQuery,
       sb2.from('employee_job_assignments').select('*').eq('status', 'active'),
       attQuery,
       leavesQuery,
       wfhQuery,
+      listAllStaffAccessMap(),
     ])
 
     if (assignmentsRes.error && isMissingTableError(assignmentsRes.error)) {
       return NextResponse.json({
         needsMigration: true,
-        error:
-          'employee_job_assignments table not created yet in Supabase 2 (wspinrmafrhwpgaegqni). Run supabase/migrations/20261203_supabase2_job_assignments_payroll.sql in Supabase 2 SQL Editor.',
+        error: 'employee_job_assignments table not created yet in Supabase 2.',
         month: monthStr,
         team: [],
       })
@@ -172,14 +194,24 @@ export async function GET(request: NextRequest) {
     }
 
     const profiles = (profilesRes.data || []).filter((p: any) => {
-      if (isFullAdmin) return true
-      return p.id === user.id || directReportIds.has(p.id)
+      if (isOrgWideTeamViewer) return true
+      return p.id === caller.userId || directReportIds.has(p.id)
     })
 
     const team = profiles.map((p: any) => {
       const emailKey = (p.email || '').trim().toLowerCase()
       const assignment = assignmentsByUserId.get(p.id) ?? assignmentsByEmail.get(emailKey) ?? null
-      const monthlySalary = Number(assignment?.monthly_salary) || 0
+      const targetAccess =
+        staffAccess.accessByUserId.get(p.id) ??
+        (emailKey ? staffAccess.accessByEmail.get(emailKey) : undefined)
+      const targetLevel = targetAccess?.accessLevel ?? 'employee'
+      const showComp = canViewTargetCompensation({
+        actor: caller.access,
+        targetLevel,
+        isSelf: p.id === caller.userId,
+      })
+
+      const monthlySalary = showComp ? Number(assignment?.monthly_salary) || 0 : 0
       const dailyTargetHours = Number(assignment?.daily_target_hours) || 9
       const workingDaysPerMonth = Number(assignment?.working_days_per_month) || 26
 
@@ -202,14 +234,15 @@ export async function GET(request: NextRequest) {
         userId: p.id,
         name: p.display_name || p.full_name || p.email?.split('@')[0] || 'Employee',
         email: p.email || '',
-        roleTitle: assignment?.role_title || p.job_title || null,
+        roleTitle: assignment?.role_title || p.designation || null,
         track: assignment?.track || null,
         department: assignment?.department || null,
         hasAssignment: Boolean(assignment),
         leavesPerMonth: assignment?.leaves_per_month ?? null,
         leavesPerYear: assignment?.leaves_per_year ?? null,
         leavesTotal: assignment?.leaves_total ?? null,
-        summary: payroll.summary,
+        compensationMasked: !showComp,
+        summary: showComp ? payroll.summary : maskPayrollSummary(payroll.summary),
       }
     })
 
@@ -221,30 +254,37 @@ export async function GET(request: NextRequest) {
     })
   }
 
-  // ── SINGLE EMPLOYEE MODE (Self or Admin/Manager inspecting a staff member) ──
-  const targetUserId = requestedUserId || user.id
-  if (targetUserId !== user.id) {
-    if (!isFullAdmin && !directReportIds.has(targetUserId)) {
-      return NextResponse.json(
-        { error: 'You do not have permission to view this employee payroll.' },
-        { status: 403 }
-      )
-    }
+  // ── SINGLE EMPLOYEE MODE ──
+  const targetUserId = requestedUserId || caller.userId
+  const isSelf = targetUserId === caller.userId
+  if (!isSelf && !isOrgWideTeamViewer && !directReportIds.has(targetUserId)) {
+    return NextResponse.json(
+      { error: 'You do not have permission to view this employee payroll.' },
+      { status: 403 }
+    )
   }
 
   const { data: targetProfile } = await supabaseAdmin
     .from('user_profiles')
-    .select('id, email, full_name, display_name, job_title')
+    .select('id, email, full_name, display_name, designation')
     .eq('id', targetUserId)
     .maybeSingle()
 
   const targetEmail = (
-    targetProfile?.email || (targetUserId === user.id ? user.email : '') || ''
+    targetProfile?.email || (isSelf ? caller.email : '') || ''
   )
     .trim()
     .toLowerCase()
 
-  // Resolve job assignment by user_id first, then fallback to lowercased email (auto-binding user_id!)
+  const targetResolved = isSelf
+    ? { access: caller.access }
+    : await resolveTargetUserAccess(targetUserId, targetEmail)
+  const showComp = canViewTargetCompensation({
+    actor: caller.access,
+    targetLevel: targetResolved.access.accessLevel,
+    isSelf,
+  })
+
   let assignment: any = null
   const byIdRes = await sb2
     .from('employee_job_assignments')
@@ -256,8 +296,7 @@ export async function GET(request: NextRequest) {
   if (byIdRes.error && isMissingTableError(byIdRes.error)) {
     return NextResponse.json({
       needsMigration: true,
-      error:
-        'employee_job_assignments table not created yet in Supabase 2 (wspinrmafrhwpgaegqni). Run supabase/migrations/20261203_supabase2_job_assignments_payroll.sql in Supabase 2 SQL Editor.',
+      error: 'employee_job_assignments table not created yet in Supabase 2.',
       month: monthStr,
       canViewTeam,
       assignment: null,
@@ -278,7 +317,6 @@ export async function GET(request: NextRequest) {
 
     if (byEmailRes.data) {
       assignment = byEmailRes.data
-      // Auto-bind user_id on first login / lookup after being hired from /admin/applicants!
       if (!assignment.user_id) {
         await sb2
           .from('employee_job_assignments')
@@ -327,12 +365,12 @@ export async function GET(request: NextRequest) {
       .lte('wfh_date', monthEnd),
     supabaseAdmin
       .from('leave_balances')
-      .select('leave_type, total, used, pending, carried_forward')
+      .select('leave_type, total, used')
       .eq('user_id', targetUserId)
       .eq('year', year),
   ])
 
-  const monthlySalary = Number(assignment?.monthly_salary) || 0
+  const monthlySalary = showComp ? Number(assignment?.monthly_salary) || 0 : 0
   const dailyTargetHours = Number(assignment?.daily_target_hours) || 9
   const workingDaysPerMonth = Number(assignment?.working_days_per_month) || 26
 
@@ -355,10 +393,21 @@ export async function GET(request: NextRequest) {
     .filter((l: any) => String(l.leave_type).toLowerCase() !== 'unpaid')
     .reduce((sum: number, l: any) => sum + (Number(l.days_count) || 0), 0)
 
+  const safeAssignment = assignment
+    ? showComp
+      ? assignment
+      : {
+          ...assignment,
+          monthly_salary: null,
+          compensation_label: 'Restricted (Hours & Leave Terms Only)',
+        }
+    : null
+
   return NextResponse.json({
     month: monthStr,
     canViewTeam,
     isFullAdmin,
+    compensationMasked: !showComp,
     employee: {
       userId: targetUserId,
       name:
@@ -367,12 +416,12 @@ export async function GET(request: NextRequest) {
         targetEmail.split('@')[0] ||
         'Employee',
       email: targetEmail,
-      jobTitle: assignment?.role_title || targetProfile?.job_title || null,
+      jobTitle: assignment?.role_title || (targetProfile as any)?.designation || null,
     },
-    assignment,
-    leaveBalances: balancesRes.data || [],
+    assignment: safeAssignment,
+    leaveBalances: (balancesRes.data || []).map((b: any) => ({ ...b, pending: 0, carried_forward: 0 })),
     approvedPaidLeaveUsedThisYear,
-    summary: payroll.summary,
-    days: payroll.days,
+    summary: showComp ? payroll.summary : maskPayrollSummary(payroll.summary),
+    days: showComp ? payroll.days : maskPayrollDays(payroll.days),
   })
 }

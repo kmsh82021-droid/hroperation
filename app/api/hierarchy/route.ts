@@ -1,16 +1,34 @@
-import { NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { NextResponse, type NextRequest } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getLarkTenantAccessToken, isLarkConfigured } from '@/lib/lark'
+import {
+  getDepartmentHeadMap,
+  getServerAccessContext,
+  listAllStaffAccessMap,
+} from '@/lib/rbac-server'
+import {
+  ACCESS_TIER_DEFINITIONS,
+  type AccessLevel,
+  canManageOrg,
+  isPrivilegedDirectoryViewer,
+  resolveInitialAccessFromLark,
+} from '@/lib/rbac'
 
 export const dynamic = 'force-dynamic'
 
 export interface OrgPerson {
   id: string
+  portalUserId: string | null
+  larkOpenId: string | null
   name: string
   email: string
   title: string
   roles: string[]
+  accessLevel: AccessLevel
+  accessLabel: string
+  accessBadgeClass: string
+  isPortalRegistered: boolean
+  isActive: boolean
   avatarUrl: string | null
   departmentId: string | null
   departmentName: string | null
@@ -31,14 +49,30 @@ export interface OrgDepartmentNode {
 
 const LARK_API_BASE = 'https://open.larksuite.com/open-apis'
 
-async function tryFetchLarkHierarchy(): Promise<{
-  ok: true
-  rootName: string
-  leaders: OrgPerson[]
-  departments: OrgDepartmentNode[]
-  unassigned: OrgPerson[]
-  totalPeople: number
-} | { ok: false; note: string }> {
+interface LarkRawUser {
+  open_id: string
+  name: string
+  email: string
+  title: string
+  avatarUrl: string | null
+  departmentId: string | null
+  leaderOpenId: string | null
+}
+
+async function tryFetchLarkData(): Promise<
+  | {
+      ok: true
+      departments: Array<{
+        open_department_id: string
+        name: string
+        parent_department_id?: string
+        leader_user_id?: string
+      }>
+      users: LarkRawUser[]
+      usersByDept: Map<string, string[]>
+    }
+  | { ok: false; note: string }
+> {
   if (!isLarkConfigured()) {
     return { ok: false, note: 'Lark app credentials are not configured.' }
   }
@@ -47,7 +81,6 @@ async function tryFetchLarkHierarchy(): Promise<{
     const token = await getLarkTenantAccessToken()
     const headers = { Authorization: `Bearer ${token}` }
 
-    // 1. Fetch all departments under root ("0")
     const deptRes = await fetch(
       `${LARK_API_BASE}/contact/v3/departments/0/children?fetch_child=true&department_id_type=open_department_id&user_id_type=open_id&page_size=50`,
       { headers, cache: 'no-store' }
@@ -61,7 +94,6 @@ async function tryFetchLarkHierarchy(): Promise<{
           name: string
           parent_department_id?: string
           leader_user_id?: string
-          member_count?: number
         }>
       }
     }
@@ -69,19 +101,17 @@ async function tryFetchLarkHierarchy(): Promise<{
     if (!deptRes.ok || deptJson.code !== 0) {
       return {
         ok: false,
-        note: `Lark live org sync waiting for permission (code ${deptJson.code}). Enable "contact:contact.base:readonly" in Lark Developer Console & publish a new version to auto-sync directly from Lark.`,
+        note: `Lark live org sync waiting for permission (code ${deptJson.code}). Enable "contact:contact.base:readonly" & "contact:department.organize:readonly" in Lark Developer Console and publish a version to mirror Lark departments automatically.`,
       }
     }
 
     const rawDepts = deptJson.data?.items ?? []
-
-    // 2. Fetch users in root ("0") + each department
     const deptIdsToQuery = ['0', ...rawDepts.map(d => d.open_department_id)]
-    const peopleById = new Map<string, OrgPerson>()
+    const peopleByOpenId = new Map<string, LarkRawUser>()
     const usersByDept = new Map<string, string[]>()
 
     await Promise.all(
-      deptIdsToQuery.map(async (deptId) => {
+      deptIdsToQuery.map(async deptId => {
         const uRes = await fetch(
           `${LARK_API_BASE}/contact/v3/users/find_by_department?department_id=${encodeURIComponent(deptId)}&department_id_type=open_department_id&user_id_type=open_id&page_size=50`,
           { headers, cache: 'no-store' }
@@ -97,7 +127,6 @@ async function tryFetchLarkHierarchy(): Promise<{
               enterprise_email?: string
               job_title?: string
               leader_user_id?: string
-              department_ids?: string[]
               avatar?: { avatar_240?: string; avatar_72?: string; avatar_origin?: string }
             }>
           }
@@ -107,26 +136,17 @@ async function tryFetchLarkHierarchy(): Promise<{
         const memberIds: string[] = []
         for (const u of uJson.data?.items ?? []) {
           memberIds.push(u.open_id)
-          if (!peopleById.has(u.open_id)) {
-            const title = (u.job_title || '').trim()
+          if (!peopleByOpenId.has(u.open_id)) {
             const email = (u.enterprise_email || u.email || '').trim().toLowerCase()
             const name = (u.name || u.en_name || email.split('@')[0] || 'Team Member').trim()
-            const isExec =
-              deptId === '0' ||
-              /\b(founder|co-founder|ceo|director|cto|coo)\b/i.test(title) ||
-              email.startsWith('founder@')
-            peopleById.set(u.open_id, {
-              id: u.open_id,
+            peopleByOpenId.set(u.open_id, {
+              open_id: u.open_id,
               name,
               email,
-              title: title || (isExec ? 'Founder / Executive' : 'Team Member'),
-              roles: isExec ? ['admin'] : ['employee'],
+              title: (u.job_title || '').trim(),
               avatarUrl: u.avatar?.avatar_240 || u.avatar?.avatar_72 || u.avatar?.avatar_origin || null,
               departmentId: deptId === '0' ? null : deptId,
-              departmentName: null,
-              managerId: u.leader_user_id || null,
-              isDepartmentHead: false,
-              isLeadership: isExec,
+              leaderOpenId: u.leader_user_id || null,
             })
           }
         }
@@ -134,32 +154,182 @@ async function tryFetchLarkHierarchy(): Promise<{
       })
     )
 
-    // 3. Build department nodes
+    return {
+      ok: true,
+      departments: rawDepts,
+      users: Array.from(peopleByOpenId.values()),
+      usersByDept,
+    }
+  } catch (err: any) {
+    return {
+      ok: false,
+      note: err?.message || 'Lark API unavailable; showing live HR Portal database.',
+    }
+  }
+}
+
+export async function GET(request: NextRequest) {
+  const caller = await getServerAccessContext()
+  if (!caller) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+
+  const canSeeInactive = isPrivilegedDirectoryViewer(caller.access.accessLevel)
+  const statusParam = new URL(request.url).searchParams.get('status')?.trim().toLowerCase() || (canSeeInactive ? 'all' : 'active')
+  const effectiveStatus = canSeeInactive ? statusParam : 'active'
+  const isAdmin = canManageOrg(caller.access.accessLevel)
+
+  // Always load live Portal DB users + departments + D1 department heads + RBAC access map
+  const [deptsRes, profilesRes, approversRes, deptHeadMap, staffAccess, larkResult] = await Promise.all([
+    supabaseAdmin.from('departments').select('id, name, description').order('name'),
+    supabaseAdmin
+      .from('user_profiles')
+      .select('id, email, full_name, display_name, department_id, designation, is_active')
+      .order('full_name'),
+    supabaseAdmin
+      .from('user_approvers')
+      .select('user_id, approver_id, priority')
+      .order('priority', { ascending: true }),
+    getDepartmentHeadMap(),
+    listAllStaffAccessMap(),
+    tryFetchLarkData(),
+  ])
+
+  const managerByUser = new Map<string, string>()
+  for (const a of approversRes.data ?? []) {
+    if (!managerByUser.has(a.user_id)) {
+      managerByUser.set(a.user_id, a.approver_id)
+    }
+  }
+
+  const deptNameById = new Map<string, string>()
+  for (const d of deptsRes.data ?? []) {
+    deptNameById.set(d.id, d.name)
+  }
+  const deptHeadIds = new Set<string>(deptHeadMap.values())
+
+  // Build canonical Portal people map indexed by userId AND lowercase email
+  const portalById = new Map<string, OrgPerson>()
+  const portalByEmail = new Map<string, OrgPerson>()
+
+  let activeCount = 0
+  let inactiveCount = 0
+
+  for (const p of (profilesRes.data ?? []) as any[]) {
+    const isActive = Boolean(p.is_active)
+    if (isActive) activeCount++
+    else inactiveCount++
+
+    const email = (p.email || '').trim().toLowerCase()
+    const resolved =
+      staffAccess.accessByUserId.get(p.id) ??
+      (email ? staffAccess.accessByEmail.get(email) : undefined)
+    const accessLevel: AccessLevel = resolved?.accessLevel ?? 'employee'
+    const tier = ACCESS_TIER_DEFINITIONS[accessLevel]
+    const roles = resolved?.dbRoles ?? ['employee']
+    const isLeadership = ['founder', 'admin', 'director'].includes(accessLevel)
+    const displayName = (p.display_name || p.full_name || email.split('@')[0] || 'Team Member').trim()
+
+    const person: OrgPerson = {
+      id: p.id,
+      portalUserId: p.id,
+      larkOpenId: null,
+      name: displayName,
+      email,
+      title: (p.designation || '').trim() || tier.label,
+      roles,
+      accessLevel,
+      accessLabel: tier.shortLabel,
+      accessBadgeClass: tier.badgeClass,
+      isPortalRegistered: true,
+      isActive,
+      avatarUrl: staffAccess.avatarByUserId.get(p.id) ?? null,
+      departmentId: p.department_id || null,
+      departmentName: p.department_id ? deptNameById.get(p.department_id) ?? null : null,
+      managerId: managerByUser.get(p.id) ?? null,
+      isDepartmentHead: deptHeadIds.has(p.id),
+      isLeadership,
+    }
+
+    portalById.set(p.id, person)
+    if (email) portalByEmail.set(email, person)
+  }
+
+  const passesStatusFilter = (p: OrgPerson) => {
+    if (effectiveStatus === 'active') return p.isActive
+    if (effectiveStatus === 'inactive') return !p.isActive
+    return true // 'all'
+  }
+
+  // Merge Lark org tree + Portal users by lowercase email when Lark API succeeds
+  if (larkResult.ok && (larkResult.users.length > 0 || larkResult.departments.length > 0)) {
+    const mergedByKey = new Map<string, OrgPerson>()
+    const openIdToKey = new Map<string, string>()
+
+    for (const lu of larkResult.users) {
+      const email = lu.email
+      const portalMatch = email ? portalByEmail.get(email) : undefined
+      const key = portalMatch ? portalMatch.id : `lark:${lu.open_id}`
+      openIdToKey.set(lu.open_id, key)
+
+      if (portalMatch) {
+        mergedByKey.set(key, {
+          ...portalMatch,
+          larkOpenId: lu.open_id,
+          avatarUrl: portalMatch.avatarUrl || lu.avatarUrl,
+          title: portalMatch.title || lu.title || portalMatch.accessLabel,
+        })
+      } else {
+        const initLevel = resolveInitialAccessFromLark(email, lu.title)
+        const tier = ACCESS_TIER_DEFINITIONS[initLevel]
+        mergedByKey.set(key, {
+          id: lu.open_id,
+          portalUserId: null,
+          larkOpenId: lu.open_id,
+          name: lu.name,
+          email,
+          title: lu.title || tier.label,
+          roles: tier.dbRoles,
+          accessLevel: initLevel,
+          accessLabel: tier.shortLabel,
+          accessBadgeClass: tier.badgeClass,
+          isPortalRegistered: false,
+          isActive: true,
+          avatarUrl: lu.avatarUrl,
+          departmentId: lu.departmentId,
+          departmentName: null,
+          managerId: lu.leaderOpenId ? openIdToKey.get(lu.leaderOpenId) ?? lu.leaderOpenId : null,
+          isDepartmentHead: false,
+          isLeadership: ['founder', 'admin', 'director'].includes(initLevel),
+        })
+      }
+    }
+
+    // Include any Portal users NOT present in Lark (e.g. Shraddha or non-Lark accounts)
+    for (const p of portalById.values()) {
+      if (!mergedByKey.has(p.id)) {
+        mergedByKey.set(p.id, p)
+      }
+    }
+
     const deptNodeMap = new Map<string, OrgDepartmentNode>()
-    for (const d of rawDepts) {
-      const memberIds = usersByDept.get(d.open_department_id) ?? []
+    for (const d of larkResult.departments) {
+      const openIds = larkResult.usersByDept.get(d.open_department_id) ?? []
       let head: OrgPerson | null = null
       const members: OrgPerson[] = []
 
-      for (const uid of memberIds) {
-        const p = peopleById.get(uid)
-        if (!p) continue
-        const personCopy: OrgPerson = {
+      for (const oid of openIds) {
+        const key = openIdToKey.get(oid)
+        const p = key ? mergedByKey.get(key) : undefined
+        if (!p || !passesStatusFilter(p)) continue
+        const copy: OrgPerson = {
           ...p,
           departmentId: d.open_department_id,
           departmentName: d.name,
-          isDepartmentHead: d.leader_user_id === uid,
+          isDepartmentHead: d.leader_user_id === oid,
         }
-        if (d.leader_user_id === uid) {
-          head = personCopy
-        } else {
-          members.push(personCopy)
-        }
-      }
-
-      if (!head && d.leader_user_id && peopleById.has(d.leader_user_id)) {
-        const p = peopleById.get(d.leader_user_id)!
-        head = { ...p, departmentId: d.open_department_id, departmentName: d.name, isDepartmentHead: true }
+        if (d.leader_user_id === oid) head = copy
+        else members.push(copy)
       }
 
       deptNodeMap.set(d.open_department_id, {
@@ -173,7 +343,6 @@ async function tryFetchLarkHierarchy(): Promise<{
       })
     }
 
-    // Nest sub-departments
     const topDepartments: OrgDepartmentNode[] = []
     for (const node of deptNodeMap.values()) {
       if (node.parentId && deptNodeMap.has(node.parentId)) {
@@ -183,186 +352,78 @@ async function tryFetchLarkHierarchy(): Promise<{
       }
     }
 
-    const rootMemberIds = new Set(usersByDept.get('0') ?? [])
-    const assignedToAnyDept = new Set<string>()
+    const assignedKeys = new Set<string>()
     for (const d of deptNodeMap.values()) {
-      if (d.head) assignedToAnyDept.add(d.head.id)
-      for (const m of d.members) assignedToAnyDept.add(m.id)
+      if (d.head) assignedKeys.add(d.head.portalUserId ?? `lark:${d.head.larkOpenId}`)
+      for (const m of d.members) assignedKeys.add(m.portalUserId ?? `lark:${m.larkOpenId}`)
     }
 
     const leaders: OrgPerson[] = []
     const unassigned: OrgPerson[] = []
-    for (const p of peopleById.values()) {
-      if (p.isLeadership || rootMemberIds.has(p.id)) {
-        leaders.push(p)
-      } else if (!assignedToAnyDept.has(p.id)) {
-        unassigned.push(p)
-      }
+    for (const [key, p] of mergedByKey.entries()) {
+      if (!passesStatusFilter(p)) continue
+      if (p.isLeadership) leaders.push(p)
+      else if (!assignedKeys.has(key)) unassigned.push(p)
     }
 
-    return {
-      ok: true,
+    return NextResponse.json({
+      source: 'lark_merged',
       rootName: 'Zivic Nexus',
+      isAdmin,
+      canSeeInactive,
+      statusFilter: effectiveStatus,
       leaders,
       departments: topDepartments,
       unassigned,
-      totalPeople: peopleById.size,
-    }
-  } catch (err: any) {
-    return {
-      ok: false,
-      note: err?.message || 'Lark API unavailable; using HR Portal database.',
-    }
-  }
-}
-
-export async function GET() {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
-
-  const { data: myRoles } = await supabaseAdmin
-    .from('user_roles')
-    .select('role')
-    .eq('user_id', user.id)
-  const isAdmin = (myRoles ?? []).some((r: { role: string }) =>
-    ['admin', 'director'].includes(r.role)
-  )
-
-  // 1. Try live Lark Organization Tree first
-  const larkResult = await tryFetchLarkHierarchy()
-  if (larkResult.ok && (larkResult.totalPeople > 0 || larkResult.departments.length > 0)) {
-    return NextResponse.json({
-      source: 'lark',
-      rootName: larkResult.rootName,
-      isAdmin,
-      leaders: larkResult.leaders,
-      departments: larkResult.departments,
-      unassigned: larkResult.unassigned,
       stats: {
-        totalPeople: larkResult.totalPeople,
-        totalDepartments: larkResult.departments.length,
-        totalLeaders: larkResult.leaders.length,
+        totalPeople: leaders.length + unassigned.length + assignedKeys.size,
+        activeCount,
+        inactiveCount,
+        totalDepartments: topDepartments.length,
+        totalLeaders: leaders.length,
       },
       larkSyncNote: null,
     })
   }
 
-  // 2. Fallback: Dynamic live tree from HR Portal Supabase 1
-  const [deptsRes, profilesRes, rolesRes, approversRes] = await Promise.all([
-    supabaseAdmin
-      .from('departments')
-      .select('id, name, description, head_user_id')
-      .order('name'),
-    supabaseAdmin
-      .from('user_profiles')
-      .select('id, email, full_name, display_name, department_id, avatar_url, is_active')
-      .eq('is_active', true)
-      .order('full_name'),
-    supabaseAdmin.from('user_roles').select('user_id, role'),
-    supabaseAdmin
-      .from('user_approvers')
-      .select('user_id, approver_id, priority')
-      .order('priority', { ascending: true }),
-  ])
+  // Fallback (and primary live mode when Lark dept scopes are pending): Portal DB + D1 department heads
+  const visiblePeople = Array.from(portalById.values()).filter(passesStatusFilter)
+  const visibleById = new Map<string, OrgPerson>(visiblePeople.map(p => [p.id, p]))
 
-  const rolesByUser = new Map<string, string[]>()
-  for (const r of rolesRes.data ?? []) {
-    const list = rolesByUser.get(r.user_id) ?? []
-    list.push(r.role)
-    rolesByUser.set(r.user_id, list)
-  }
-
-  const managerByUser = new Map<string, string>()
-  if (!approversRes.error && approversRes.data) {
-    for (const a of approversRes.data) {
-      if (!managerByUser.has(a.user_id)) {
-        managerByUser.set(a.user_id, a.approver_id)
-      }
-    }
-  }
-
-  const deptNameById = new Map<string, string>()
-  const deptHeadIds = new Set<string>()
-  for (const d of deptsRes.data ?? []) {
-    deptNameById.set(d.id, d.name)
-    if (d.head_user_id) deptHeadIds.add(d.head_user_id)
-  }
-
-  const peopleById = new Map<string, OrgPerson>()
-  for (const p of profilesRes.data ?? []) {
-    const roles = rolesByUser.get(p.id) ?? ['employee']
-    const isLeadership = roles.includes('admin') || roles.includes('director')
-    const displayName =
-      (p.display_name || p.full_name || p.email?.split('@')[0] || 'Team Member').trim()
-    const roleTitle = roles.includes('admin')
-      ? displayName.toLowerCase() === 'founder'
-        ? 'Founder & Admin'
-        : 'Admin / Leadership'
-      : roles.includes('director')
-      ? 'Director'
-      : roles.includes('manager')
-      ? 'Manager / Lead'
-      : 'Team Member'
-
-    peopleById.set(p.id, {
-      id: p.id,
-      name: displayName,
-      email: p.email || '',
-      title: roleTitle,
-      roles,
-      avatarUrl: p.avatar_url || null,
-      departmentId: p.department_id || null,
-      departmentName: p.department_id ? deptNameById.get(p.department_id) ?? null : null,
-      managerId: managerByUser.get(p.id) ?? null,
-      isDepartmentHead: deptHeadIds.has(p.id),
-      isLeadership,
-    })
-  }
-
-  // Build top-level leadership (Admins / Directors)
   const leaders: OrgPerson[] = []
   const leaderIds = new Set<string>()
-  for (const person of peopleById.values()) {
-    if (person.isLeadership) {
+  for (const person of visiblePeople) {
+    if (person.isLeadership && person.isActive) {
       leaders.push(person)
       leaderIds.add(person.id)
     }
   }
-  // Sort Founder first
   leaders.sort((a, b) => {
-    const aFounder = a.name.toLowerCase().includes('founder') || a.email.startsWith('founder@') ? 0 : 1
-    const bFounder = b.name.toLowerCase().includes('founder') || b.email.startsWith('founder@') ? 0 : 1
-    return aFounder - bFounder || a.name.localeCompare(b.name)
+    const aRank = ACCESS_TIER_DEFINITIONS[a.accessLevel].rank
+    const bRank = ACCESS_TIER_DEFINITIONS[b.accessLevel].rank
+    return bRank - aRank || a.name.localeCompare(b.name)
   })
 
-  // Build department branches
   const assignedIds = new Set<string>(leaderIds)
   const departments: OrgDepartmentNode[] = (deptsRes.data ?? []).map((d: any) => {
+    const headUserId = deptHeadMap.get(d.id) ?? null
     let head: OrgPerson | null = null
-    if (d.head_user_id && peopleById.has(d.head_user_id)) {
-      head = { ...peopleById.get(d.head_user_id)!, isDepartmentHead: true, departmentName: d.name }
+    if (headUserId && visibleById.has(headUserId)) {
+      head = { ...visibleById.get(headUserId)!, isDepartmentHead: true, departmentName: d.name }
       assignedIds.add(head.id)
     }
 
     const members: OrgPerson[] = []
-    for (const person of peopleById.values()) {
+    for (const person of visiblePeople) {
       if (person.departmentId === d.id && person.id !== head?.id) {
-        // Don't duplicate top-level Founder inside a department unless they're explicitly the head
         if (leaderIds.has(person.id)) continue
         members.push(person)
         assignedIds.add(person.id)
       }
     }
 
-    // If no explicit head_user_id, promote a manager in that department if present
     if (!head) {
-      const mgrIdx = members.findIndex(m => m.roles.includes('manager'))
+      const mgrIdx = members.findIndex(m => m.accessLevel === 'manager' || m.roles.includes('manager'))
       if (mgrIdx >= 0) {
         head = { ...members[mgrIdx], isDepartmentHead: true }
         members.splice(mgrIdx, 1)
@@ -381,7 +442,7 @@ export async function GET() {
   })
 
   const unassigned: OrgPerson[] = []
-  for (const person of peopleById.values()) {
+  for (const person of visiblePeople) {
     if (!assignedIds.has(person.id)) {
       unassigned.push(person)
     }
@@ -391,11 +452,15 @@ export async function GET() {
     source: 'supabase',
     rootName: 'Zivic Nexus',
     isAdmin,
+    canSeeInactive,
+    statusFilter: effectiveStatus,
     leaders,
     departments,
     unassigned,
     stats: {
-      totalPeople: peopleById.size,
+      totalPeople: visiblePeople.length,
+      activeCount,
+      inactiveCount,
       totalDepartments: departments.length,
       totalLeaders: leaders.length,
     },

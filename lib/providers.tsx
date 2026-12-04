@@ -1,9 +1,7 @@
 "use client"
 
 // ============================================================
-// Real Supabase Auth Provider
-// Replaces the old mock AuthProvider and RoleProvider.
-// Wraps the app and exposes session + user profile + roles.
+// Real Supabase Auth Provider with Canonical RBAC Context
 // ============================================================
 
 import React, { createContext, useContext, useEffect, useState } from "react"
@@ -12,6 +10,7 @@ import { createClient } from "@/lib/supabase/client"
 import { getMyProfileAndRoles } from "@/lib/actions/auth"
 import type { User, Session } from "@supabase/supabase-js"
 import type { UserRole } from "@/types/database"
+import { type AccessLevel, type GranularPermission, hasPermission } from "@/lib/rbac"
 
 interface UserProfile {
   id: string
@@ -31,10 +30,18 @@ interface AuthContextType {
   session: Session | null
   profile: UserProfile | null
   roles: UserRole[]
+  accessLevel: AccessLevel
+  permissions: GranularPermission[]
+  isFounder: boolean
   isAdmin: boolean
   isDirector: boolean
+  isHrAdmin: boolean
+  isHrExecutive: boolean
   isAccounts: boolean
+  isItAdmin: boolean
   isReception: boolean
+  isManager: boolean
+  can: (perm: GranularPermission) => boolean
   loading: boolean
   refreshProfile: () => Promise<void>
 }
@@ -44,10 +51,18 @@ const AuthContext = createContext<AuthContextType>({
   session: null,
   profile: null,
   roles: [],
+  accessLevel: "employee",
+  permissions: [],
+  isFounder: false,
   isAdmin: false,
   isDirector: false,
+  isHrAdmin: false,
+  isHrExecutive: false,
   isAccounts: false,
+  isItAdmin: false,
   isReception: false,
+  isManager: false,
+  can: () => false,
   loading: true,
   refreshProfile: async () => {},
 })
@@ -59,67 +74,88 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [roles, setRoles] = useState<UserRole[]>([])
+  const [accessLevel, setAccessLevel] = useState<AccessLevel>("employee")
+  const [permissions, setPermissions] = useState<GranularPermission[]>([])
+  const [isFounder, setIsFounder] = useState(false)
   const [loading, setLoading] = useState(true)
 
-  const loadProfile = async (userId: string) => {
+  const loadProfile = async () => {
     try {
-      const { profile: profileData, roles: rolesData } = await getMyProfileAndRoles(userId)
-      if (profileData) setProfile(profileData as UserProfile)
-      if (rolesData) setRoles((rolesData as { role: UserRole }[]).map(r => r.role))
+      const res = await getMyProfileAndRoles()
+      if (res.profile) setProfile(res.profile as UserProfile)
+      if (res.roles) setRoles((res.roles as { role: UserRole }[]).map(r => r.role))
+      if (res.accessLevel) setAccessLevel(res.accessLevel as AccessLevel)
+      if (res.permissions) setPermissions(res.permissions as GranularPermission[])
+      setIsFounder(Boolean(res.isFounder))
     } catch (e) {
       console.error("Failed to load profile:", e)
     }
   }
 
   useEffect(() => {
-    // Re-evaluate session when pathname changes (e.g. redirected after server action login)
     supabase.auth.getUser().then(({ data: { user: currentUser } }) => {
       setUser(currentUser)
       if (currentUser) {
         supabase.auth.getSession().then(({ data: { session } }) => setSession(session))
-        // Only load if profile missing or user changed
         if (!profile || profile.id !== currentUser.id) {
-          loadProfile(currentUser.id).finally(() => setLoading(false))
+          loadProfile().finally(() => setLoading(false))
         } else {
           setLoading(false)
         }
       } else {
         setProfile(null)
         setRoles([])
+        setAccessLevel("employee")
+        setPermissions([])
+        setIsFounder(false)
         setLoading(false)
       }
     })
 
-    // Listen for auth changes (logout, token refresh)
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (_event, session) => {
         setSession(session)
         setUser(session?.user ?? null)
         if (session?.user) {
-          loadProfile(session.user.id)
+          loadProfile()
         } else {
           setProfile(null)
           setRoles([])
+          setAccessLevel("employee")
+          setPermissions([])
+          setIsFounder(false)
         }
       }
     )
 
     return () => subscription.unsubscribe()
-  }, [pathname]) // Trigger auth check whenever navigation occurs
+  }, [pathname])
 
   return (
-    <AuthContext.Provider value={{
-      user,
-      session,
-      profile,
-      roles,
-      isAdmin: roles.includes("admin"),
-      isDirector: roles.includes("director"),
-      isAccounts: roles.includes("accounts"),
-      isReception: roles.includes("reception"),
-      loading,
-      refreshProfile: async () => { if (user) await loadProfile(user.id) },
-    }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        session,
+        profile,
+        roles,
+        accessLevel,
+        permissions,
+        isFounder,
+        isAdmin: isFounder || accessLevel === "admin" || roles.includes("admin"),
+        isDirector: accessLevel === "director" || roles.includes("director"),
+        isHrAdmin: accessLevel === "hr_admin",
+        isHrExecutive: accessLevel === "hr_executive",
+        isAccounts: accessLevel === "accounts" || roles.includes("accounts"),
+        isItAdmin: accessLevel === "it_admin",
+        isReception: accessLevel === "reception" || roles.includes("reception"),
+        isManager: accessLevel === "manager" || roles.includes("manager"),
+        can: (perm: GranularPermission) => hasPermission({ accessLevel, permissions }, perm),
+        loading,
+        refreshProfile: async () => {
+          if (user) await loadProfile()
+        },
+      }}
+    >
       {children}
     </AuthContext.Provider>
   )
@@ -129,8 +165,6 @@ export function useAuth() {
   return useContext(AuthContext)
 }
 
-// ── Convenience hook ──────────────────────────────────────────
-// Returns display name: prefer display_name, fallback to full_name, fallback to email prefix
 export function useDisplayName(): string {
   const { profile, user } = useAuth()
   if (profile?.display_name) return profile.display_name

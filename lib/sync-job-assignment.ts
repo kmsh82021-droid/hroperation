@@ -12,9 +12,9 @@ export interface SyncableJobTerms {
 }
 
 /**
- * Syncs an employee's assigned job title and annual leave entitlement into
- * Supabase 1 (`user_profiles.job_title` and `leave_balances`).
- * Safe to call both at hiring/assignment time and during auto-bind on first login.
+ * Syncs an employee's assigned job title (`designation`) and annual leave entitlement into
+ * Supabase 1 (`user_profiles.designation` and `leave_balances`).
+ * Strictly uses live SB1 columns (`designation`, `total`, `used`, `year`, `leave_type`).
  */
 export async function syncJobAssignmentToSupabase1(
   userId: string,
@@ -25,9 +25,9 @@ export async function syncJobAssignmentToSupabase1(
 
   if (terms.role_title) {
     try {
-      const { error } = await supabaseAdmin
+      const { error } = await (supabaseAdmin as any)
         .from('user_profiles')
-        .update({ job_title: terms.role_title })
+        .update({ designation: terms.role_title })
         .eq('id', userId)
       if (!error) syncedJobTitle = true
     } catch {
@@ -39,11 +39,11 @@ export async function syncJobAssignmentToSupabase1(
 
   const categoryPairs: Array<{ dbType: 'personal' | 'annual' | 'sick'; val: number | null }> = [
     {
-      dbType: 'personal', // Casual Leaves
+      dbType: 'personal',
       val: terms.casual_leaves != null && Number.isFinite(Number(terms.casual_leaves)) ? Number(terms.casual_leaves) : null,
     },
     {
-      dbType: 'annual', // Holiday Leaves
+      dbType: 'annual',
       val:
         terms.holiday_leaves != null && Number.isFinite(Number(terms.holiday_leaves))
           ? Number(terms.holiday_leaves)
@@ -54,7 +54,7 @@ export async function syncJobAssignmentToSupabase1(
           : null,
     },
     {
-      dbType: 'sick', // Medical Leaves
+      dbType: 'sick',
       val: terms.medical_leaves != null && Number.isFinite(Number(terms.medical_leaves)) ? Number(terms.medical_leaves) : null,
     },
   ]
@@ -77,14 +77,12 @@ export async function syncJobAssignmentToSupabase1(
           .eq('id', existingBal.id)
         if (!error) syncedLeaveAllowance = true
       } else {
-        const { error } = await supabaseAdmin.from('leave_balances').insert({
+        const { error } = await (supabaseAdmin as any).from('leave_balances').insert({
           user_id: userId,
           leave_type: item.dbType as any,
           year: istYear,
           total: item.val,
           used: 0,
-          pending: 0,
-          carried_forward: 0,
         })
         if (!error) syncedLeaveAllowance = true
       }

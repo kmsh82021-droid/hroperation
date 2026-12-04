@@ -15,7 +15,7 @@ export type Json =
 
 // ── Enum Types ───────────────────────────────────────────────
 
-export type UserRole = 'employee' | 'admin' | 'director' | 'accounts' | 'reception'
+export type UserRole = 'employee' | 'admin' | 'director' | 'accounts' | 'reception' | 'manager' | 'hr'
 
 export type AttendanceStatus =
     | 'present' | 'absent' | 'late' | 'wfh' | 'half_day' | 'holiday' | 'weekend'
@@ -78,6 +78,7 @@ export type AuditAction =
     | 'expense_submitted' | 'expense_approved' | 'expense_rejected' | 'expense_paid'
     | 'purchase_request_submitted' | 'purchase_request_approved' | 'purchase_request_rejected'
     | 'sso_login' | 'leave_accrued' | 'gdpr_export'
+    | 'user_deleted' | 'access_updated' | 'kyc_verified_purged' | 'face_id_reset'
 
 export type ExpenseStatus = 'draft' | 'submitted' | 'approved' | 'rejected' | 'paid'
 export type PrStatus = 'submitted' | 'approved' | 'rejected' | 'ordered' | 'cancelled'
@@ -155,6 +156,8 @@ export interface Database {
                     full_name: string
                     display_name: string | null
                     job_title: string | null
+                    designation: string | null
+                    joining_date: string | null
                     department_id: string | null
                     location_id: string | null
                     desk_extension: string | null
@@ -174,6 +177,8 @@ export interface Database {
                     full_name: string
                     display_name?: string | null
                     job_title?: string | null
+                    designation?: string | null
+                    joining_date?: string | null
                     department_id?: string | null
                     location_id?: string | null
                     desk_extension?: string | null
@@ -190,6 +195,8 @@ export interface Database {
                     full_name?: string
                     display_name?: string | null
                     job_title?: string | null
+                    designation?: string | null
+                    joining_date?: string | null
                     department_id?: string | null
                     location_id?: string | null
                     desk_extension?: string | null

@@ -1,63 +1,70 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
-import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getLarkTenantAccessToken } from '@/lib/lark'
 import { sendEmail } from '@/lib/email'
 import { createOfferInD1, listOffersFromD1 } from '@/lib/offers-d1'
 import { buildOfferRef, generateOfferLetterPdf, getOfferExpiryIso } from '@/lib/offer-letter-pdf'
 import { getIstDateString } from '@/lib/payroll'
+import { getServerAccessContext } from '@/lib/rbac-server'
+import {
+  canOverrideOfferSalary,
+  canReadCareerRoles,
+  canSendOffers,
+  hasPermission,
+} from '@/lib/rbac'
 
 export const dynamic = 'force-dynamic'
 
 const LARK_API_BASE = 'https://open.larksuite.com/open-apis'
 const BASE_TOKEN = process.env.LARK_HIRING_BASE_TOKEN?.trim() || 'UPjZbxNA3asuOasy0AgjChX6pbf'
 const TABLE_ID = process.env.LARK_HIRING_TABLE_ID?.trim() || 'tblHU7E2Zrft5keP'
-const ALLOWED_ROLES = new Set(['admin', 'director', 'manager'])
-
-async function requireHrOrAdmin() {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (!user) return { ok: false as const, status: 401, error: 'Unauthorized' }
-
-  const [{ data: roleRows }, { data: profile }] = await Promise.all([
-    supabaseAdmin.from('user_roles').select('role').eq('user_id', user.id),
-    supabaseAdmin
-      .from('user_profiles')
-      .select('display_name, full_name')
-      .eq('id', user.id)
-      .maybeSingle(),
-  ])
-
-  const allowed = (roleRows ?? []).some((r: { role: string }) =>
-    ALLOWED_ROLES.has(String(r.role).toLowerCase())
-  )
-  if (!allowed) return { ok: false as const, status: 403, error: 'Restricted to Founder & HR admins.' }
-
-  return {
-    ok: true as const,
-    user,
-    senderName: profile?.display_name || profile?.full_name || 'Founder',
-  }
-}
 
 export async function GET() {
-  const guard = await requireHrOrAdmin()
-  if (!guard.ok) return NextResponse.json({ error: guard.error }, { status: guard.status })
+  const caller = await getServerAccessContext()
+  if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!canReadCareerRoles(caller.access.accessLevel)) {
+    return NextResponse.json(
+      { error: 'Restricted to Founder, Admin, Director, HR Admin & HR Executive.' },
+      { status: 403 }
+    )
+  }
 
   try {
     const offers = await listOffersFromD1()
-    return NextResponse.json({ offers })
+    const canSeeSalary =
+      ['founder', 'admin', 'director', 'hr_admin', 'accounts'].includes(caller.access.accessLevel) ||
+      hasPermission(caller.access, 'view_compensation')
+
+    const maskedOffers = canSeeSalary
+      ? offers
+      : offers.map(o => ({
+          ...o,
+          monthly_salary: 0,
+          compensation_label: 'Restricted',
+        }))
+
+    return NextResponse.json({
+      offers: maskedOffers,
+      canSendOffers: canSendOffers(caller.access),
+      canOverrideSalary: canOverrideOfferSalary(caller.access),
+    })
   } catch (err: any) {
-    return NextResponse.json({ error: err?.message || 'Failed to load offer logs from Cloudflare D1' }, { status: 500 })
+    return NextResponse.json(
+      { error: err?.message || 'Failed to load offer logs from Cloudflare D1' },
+      { status: 500 }
+    )
   }
 }
 
 export async function POST(request: NextRequest) {
-  const guard = await requireHrOrAdmin()
-  if (!guard.ok) return NextResponse.json({ error: guard.error }, { status: guard.status })
+  const caller = await getServerAccessContext()
+  if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!canSendOffers(caller.access)) {
+    return NextResponse.json(
+      { error: 'Your access level does not permit sending official offer letters.' },
+      { status: 403 }
+    )
+  }
 
   const sb2 = getSupabase2Admin()
   if (!sb2) return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
@@ -84,7 +91,6 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  // Fetch the exact job role created in /company (including its exact Terms & Conditions)
   const { data: role, error: roleErr } = await sb2
     .from('career_roles')
     .select('*')
@@ -100,10 +106,16 @@ export async function POST(request: NextRequest) {
       ? body.joined_date
       : getIstDateString()
 
+  // SECURITY INVARIANT: Ignore body.monthly_salary override unless caller is Founder or has `override_offer_salary`
+  const allowSalaryOverride = canOverrideOfferSalary(caller.access)
   const finalMonthlySalary =
-    body.monthly_salary != null && Number.isFinite(Number(body.monthly_salary)) && Number(body.monthly_salary) >= 0
+    allowSalaryOverride &&
+    body.monthly_salary != null &&
+    Number.isFinite(Number(body.monthly_salary)) &&
+    Number(body.monthly_salary) >= 0
       ? Number(body.monthly_salary)
       : Number(role.monthly_salary) || 0
+
   const finalDailyHours =
     body.daily_target_hours != null && Number(body.daily_target_hours) > 0
       ? Number(body.daily_target_hours)
@@ -150,11 +162,10 @@ export async function POST(request: NextRequest) {
     leave_clauses: role.leave_clauses || '',
     terms_conditions: role.terms_conditions || '',
     joined_date: joinedDate,
-    sent_by_name: guard.senderName,
+    sent_by_name: caller.displayName,
     valid_days: validDays,
   })
 
-  // Build public offer acceptance & PDF download links
   const origin = new URL(request.url).origin
   const acceptUrl = `${origin}/offer/${offer.token}`
   const pdfUrl = `${origin}/api/offers/${offer.token}/pdf?download=1`
@@ -166,7 +177,6 @@ export async function POST(request: NextRequest) {
     timeZone: 'Asia/Kolkata',
   })
 
-  // Generate enterprise 8-9 page Offer Cum Appointment Letter PDF attachment
   let pdfAttachments: { filename: string; content: Buffer }[] | undefined
   try {
     const pdfBuffer = await generateOfferLetterPdf(offer)
@@ -184,13 +194,10 @@ export async function POST(request: NextRequest) {
     console.error('[Offers] PDF attachment generation failed (sending HTML email fallback):', pdfErr)
   }
 
-  // Send Official Offer Letter Email (with attached multi-page PDF) via Lark Mail SMTP
   const totalLeaves = offer.casual_leaves + offer.holiday_leaves + offer.medical_leaves
   const mandatoryReplyDeclaration =
     'I accept this offer in my full consciousness and agree to all terms, conditions, and company compliances.'
-  const mailtoSubject = encodeURIComponent(
-    `Offer Acceptance — ${offer.role_title} (${offerRef})`
-  )
+  const mailtoSubject = encodeURIComponent(`Offer Acceptance — ${offer.role_title} (${offerRef})`)
   const mailtoBody = encodeURIComponent(
     `Dear Zivic Nexus Team,\n\n${mandatoryReplyDeclaration}\n\nCandidate Name: ${candidateName}\nRole: ${offer.role_title}\nOffer Reference: ${offerRef}\nJoining Date: ${offer.joined_date}\n\nRegards,\n${candidateName}`
   )
@@ -231,15 +238,6 @@ export async function POST(request: NextRequest) {
           <div><strong>Tentative Joining Date:</strong> ${offer.joined_date}</div>
         </div>
 
-        <p style="font-size:13.5px;line-height:1.65;color:#1e293b;">
-          <strong>To confirm your acceptance and ensure a smooth joining process, BOTH steps below are mandatory before ${expiryDateDisplay}:</strong>
-        </p>
-        <ol style="font-size:13px;line-height:1.7;color:#334155;padding-left:20px;margin:8px 0 16px;">
-          <li><strong>Digital Portal Acceptance:</strong> Review your attached 9-page Offer Cum Appointment Letter PDF (including <strong>Annexure I</strong> and <strong>Annexure II</strong>) and click the button below to sign digitally on the Zivic Nexus Offer Portal.</li>
-          <li><strong>Mandatory Email Revert to contact@zivicnexus.com:</strong> Reply / send an official confirmation email from your registered email address to <a href="mailto:contact@zivicnexus.com" style="color:#ea580c;font-weight:bold;">contact@zivicnexus.com</a> before <strong>${expiryDateDisplay}</strong> containing the exact statement below.</li>
-          <li><strong>Staff Portal Pre-Boarding:</strong> Log in at <strong>zivicnexus.com/company</strong> to complete Face ID, work location setup, and upload your 6 verification documents (10th, 12th, Graduation/College ID, Aadhaar, PAN, and Character Certificate).</li>
-        </ol>
-
         <div style="background:#f8fafc;border:2px solid #0f172a;border-radius:12px;padding:15px 16px;margin:16px 0;font-size:13px;line-height:1.65;color:#0f172a;">
           <div style="font-size:11px;font-weight:bold;letter-spacing:0.8px;color:#ea580c;text-transform:uppercase;margin-bottom:6px;">
             Mandatory Email Confirmation Required (Before ${expiryDateDisplay})
@@ -253,10 +251,6 @@ export async function POST(request: NextRequest) {
               Send Mandatory Acceptance Email to contact@zivicnexus.com →
             </a>
           </div>
-        </div>
-
-        <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:12px 14px;margin:16px 0;font-size:12.5px;line-height:1.6;color:#991b1b;">
-          <strong>Important Validity Notice:</strong> This Offer Cum Appointment Letter shall automatically stand withdrawn if we do not receive both your digital portal acceptance and your mandatory acceptance email to <strong>contact@zivicnexus.com</strong> within <strong>${validDays} calendar days</strong> from issue (on or before <strong>${expiryDateDisplay}</strong>). Your joining is subject to timely acceptance and verification of your pre-boarding documents.
         </div>
 
         <div style="text-align:center;margin:24px 0;">
@@ -273,14 +267,12 @@ export async function POST(request: NextRequest) {
         <div style="border-top:1px solid #e2e8f0;padding-top:14px;font-size:12.5px;line-height:1.6;color:#475569;">
           For any clarification, please feel free to reach out:<br/>
           <strong style="color:#0f172a;">Kumar Shaswat</strong> — Founder &amp; Proprietor, Zivic Nexus<br/>
-          <a href="mailto:founder@team.zivicnexus.com" style="color:#ea580c;">founder@team.zivicnexus.com</a> · <a href="mailto:contact@zivicnexus.com" style="color:#ea580c;">contact@zivicnexus.com</a><br/>
-          <em style="color:#64748b;">With warmth and ambition, from Zivic Nexus</em>
+          <a href="mailto:founder@team.zivicnexus.com" style="color:#ea580c;">founder@team.zivicnexus.com</a> · <a href="mailto:contact@zivicnexus.com" style="color:#ea580c;">contact@zivicnexus.com</a>
         </div>
       </div>
     `,
   })
 
-  // Best-effort update in Lark Base
   if (body.lark_record_id) {
     try {
       const larkToken = await getLarkTenantAccessToken()
@@ -310,6 +302,7 @@ export async function POST(request: NextRequest) {
     success: true,
     offer,
     acceptUrl,
+    salaryOverrideApplied: allowSalaryOverride && body.monthly_salary != null,
     emailSent: emailRes.success,
     emailError: emailRes.error || null,
   })

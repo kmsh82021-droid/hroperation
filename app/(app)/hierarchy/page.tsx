@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useMemo } from "react"
+import { useEffect, useState, useMemo, useCallback } from "react"
 import Link from "next/link"
 import {
   Building2,
@@ -16,14 +16,24 @@ import {
   Database,
   Network,
   UserCircle2,
+  Shield,
+  SlidersHorizontal,
 } from "lucide-react"
+import { UserInspectorDrawer, type InspectorTarget } from "@/components/users/user-inspector-drawer"
 
 interface OrgPerson {
   id: string
+  portalUserId: string | null
+  larkOpenId: string | null
   name: string
   email: string
   title: string
   roles: string[]
+  accessLevel: string
+  accessLabel: string
+  accessBadgeClass: string
+  isPortalRegistered: boolean
+  isActive: boolean
   avatarUrl: string | null
   departmentId: string | null
   departmentName: string | null
@@ -43,14 +53,18 @@ interface OrgDepartmentNode {
 }
 
 interface HierarchyPayload {
-  source: "lark" | "supabase"
+  source: "lark" | "lark_merged" | "supabase"
   rootName: string
   isAdmin: boolean
+  canSeeInactive: boolean
+  statusFilter: "all" | "active" | "inactive"
   leaders: OrgPerson[]
   departments: OrgDepartmentNode[]
   unassigned: OrgPerson[]
   stats: {
     totalPeople: number
+    activeCount: number
+    inactiveCount: number
     totalDepartments: number
     totalLeaders: number
   }
@@ -58,20 +72,17 @@ interface HierarchyPayload {
 }
 
 function Avatar({ person, size = "md" }: { person: OrgPerson; size?: "sm" | "md" | "lg" }) {
-  const initials = person.name
-    .split(/\s+/)
-    .map(w => w[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join("")
-    .toUpperCase() || "?"
+  const initials =
+    person.name
+      .split(/\s+/)
+      .map(w => w[0])
+      .filter(Boolean)
+      .slice(0, 2)
+      .join("")
+      .toUpperCase() || "?"
 
   const dims =
-    size === "lg"
-      ? "h-12 w-12 text-base"
-      : size === "sm"
-      ? "h-8 w-8 text-xs"
-      : "h-10 w-10 text-sm"
+    size === "lg" ? "h-12 w-12 text-base" : size === "sm" ? "h-8 w-8 text-xs" : "h-10 w-10 text-sm"
 
   if (person.avatarUrl) {
     return (
@@ -98,35 +109,67 @@ function Avatar({ person, size = "md" }: { person: OrgPerson; size?: "sm" | "md"
   )
 }
 
-function PersonRow({ person, compact = false }: { person: OrgPerson; compact?: boolean }) {
+function PersonRow({
+  person,
+  compact = false,
+  onSelect,
+}: {
+  person: OrgPerson
+  compact?: boolean
+  onSelect: (p: OrgPerson) => void
+}) {
   return (
-    <div
-      className={`flex items-center gap-3 rounded-xl border border-border/60 bg-background/60 ${
+    <button
+      type="button"
+      onClick={() => onSelect(person)}
+      className={`w-full text-left flex items-center gap-3 rounded-xl border bg-background/70 ${
         compact ? "px-3 py-2" : "px-3.5 py-2.5"
-      } hover:border-primary/40 transition-colors`}
+      } ${
+        !person.isActive
+          ? "border-amber-500/40 opacity-85"
+          : "border-border/60 hover:border-primary/50"
+      } hover:bg-muted/40 transition-all cursor-pointer group`}
     >
       <Avatar person={person} size={compact ? "sm" : "md"} />
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="font-medium text-sm text-foreground truncate">{person.name}</span>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="font-semibold text-sm text-foreground truncate group-hover:text-primary transition-colors">
+            {person.name}
+          </span>
+          {person.accessLabel && (
+            <span
+              className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${person.accessBadgeClass}`}
+            >
+              <Shield className="h-2.5 w-2.5" />
+              {person.accessLabel}
+            </span>
+          )}
           {person.isDepartmentHead && (
             <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-400 border border-indigo-500/30">
               <Crown className="h-2.5 w-2.5" /> Head
             </span>
           )}
+          {!person.isActive && (
+            <span className="inline-flex items-center rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-500 border border-amber-500/35">
+              Pending / Inactive
+            </span>
+          )}
+          {!person.isPortalRegistered && (
+            <span className="inline-flex items-center rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-400 border border-sky-500/30">
+              Lark Only
+            </span>
+          )}
         </div>
         <p className="text-xs text-muted-foreground truncate">{person.title}</p>
         {person.email && (
-          <a
-            href={`mailto:${person.email}`}
-            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground/80 hover:text-primary truncate max-w-full mt-0.5"
-          >
+          <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground/80 truncate max-w-full mt-0.5">
             <Mail className="h-3 w-3 shrink-0" />
             <span className="truncate">{person.email}</span>
-          </a>
+          </div>
         )}
       </div>
-    </div>
+      <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground/50 group-hover:text-primary shrink-0 transition-colors" />
+    </button>
   )
 }
 
@@ -134,10 +177,12 @@ function DepartmentBranch({
   dept,
   searchQuery,
   depth = 0,
+  onSelectPerson,
 }: {
   dept: OrgDepartmentNode
   searchQuery: string
   depth?: number
+  onSelectPerson: (p: OrgPerson) => void
 }) {
   const [expanded, setExpanded] = useState(true)
 
@@ -146,13 +191,13 @@ function DepartmentBranch({
     !q ||
     p.name.toLowerCase().includes(q) ||
     p.email.toLowerCase().includes(q) ||
-    p.title.toLowerCase().includes(q)
+    p.title.toLowerCase().includes(q) ||
+    p.accessLabel.toLowerCase().includes(q)
 
   const deptNameMatches = !q || dept.name.toLowerCase().includes(q)
   const filteredHead = dept.head && (deptNameMatches || matchesPerson(dept.head)) ? dept.head : null
   const filteredMembers = deptNameMatches ? dept.members : dept.members.filter(matchesPerson)
 
-  // Group direct reports under their manager within the same department if managerId matches
   const memberIds = new Set(dept.members.map(m => m.id))
   const topMembers = filteredMembers.filter(m => !m.managerId || !memberIds.has(m.managerId))
   const reportsByManager = new Map<string, OrgPerson[]>()
@@ -179,7 +224,6 @@ function DepartmentBranch({
   return (
     <div className={`flex flex-col ${depth > 0 ? "mt-3 pl-4 border-l-2 border-border/60" : ""}`}>
       <div className="rounded-2xl border border-border/80 bg-card/90 shadow-sm overflow-hidden">
-        {/* Department Header */}
         <button
           type="button"
           onClick={() => setExpanded(e => !e)}
@@ -208,7 +252,6 @@ function DepartmentBranch({
           </div>
         </button>
 
-        {/* Department Body */}
         {expanded && (
           <div className="p-4 space-y-3">
             {filteredHead && (
@@ -216,7 +259,7 @@ function DepartmentBranch({
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400 mb-1.5">
                   Department Head
                 </p>
-                <PersonRow person={filteredHead} />
+                <PersonRow person={filteredHead} onSelect={onSelectPerson} />
               </div>
             )}
 
@@ -235,11 +278,11 @@ function DepartmentBranch({
                     const directs = reportsByManager.get(member.id) ?? []
                     return (
                       <div key={member.id} className="space-y-1.5">
-                        <PersonRow person={member} compact />
+                        <PersonRow person={member} compact onSelect={onSelectPerson} />
                         {directs.length > 0 && (
                           <div className="pl-6 border-l-2 border-border/60 ml-4 space-y-1.5">
                             {directs.map(rep => (
-                              <PersonRow key={rep.id} person={rep} compact />
+                              <PersonRow key={rep.id} person={rep} compact onSelect={onSelectPerson} />
                             ))}
                           </div>
                         )}
@@ -259,7 +302,13 @@ function DepartmentBranch({
             {dept.subDepartments.length > 0 && (
               <div className="pt-1 space-y-2">
                 {dept.subDepartments.map(sub => (
-                  <DepartmentBranch key={sub.id} dept={sub} searchQuery={searchQuery} depth={depth + 1} />
+                  <DepartmentBranch
+                    key={sub.id}
+                    dept={sub}
+                    searchQuery={searchQuery}
+                    depth={depth + 1}
+                    onSelectPerson={onSelectPerson}
+                  />
                 ))}
               </div>
             )}
@@ -275,12 +324,14 @@ export default function HierarchyPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState("")
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all")
+  const [inspectTarget, setInspectTarget] = useState<InspectorTarget | null>(null)
 
-  async function loadHierarchy() {
+  const loadHierarchy = useCallback(async (status: "all" | "active" | "inactive" = statusFilter) => {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch("/api/hierarchy", { cache: "no-store" })
+      const res = await fetch(`/api/hierarchy?status=${status}`, { cache: "no-store" })
       if (!res.ok) throw new Error("Failed to load organization hierarchy")
       const json = (await res.json()) as HierarchyPayload
       setData(json)
@@ -289,11 +340,19 @@ export default function HierarchyPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [statusFilter])
 
   useEffect(() => {
-    loadHierarchy()
-  }, [])
+    loadHierarchy(statusFilter)
+  }, [statusFilter, loadHierarchy])
+
+  const openPerson = (p: OrgPerson) => {
+    setInspectTarget({
+      userId: p.portalUserId,
+      email: p.email,
+      name: p.name,
+    })
+  }
 
   const filteredLeaders = useMemo(() => {
     if (!data) return []
@@ -303,7 +362,8 @@ export default function HierarchyPage() {
       l =>
         l.name.toLowerCase().includes(q) ||
         l.email.toLowerCase().includes(q) ||
-        l.title.toLowerCase().includes(q)
+        l.title.toLowerCase().includes(q) ||
+        l.accessLabel.toLowerCase().includes(q)
     )
   }, [data, search])
 
@@ -315,7 +375,8 @@ export default function HierarchyPage() {
       u =>
         u.name.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
-        u.title.toLowerCase().includes(q)
+        u.title.toLowerCase().includes(q) ||
+        u.accessLabel.toLowerCase().includes(q)
     )
   }, [data, search])
 
@@ -332,14 +393,14 @@ export default function HierarchyPage() {
             {data && (
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium border ${
-                  data.source === "lark"
+                  data.source === "lark" || data.source === "lark_merged"
                     ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
                     : "bg-blue-500/15 text-blue-400 border-blue-500/30"
                 }`}
               >
-                {data.source === "lark" ? (
+                {data.source === "lark" || data.source === "lark_merged" ? (
                   <>
-                    <Sparkles className="h-3 w-3" /> Live Lark Sync
+                    <Sparkles className="h-3 w-3" /> Lark + Portal Synced
                   </>
                 ) : (
                   <>
@@ -350,7 +411,7 @@ export default function HierarchyPage() {
             )}
           </div>
           <p className="text-sm text-muted-foreground mt-1">
-            Live company structure, departments, heads, and reporting lines across Zivic Nexus.
+            Click any person in the org chart to expand their full card, inspect details, and assign portal access levels.
           </p>
         </div>
 
@@ -366,7 +427,7 @@ export default function HierarchyPage() {
           )}
           <button
             type="button"
-            onClick={loadHierarchy}
+            onClick={() => loadHierarchy(statusFilter)}
             disabled={loading}
             className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60 transition-colors"
           >
@@ -376,11 +437,11 @@ export default function HierarchyPage() {
         </div>
       </div>
 
-      {/* Stats + Search Bar */}
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-        <div className="flex items-center gap-3 flex-wrap">
+      {/* Stats + Filter Pills + Search */}
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 flex-wrap">
           <div className="rounded-xl border border-border bg-card px-3.5 py-2 text-xs">
-            <span className="text-muted-foreground">Team Size: </span>
+            <span className="text-muted-foreground">Showing: </span>
             <span className="font-semibold text-foreground">{data?.stats.totalPeople ?? "—"}</span>
           </div>
           <div className="rounded-xl border border-border bg-card px-3.5 py-2 text-xs">
@@ -391,15 +452,40 @@ export default function HierarchyPage() {
             <span className="text-muted-foreground">Leadership: </span>
             <span className="font-semibold text-foreground">{data?.stats.totalLeaders ?? "—"}</span>
           </div>
+
+          {data?.canSeeInactive && (
+            <div className="flex items-center gap-1.5 ml-1">
+              {(
+                [
+                  { id: "all" as const, label: `All Staff (${(data.stats.activeCount ?? 0) + (data.stats.inactiveCount ?? 0)})` },
+                  { id: "active" as const, label: `Active (${data.stats.activeCount ?? 0})` },
+                  { id: "inactive" as const, label: `Pending / Inactive (${data.stats.inactiveCount ?? 0})` },
+                ] as const
+              ).map(pill => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setStatusFilter(pill.id)}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold border transition-colors ${
+                    statusFilter === pill.id
+                      ? "bg-primary text-primary-foreground border-primary"
+                      : "bg-card text-muted-foreground border-border hover:text-foreground"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        <div className="relative w-full md:w-72">
+        <div className="relative w-full lg:w-72">
           <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Search name, role, or department..."
+            placeholder="Search name, access tier, or dept..."
             className="w-full rounded-xl border border-border bg-card pl-9 pr-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
           />
         </div>
@@ -411,17 +497,11 @@ export default function HierarchyPage() {
           <Sparkles className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
           <div>
             <span className="font-semibold text-amber-300">Auto-Sync with Lark Available: </span>
-            Currently showing live departments &amp; staff from your HR Portal database. To mirror your
-            Lark Organization tree automatically, enable{" "}
-            <code className="px-1.5 py-0.5 rounded bg-black/30 text-amber-200">
-              contact:contact.base:readonly
-            </code>{" "}
-            in Lark Developer Console and publish a new version.
+            {data.larkSyncNote}
           </div>
         </div>
       )}
 
-      {/* Loading / Error */}
       {loading && !data && (
         <div className="rounded-2xl border border-border bg-card p-12 text-center text-sm text-muted-foreground">
           Loading live organization hierarchy...
@@ -447,21 +527,31 @@ export default function HierarchyPage() {
             {filteredLeaders.length > 0 ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full justify-center">
                 {filteredLeaders.map(leader => (
-                  <div
+                  <button
                     key={leader.id}
-                    className="flex items-center gap-3.5 rounded-2xl border-2 border-orange-500/35 bg-card p-4 shadow-md"
+                    type="button"
+                    onClick={() => openPerson(leader)}
+                    className="text-left flex items-center gap-3.5 rounded-2xl border-2 border-orange-500/35 bg-card p-4 shadow-md hover:border-orange-500 hover:shadow-lg transition-all cursor-pointer group"
                   >
                     <Avatar person={leader} size="lg" />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <h2 className="font-bold text-base text-foreground truncate">{leader.name}</h2>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="font-bold text-base text-foreground truncate group-hover:text-primary">
+                          {leader.name}
+                        </h2>
+                        <span
+                          className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${leader.accessBadgeClass}`}
+                        >
+                          {leader.accessLabel}
+                        </span>
                       </div>
                       <p className="text-xs font-medium text-orange-400 truncate">{leader.title}</p>
                       {leader.email && (
                         <p className="text-xs text-muted-foreground truncate mt-0.5">{leader.email}</p>
                       )}
                     </div>
-                  </div>
+                    <SlidersHorizontal className="h-4 w-4 text-muted-foreground/50 group-hover:text-primary shrink-0" />
+                  </button>
                 ))}
               </div>
             ) : (
@@ -471,7 +561,7 @@ export default function HierarchyPage() {
             )}
           </div>
 
-          {/* Vertical Connector Line from Leadership to Departments */}
+          {/* Vertical Connector Line */}
           {data.departments.length > 0 && (
             <div className="flex flex-col items-center w-full my-1">
               <div className="h-7 w-0.5 bg-border" />
@@ -484,7 +574,12 @@ export default function HierarchyPage() {
           {data.departments.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 w-full mt-2">
               {data.departments.map(dept => (
-                <DepartmentBranch key={dept.id} dept={dept} searchQuery={search} />
+                <DepartmentBranch
+                  key={dept.id}
+                  dept={dept}
+                  searchQuery={search}
+                  onSelectPerson={openPerson}
+                />
               ))}
             </div>
           ) : (
@@ -492,7 +587,7 @@ export default function HierarchyPage() {
               <Building2 className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
               <h3 className="font-semibold text-sm">No Departments Created Yet</h3>
               <p className="text-xs text-muted-foreground mt-1">
-                Create departments (e.g., Human Resources, Engineering, Sales) and assign a Department Head to see your full company tree here.
+                Create departments (e.g., Human Resources, Engineering, Sales) and assign a Department Head to organize your company tree.
               </p>
               {data.isAdmin && (
                 <Link
@@ -505,7 +600,7 @@ export default function HierarchyPage() {
             </div>
           )}
 
-          {/* Unassigned Members */}
+          {/* Unassigned / Pending Members */}
           {filteredUnassigned.length > 0 && (
             <div className="w-full mt-8 rounded-2xl border border-border/70 bg-card/70 p-5">
               <div className="flex items-center justify-between gap-2 mb-3">
@@ -515,21 +610,26 @@ export default function HierarchyPage() {
                     General Team / Unassigned Department ({filteredUnassigned.length})
                   </h3>
                 </div>
-                {data.isAdmin && (
-                  <Link href="/directory" className="text-xs text-primary hover:underline">
-                    View Directory →
-                  </Link>
-                )}
+                <Link href="/directory" className="text-xs text-primary hover:underline">
+                  View Directory →
+                </Link>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {filteredUnassigned.map(person => (
-                  <PersonRow key={person.id} person={person} compact />
+                  <PersonRow key={person.id} person={person} compact onSelect={openPerson} />
                 ))}
               </div>
             </div>
           )}
         </div>
       )}
+
+      {/* Expandable User Inspector & Access Control Drawer */}
+      <UserInspectorDrawer
+        target={inspectTarget}
+        onClose={() => setInspectTarget(null)}
+        onUpdated={() => loadHierarchy(statusFilter)}
+      />
     </div>
   )
 }

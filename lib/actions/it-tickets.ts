@@ -1,8 +1,8 @@
 'use server'
 
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
-import { getCurrentUser } from '@/lib/actions/auth'
+import { getServerAccessContext } from '@/lib/rbac-server'
+import { canManageItTickets } from '@/lib/rbac'
 import { revalidatePath } from 'next/cache'
 import {
   sendITTicketSubmittedEmail,
@@ -38,7 +38,7 @@ export interface ITTicketComment {
   body: string
   is_internal: boolean
   created_at: string
-  user_profile?: { full_name: string; display_name: string | null; avatar_url: string | null }
+  user_profile?: { full_name: string; display_name: string | null; avatar_url?: string | null }
 }
 
 export interface ITTicketAttachment {
@@ -53,22 +53,20 @@ export interface ITTicketAttachment {
   created_at: string
 }
 
-// ── Get admin user for IT notifications ──────────────────────
-
 async function getAdminEmail(): Promise<{ email: string; name: string } | null> {
   const { data } = await (supabaseAdmin as any)
     .from('user_roles')
     .select('user_id')
     .eq('role', 'admin')
     .limit(1)
-    .single()
+    .maybeSingle()
   if (!data) return null
 
   const { data: profile } = await (supabaseAdmin as any)
     .from('user_profiles')
     .select('email, full_name, display_name')
     .eq('id', data.user_id)
-    .single()
+    .maybeSingle()
 
   if (!profile?.email) return null
   return {
@@ -77,11 +75,13 @@ async function getAdminEmail(): Promise<{ email: string; name: string } | null> 
   }
 }
 
-// ── Fetch tickets (staff: own; admin: all) ────────────────────
+// ── Fetch tickets (SECURITY: server-side RBAC, never trusts client showAll) ──
 
-export async function getITTickets(showAll = false): Promise<ITTicket[]> {
-  const user = await getCurrentUser()
-  if (!user) return []
+export async function getITTickets(requestAll = false): Promise<ITTicket[]> {
+  const ctx = await getServerAccessContext()
+  if (!ctx) return []
+
+  const allowAll = requestAll && canManageItTickets(ctx.access.accessLevel)
 
   let query = (supabaseAdmin as any)
     .from('it_tickets')
@@ -93,8 +93,8 @@ export async function getITTickets(showAll = false): Promise<ITTicket[]> {
     .is('deleted_at', null)
     .order('created_at', { ascending: false })
 
-  if (!showAll) {
-    query = query.eq('user_id', user.id)
+  if (!allowAll) {
+    query = query.eq('user_id', ctx.userId)
   }
 
   const { data, error } = await query
@@ -103,8 +103,9 @@ export async function getITTickets(showAll = false): Promise<ITTicket[]> {
     return []
   }
 
-  // Get comment + attachment counts
   const ids: string[] = (data ?? []).map((t: any) => t.id)
+  if (ids.length === 0) return []
+
   const [{ data: commentCounts }, { data: attachCounts }] = await Promise.all([
     (supabaseAdmin as any)
       .from('it_ticket_comments')
@@ -128,9 +129,12 @@ export async function getITTickets(showAll = false): Promise<ITTicket[]> {
   }))
 }
 
-// ── Fetch single ticket ───────────────────────────────────────
+// ── Fetch single ticket (only owner or IT Admin / Admin / Founder) ──
 
 export async function getITTicket(id: string): Promise<ITTicket | null> {
+  const ctx = await getServerAccessContext()
+  if (!ctx) return null
+
   const { data, error } = await (supabaseAdmin as any)
     .from('it_tickets')
     .select(`
@@ -140,25 +144,33 @@ export async function getITTicket(id: string): Promise<ITTicket | null> {
     `)
     .eq('id', id)
     .is('deleted_at', null)
-    .single()
+    .maybeSingle()
 
-  if (error) {
-    console.error('[it-tickets] getITTicket error:', error.message)
+  if (error || !data) return null
+  if (data.user_id !== ctx.userId && !canManageItTickets(ctx.access.accessLevel)) {
     return null
   }
   return data
 }
 
-// ── Fetch comments for a ticket ───────────────────────────────
+// ── Fetch comments (SECURITY: never trusts client isAdmin boolean) ──
 
-export async function getITTicketComments(ticketId: string, isAdmin = false): Promise<ITTicketComment[]> {
+export async function getITTicketComments(ticketId: string, _ignoredIsAdmin = false): Promise<ITTicketComment[]> {
+  const ctx = await getServerAccessContext()
+  if (!ctx) return []
+
+  const ticket = await getITTicket(ticketId)
+  if (!ticket) return []
+
+  const isItManager = canManageItTickets(ctx.access.accessLevel)
+
   let query = (supabaseAdmin as any)
     .from('it_ticket_comments')
-    .select(`*, user_profile:user_profiles!it_ticket_comments_user_id_fkey(full_name, display_name, avatar_url)`)
+    .select(`*, user_profile:user_profiles!it_ticket_comments_user_id_fkey(full_name, display_name)`)
     .eq('ticket_id', ticketId)
     .order('created_at', { ascending: true })
 
-  if (!isAdmin) {
+  if (!isItManager) {
     query = query.eq('is_internal', false)
   }
 
@@ -169,6 +181,9 @@ export async function getITTicketComments(ticketId: string, isAdmin = false): Pr
 // ── Fetch attachments for a ticket ────────────────────────────
 
 export async function getITTicketAttachments(ticketId: string): Promise<ITTicketAttachment[]> {
+  const ticket = await getITTicket(ticketId)
+  if (!ticket) return []
+
   const { data } = await (supabaseAdmin as any)
     .from('it_ticket_attachments')
     .select('*')
@@ -185,13 +200,13 @@ export async function submitITTicket(formData: {
   category: string
   priority: string
 }): Promise<{ success: boolean; error?: string; id?: string }> {
-  const user = await getCurrentUser()
-  if (!user) return { success: false, error: 'Not authenticated' }
+  const ctx = await getServerAccessContext()
+  if (!ctx) return { success: false, error: 'Not authenticated' }
 
   const { data: ticket, error } = await (supabaseAdmin as any)
     .from('it_tickets')
     .insert({
-      user_id: user.id,
+      user_id: ctx.userId,
       title: formData.title.trim(),
       description: formData.description.trim(),
       category: formData.category,
@@ -205,21 +220,13 @@ export async function submitITTicket(formData: {
     return { success: false, error: 'Failed to submit ticket. Please try again.' }
   }
 
-  // Get user profile for email
-  const { data: profile } = await (supabaseAdmin as any)
-    .from('user_profiles')
-    .select('full_name, display_name, email')
-    .eq('id', user.id)
-    .single()
-
   const admin = await getAdminEmail()
-  if (admin && profile?.email) {
-    const name = profile.display_name || profile.full_name || 'Staff'
+  if (admin && ctx.email) {
     await sendITTicketSubmittedEmail({
       adminEmail: admin.email,
       adminName: admin.name,
-      submitterName: name,
-      submitterEmail: profile.email,
+      submitterName: ctx.displayName,
+      submitterEmail: ctx.email,
       ticketNumber: ticket.ticket_number,
       title: ticket.title,
       category: ticket.category,
@@ -237,39 +244,33 @@ export async function submitITTicket(formData: {
 export async function addITTicketComment(
   ticketId: string,
   body: string,
-  isInternal = false
+  requestedInternal = false
 ): Promise<{ success: boolean; error?: string }> {
-  const user = await getCurrentUser()
-  if (!user) return { success: false, error: 'Not authenticated' }
+  const ctx = await getServerAccessContext()
+  if (!ctx) return { success: false, error: 'Not authenticated' }
+
+  const ticket = await getITTicket(ticketId)
+  if (!ticket) return { success: false, error: 'Ticket not found or access denied' }
+
+  const isInternal = requestedInternal && canManageItTickets(ctx.access.accessLevel)
 
   const { error } = await (supabaseAdmin as any)
     .from('it_ticket_comments')
-    .insert({ ticket_id: ticketId, user_id: user.id, body: body.trim(), is_internal: isInternal })
+    .insert({ ticket_id: ticketId, user_id: ctx.userId, body: body.trim(), is_internal: isInternal })
 
   if (error) return { success: false, error: error.message }
 
-  // Notify ticket owner if admin is commenting (and not internal)
-  if (!isInternal) {
-    const ticket = await getITTicket(ticketId)
-    if (ticket && ticket.user_id !== user.id && ticket.user_profile?.email) {
-      const { data: commenterProfile } = await (supabaseAdmin as any)
-        .from('user_profiles')
-        .select('full_name, display_name')
-        .eq('id', user.id)
-        .single()
-      const commenterName = commenterProfile?.display_name || commenterProfile?.full_name || 'IT Admin'
-      await sendITTicketCommentEmail({
-        to: ticket.user_profile.email,
-        recipientName: ticket.user_profile.display_name || ticket.user_profile.full_name,
-        ticketNumber: ticket.ticket_number,
-        ticketTitle: ticket.title,
-        commenterName,
-        commentBody: body.trim(),
-      }).catch(() => {})
-    }
+  if (!isInternal && ticket.user_id !== ctx.userId && ticket.user_profile?.email) {
+    await sendITTicketCommentEmail({
+      to: ticket.user_profile.email,
+      recipientName: ticket.user_profile.display_name || ticket.user_profile.full_name,
+      ticketNumber: ticket.ticket_number,
+      ticketTitle: ticket.title,
+      commenterName: ctx.displayName,
+      commentBody: body.trim(),
+    }).catch(() => {})
   }
 
-  // Update ticket updated_at
   await (supabaseAdmin as any)
     .from('it_tickets')
     .update({ updated_at: new Date().toISOString() })
@@ -280,14 +281,16 @@ export async function addITTicketComment(
   return { success: true }
 }
 
-// ── Update ticket status (admin) ──────────────────────────────
+// ── Update ticket status (IT Admin / Admin / Founder only) ────
 
 export async function updateITTicketStatus(
   ticketId: string,
   status: string
 ): Promise<{ success: boolean; error?: string }> {
-  const user = await getCurrentUser()
-  if (!user) return { success: false, error: 'Not authenticated' }
+  const ctx = await getServerAccessContext()
+  if (!ctx || !canManageItTickets(ctx.access.accessLevel)) {
+    return { success: false, error: 'Unauthorized: IT Admin access required.' }
+  }
 
   const updates: Record<string, any> = {
     status,
@@ -304,7 +307,6 @@ export async function updateITTicketStatus(
 
   if (error) return { success: false, error: error.message }
 
-  // Notify ticket submitter
   const ticket = await getITTicket(ticketId)
   if (ticket?.user_profile?.email) {
     await sendITTicketStatusEmail({
@@ -322,12 +324,17 @@ export async function updateITTicketStatus(
   return { success: true }
 }
 
-// ── Update ticket priority/assigned_to (admin) ────────────────
+// ── Update ticket priority/assigned_to (IT Admin / Admin / Founder only) ──
 
 export async function updateITTicketMeta(
   ticketId: string,
   updates: { priority?: string; assigned_to?: string | null; category?: string }
 ): Promise<{ success: boolean; error?: string }> {
+  const ctx = await getServerAccessContext()
+  if (!ctx || !canManageItTickets(ctx.access.accessLevel)) {
+    return { success: false, error: 'Unauthorized: IT Admin access required.' }
+  }
+
   const { error } = await (supabaseAdmin as any)
     .from('it_tickets')
     .update({ ...updates, updated_at: new Date().toISOString() })
@@ -340,18 +347,23 @@ export async function updateITTicketMeta(
   return { success: true }
 }
 
-// ── Soft-delete attachment ────────────────────────────────────
+// ── Delete attachment (owner or IT Admin) ─────────────────────
 
 export async function deleteITAttachment(attachmentId: string): Promise<{ success: boolean }> {
+  const ctx = await getServerAccessContext()
+  if (!ctx) return { success: false }
+
   const { data: att } = await (supabaseAdmin as any)
     .from('it_ticket_attachments')
-    .select('file_path, ticket_id')
+    .select('file_path, ticket_id, user_id')
     .eq('id', attachmentId)
-    .single()
+    .maybeSingle()
 
   if (!att) return { success: false }
+  if (att.user_id !== ctx.userId && !canManageItTickets(ctx.access.accessLevel)) {
+    return { success: false }
+  }
 
-  // Remove from storage
   await supabaseAdmin.storage.from('it-attachments').remove([att.file_path])
 
   const { error } = await (supabaseAdmin as any)
@@ -365,9 +377,12 @@ export async function deleteITAttachment(attachmentId: string): Promise<{ succes
   return { success: true }
 }
 
-// ── Get all staff for assignment dropdown (admin) ─────────────
+// ── Get all staff for assignment dropdown (IT Admin only) ─────
 
 export async function getITStaffList(): Promise<{ id: string; name: string }[]> {
+  const ctx = await getServerAccessContext()
+  if (!ctx || !canManageItTickets(ctx.access.accessLevel)) return []
+
   const { data } = await (supabaseAdmin as any)
     .from('user_profiles')
     .select('id, full_name, display_name')
@@ -380,7 +395,7 @@ export async function getITStaffList(): Promise<{ id: string; name: string }[]> 
   }))
 }
 
-// ── Get ticket stats (admin dashboard) ───────────────────────
+// ── Get ticket stats (IT Admin only) ──────────────────────────
 
 export async function getITTicketStats(): Promise<{
   open: number
@@ -389,12 +404,16 @@ export async function getITTicketStats(): Promise<{
   closed: number
   total: number
 }> {
+  const ctx = await getServerAccessContext()
+  const empty = { open: 0, in_progress: 0, resolved: 0, closed: 0, total: 0 }
+  if (!ctx || !canManageItTickets(ctx.access.accessLevel)) return empty
+
   const { data } = await (supabaseAdmin as any)
     .from('it_tickets')
     .select('status')
     .is('deleted_at', null)
 
-  const stats = { open: 0, in_progress: 0, resolved: 0, closed: 0, total: 0 }
+  const stats = { ...empty }
   for (const t of (data ?? [])) {
     const s = t.status as keyof typeof stats
     if (s in stats) stats[s]++
@@ -402,8 +421,6 @@ export async function getITTicketStats(): Promise<{
   }
   return stats
 }
-
-// ── Upload attachment (server action) ─────────────────────────
 
 export async function saveAttachmentRecord(params: {
   ticketId: string
@@ -413,15 +430,18 @@ export async function saveAttachmentRecord(params: {
   fileSize: number
   mimeType: string
 }): Promise<{ success: boolean; id?: string }> {
-  const user = await getCurrentUser()
-  if (!user) return { success: false }
+  const ctx = await getServerAccessContext()
+  if (!ctx) return { success: false }
+
+  const ticket = await getITTicket(params.ticketId)
+  if (!ticket) return { success: false }
 
   const { data, error } = await (supabaseAdmin as any)
     .from('it_ticket_attachments')
     .insert({
       ticket_id: params.ticketId,
       comment_id: params.commentId ?? null,
-      user_id: user.id,
+      user_id: ctx.userId,
       file_name: params.fileName,
       file_path: params.filePath,
       file_size: params.fileSize,
@@ -435,9 +455,10 @@ export async function saveAttachmentRecord(params: {
   return { success: true, id: data.id }
 }
 
-// ── Get signed URL for attachment ─────────────────────────────
-
 export async function getAttachmentUrl(filePath: string): Promise<string | null> {
+  const ctx = await getServerAccessContext()
+  if (!ctx) return null
+
   const { data } = await supabaseAdmin.storage
     .from('it-attachments')
     .createSignedUrl(filePath, 3600)

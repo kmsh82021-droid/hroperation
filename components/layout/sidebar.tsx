@@ -5,149 +5,231 @@ import { usePathname } from "next/navigation"
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/lib/providers"
 import {
-  LayoutDashboard, Clock, FileSpreadsheet, FileEdit, CalendarDays, Users,
-  UserPlus, BookOpen, MessageSquare, AlertTriangle, Settings, Shield,
-  Monitor, Tablet, ClipboardList, ChevronLeft, ChevronRight, ShieldAlert, Contact,
-  FileText, Bell, BarChart2, Server, LogOut, HelpCircle, TableProperties,
-  Receipt, Megaphone, Building2, BarChart3, Pin, Ticket, Heart,
-  KeyRound, CalendarClock, ScrollText, Briefcase, CheckSquare, Trophy, Network, IndianRupee,
+  LayoutDashboard,
+  Clock,
+  FileSpreadsheet,
+  FileEdit,
+  CalendarDays,
+  Users,
+  UserPlus,
+  BookOpen,
+  MessageSquare,
+  AlertTriangle,
+  Settings,
+  Shield,
+  Monitor,
+  Tablet,
+  ClipboardList,
+  ChevronLeft,
+  ChevronRight,
+  ShieldAlert,
+  FileText,
+  Bell,
+  BarChart2,
+  Server,
+  LogOut,
+  HelpCircle,
+  TableProperties,
+  Receipt,
+  Megaphone,
+  Building2,
+  BarChart3,
+  Pin,
+  Ticket,
+  Heart,
+  KeyRound,
+  CalendarClock,
+  ScrollText,
+  Briefcase,
+  CheckSquare,
+  Trophy,
+  Network,
+  IndianRupee,
 } from "lucide-react"
 import { useState } from "react"
+import { type AccessLevel, ACCESS_TIER_DEFINITIONS } from "@/lib/rbac"
 
-type NavItem = { href: string; label: string; icon: React.ElementType; roles: string[] }
+type NavItem = {
+  href: string
+  label: string
+  icon: React.ElementType
+  tiers: AccessLevel[]
+}
 type NavGroup = { label: string; items: NavItem[] }
+
+const ALL_TIERS: AccessLevel[] = [
+  "founder",
+  "admin",
+  "director",
+  "hr_admin",
+  "hr_executive",
+  "accounts",
+  "it_admin",
+  "reception",
+  "manager",
+  "employee",
+  "intern",
+]
 
 const navGroups: NavGroup[] = [
   {
     label: "OVERVIEW",
-    items: [
-      { href: "/", label: "Dashboard", icon: LayoutDashboard, roles: ["employee", "admin", "director", "accounts", "reception"] },
-    ],
+    items: [{ href: "/", label: "Dashboard", icon: LayoutDashboard, tiers: ALL_TIERS }],
   },
   {
     label: "MY WORK",
     items: [
-      { href: "/attendance",  label: "Attendance",  icon: Clock,          roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/payroll",     label: "Pay & Job Terms", icon: IndianRupee, roles: ["employee", "admin", "director", "accounts", "reception", "manager"] },
-      { href: "/tasks",       label: "Tasks",       icon: CheckSquare,    roles: ["employee", "admin", "director", "accounts", "reception", "manager"] },
-      { href: "/performance", label: "Performance", icon: Trophy,         roles: ["employee", "admin", "director", "accounts", "reception", "manager"] },
-      { href: "/timesheets",      label: "Timesheets",    icon: FileSpreadsheet, roles: ["employee", "director", "accounts", "reception"] },
-      { href: "/admin/timesheets", label: "My Timesheet", icon: FileSpreadsheet, roles: ["admin"] },
-      { href: "/corrections", label: "Corrections", icon: FileEdit,        roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/leave",       label: "Leave",        icon: CalendarDays,   roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/diary",       label: "Diary",        icon: BookOpen,       roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/expenses",       label: "Expenses",      icon: Receipt,    roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/announcements",  label: "Announcements", icon: Megaphone,  roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/it",             label: "IT Support",    icon: Ticket,     roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/wellness",       label: "Wellness Hub",  icon: Heart,      roles: ["employee", "admin", "director", "accounts", "reception"] },
+      { href: "/attendance", label: "Attendance", icon: Clock, tiers: ALL_TIERS },
+      { href: "/payroll", label: "Pay & Job Terms", icon: IndianRupee, tiers: ALL_TIERS },
+      { href: "/tasks", label: "Tasks", icon: CheckSquare, tiers: ALL_TIERS },
+      { href: "/performance", label: "Performance", icon: Trophy, tiers: ALL_TIERS },
+      {
+        href: "/timesheets",
+        label: "Timesheets",
+        icon: FileSpreadsheet,
+        tiers: ["director", "hr_admin", "hr_executive", "accounts", "it_admin", "reception", "manager", "employee", "intern"],
+      },
+      { href: "/admin/timesheets", label: "My Timesheet", icon: FileSpreadsheet, tiers: ["founder", "admin"] },
+      { href: "/corrections", label: "Corrections", icon: FileEdit, tiers: ALL_TIERS },
+      { href: "/leave", label: "Leave", icon: CalendarDays, tiers: ALL_TIERS },
+      { href: "/diary", label: "Diary (Private)", icon: BookOpen, tiers: ALL_TIERS },
+      { href: "/expenses", label: "Expenses", icon: Receipt, tiers: ALL_TIERS },
+      { href: "/announcements", label: "Announcements", icon: Megaphone, tiers: ALL_TIERS },
+      { href: "/it", label: "IT Support", icon: Ticket, tiers: ALL_TIERS },
+      { href: "/wellness", label: "Wellness Hub", icon: Heart, tiers: ALL_TIERS },
     ],
   },
   {
     label: "TEAM",
     items: [
-      { href: "/calendar",         label: "Calendar",     icon: CalendarDays,  roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/office",           label: "Office Today", icon: Building2,     roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/polls",            label: "Polls",        icon: BarChart3,     roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/notice-board",     label: "Notice Board", icon: Pin,           roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/directory",        label: "Directory",     icon: Users,         roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/hierarchy",        label: "Org Hierarchy", icon: Network,       roles: ["employee", "admin", "director", "accounts", "reception", "manager"] },
-      { href: "/manager/approvals", label: "Approvals",    icon: ClipboardList, roles: ["employee", "admin", "director", "accounts", "reception"] },
+      { href: "/calendar", label: "Calendar", icon: CalendarDays, tiers: ALL_TIERS },
+      { href: "/office", label: "Office Today", icon: Building2, tiers: ALL_TIERS },
+      { href: "/polls", label: "Polls", icon: BarChart3, tiers: ALL_TIERS },
+      { href: "/notice-board", label: "Notice Board", icon: Pin, tiers: ALL_TIERS },
+      { href: "/directory", label: "Directory", icon: Users, tiers: ALL_TIERS },
+      { href: "/hierarchy", label: "Org Hierarchy", icon: Network, tiers: ALL_TIERS },
+      {
+        href: "/manager/approvals",
+        label: "Approvals",
+        icon: ClipboardList,
+        tiers: ["founder", "admin", "director", "hr_admin", "manager"],
+      },
     ],
   },
   {
-    label: "OFFICE",
+    label: "OFFICE & DESK",
     items: [
-      { href: "/visitors",               label: "Visitors",       icon: UserPlus,   roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/reception",              label: "Reception",      icon: Monitor,    roles: ["reception", "admin"] },
-      { href: "/admin/roll-call",        label: "Roll Call",      icon: ShieldAlert, roles: ["admin", "director", "reception"] },
-      { href: "/admin/kiosk-settings",   label: "Kiosk Settings", icon: Tablet,    roles: ["admin", "reception"] },
+      { href: "/visitors", label: "Visitors", icon: UserPlus, tiers: ALL_TIERS },
+      { href: "/reception", label: "Reception", icon: Monitor, tiers: ["founder", "admin", "reception"] },
+      { href: "/admin/roll-call", label: "Roll Call", icon: ShieldAlert, tiers: ["founder", "admin", "director", "hr_admin", "reception"] },
+      { href: "/admin/kiosk-settings", label: "Kiosk Settings", icon: Tablet, tiers: ["founder", "admin", "reception"] },
     ],
   },
   {
     label: "FEEDBACK",
     items: [
-      { href: "/feedback",   label: "Feedback",   icon: MessageSquare, roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/complaints", label: "Complaints", icon: AlertTriangle,  roles: ["employee", "admin", "director", "accounts", "reception"] },
+      { href: "/feedback", label: "Feedback", icon: MessageSquare, tiers: ALL_TIERS },
+      { href: "/complaints", label: "Complaints", icon: AlertTriangle, tiers: ALL_TIERS },
     ],
   },
   {
-    label: "ADMIN",
+    label: "GOVERNANCE",
     items: [
-      { href: "/admin/applicants",          label: "Hiring & Applicants",  icon: Briefcase,       roles: ["admin", "director", "manager"] },
-      { href: "/admin/leave",               label: "Allowances",           icon: CalendarDays,    roles: ["director", "accounts"] },
-      { href: "/admin/leave-accrual",       label: "Leave Accruals",       icon: CalendarClock,   roles: ["accounts"] },
-      { href: "/admin/leave-records",       label: "Leave Records",        icon: FileText,        roles: ["director", "accounts"] },
-      { href: "/admin/staff-summary",       label: "Staff Summary",        icon: TableProperties, roles: ["accounts", "director"] },
-      { href: "/admin/attendance",          label: "Attendance",           icon: ClipboardList,   roles: ["reception"] },
-      { href: "/admin/users",               label: "Roles & Users",        icon: Shield,          roles: [] },
-      { href: "/admin/it",                   label: "IT Portal",            icon: Ticket,          roles: ["admin"] },
-      { href: "/admin/wellness",             label: "Wellness Trends",      icon: Heart,           roles: ["admin", "director"] },
-      { href: "/admin/notifications",        label: "Notifications",        icon: Bell,            roles: ["admin"] },
-      { href: "/admin/sso",                  label: "Single Sign-On",       icon: KeyRound,        roles: ["admin"] },
-      { href: "/admin/audit",                label: "Audit Log",            icon: ScrollText,      roles: ["admin"] },
-      { href: "/analytics",                 label: "Analytics",            icon: BarChart2,       roles: ["director"] },
-      { href: "/admin/forgotten-clockouts", label: "Forgotten Clock-outs", icon: LogOut,          roles: ["director", "reception"] },
-      { href: "/admin/org",                 label: "Org & Departments",    icon: Building2,       roles: ["admin", "director"] },
-      { href: "/admin/system",              label: "System Status",        icon: Server,          roles: ["admin"] },
+      { href: "/admin/users", label: "Access & Users", icon: Shield, tiers: ["founder", "admin", "director", "hr_admin"] },
+      { href: "/admin/org", label: "Org & Departments", icon: Building2, tiers: ["founder", "admin", "director", "hr_admin"] },
+      { href: "/admin/applicants", label: "Hiring & Applicants", icon: Briefcase, tiers: ["founder", "admin", "director", "hr_admin", "hr_executive", "manager"] },
+      { href: "/admin/leave", label: "Leave Allowances", icon: CalendarDays, tiers: ["founder", "admin", "director", "hr_admin", "accounts"] },
+      { href: "/admin/leave-accrual", label: "Leave Accruals", icon: CalendarClock, tiers: ["founder", "admin", "accounts"] },
+      { href: "/admin/leave-records", label: "Leave Records", icon: FileText, tiers: ["founder", "admin", "director", "hr_admin", "hr_executive", "accounts"] },
+      { href: "/admin/staff-summary", label: "Staff Summary", icon: TableProperties, tiers: ["founder", "admin", "director", "hr_admin", "accounts"] },
+      { href: "/admin/attendance", label: "Live Attendance", icon: ClipboardList, tiers: ["founder", "admin", "director", "hr_admin", "hr_executive", "reception"] },
+      { href: "/admin/forgotten-clockouts", label: "Forgotten Clock-outs", icon: LogOut, tiers: ["founder", "admin", "director", "hr_admin", "reception"] },
+      { href: "/analytics", label: "Analytics", icon: BarChart2, tiers: ["founder", "admin", "director", "hr_admin"] },
+      { href: "/admin/wellness", label: "Wellness Trends", icon: Heart, tiers: ["founder", "admin", "director", "hr_admin"] },
+      { href: "/admin/it", label: "IT Portal", icon: Ticket, tiers: ["founder", "admin", "it_admin"] },
+      { href: "/admin/notifications", label: "Notifications", icon: Bell, tiers: ["founder", "admin"] },
+      { href: "/admin/sso", label: "Single Sign-On", icon: KeyRound, tiers: ["founder"] },
+      { href: "/admin/audit", label: "Audit Log", icon: ScrollText, tiers: ["founder"] },
+      { href: "/admin/system", label: "System Status", icon: Server, tiers: ["founder", "admin", "director", "it_admin"] },
     ],
   },
   {
     label: "ACCOUNT",
     items: [
-      { href: "/onboarding",    label: "Face ID & Location", icon: Shield,      roles: ["employee", "admin", "director", "accounts", "reception", "manager"] },
-      { href: "/settings",      label: "Settings",           icon: Settings,    roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/notifications", label: "Email Guide",   icon: Bell,        roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/newsletters",    label: "Newsletters",   icon: BookOpen,    roles: ["employee", "admin", "director", "accounts", "reception"] },
-      { href: "/help",          label: "How It Works",  icon: HelpCircle,  roles: ["employee", "admin", "director", "accounts", "reception"] },
+      { href: "/onboarding", label: "Face ID & Location", icon: Shield, tiers: ALL_TIERS },
+      { href: "/settings", label: "Settings", icon: Settings, tiers: ALL_TIERS },
+      { href: "/notifications", label: "Email Guide", icon: Bell, tiers: ALL_TIERS },
+      { href: "/newsletters", label: "Newsletters", icon: BookOpen, tiers: ALL_TIERS },
+      { href: "/help", label: "How It Works", icon: HelpCircle, tiers: ALL_TIERS },
     ],
   },
 ]
 
+function getGovernanceLabel(level: AccessLevel): string {
+  switch (level) {
+    case "founder":
+      return "FOUNDER & ADMIN"
+    case "admin":
+    case "director":
+      return "ADMINISTRATION"
+    case "hr_admin":
+      return "HR OPERATIONS"
+    case "hr_executive":
+      return "RECRUITING & HR"
+    case "accounts":
+      return "ACCOUNTS & PAYROLL"
+    case "it_admin":
+      return "IT ADMINISTRATION"
+    case "reception":
+      return "FRONT DESK"
+    case "manager":
+      return "TEAM MANAGEMENT"
+    default:
+      return "ADMIN"
+  }
+}
+
 export function AppSidebar() {
   const pathname = usePathname()
-  const { roles } = useAuth()
+  const { accessLevel } = useAuth()
   const [collapsed, setCollapsed] = useState(false)
-  const [adminOpen, setAdminOpen] = useState(false)
+  const [govOpen, setGovOpen] = useState(true)
 
-  const isAdmin = roles.includes("admin")
-
-  // Auto-open admin group if currently on an admin page
+  const tierDef = ACCESS_TIER_DEFINITIONS[accessLevel]
   const isOnAdminPage = pathname.startsWith("/admin") || pathname.startsWith("/analytics")
 
-  // Filter groups — only show groups that have at least one visible item
   const visibleGroups = navGroups
     .map(group => ({
       ...group,
-      items: group.items.filter(item => {
-        if (!roles.some(r => item.roles.includes(r))) return false
-        if (isAdmin && item.href === "/timesheets") return false
-        return true
-      }),
+      items: group.items.filter(item => item.tiers.includes(accessLevel)),
     }))
-    .filter(group => group.items.length > 0 && group.label !== "ADMIN")
+    .filter(group => group.items.length > 0 && group.label !== "GOVERNANCE")
 
-  // For admin: collapsible dropdown with all admin items
-  // For other roles: normal visible group with only their permitted items
-  const allAdminItems = navGroups.find(g => g.label === "ADMIN")?.items ?? []
-  const adminItems = allAdminItems.filter(item =>
-    isAdmin ? item.roles.includes("admin") : roles.some(r => item.roles.includes(r))
-  )
+  const govItems =
+    navGroups.find(g => g.label === "GOVERNANCE")?.items.filter(item => item.tiers.includes(accessLevel)) ?? []
 
-  const showAdmin = adminItems.length > 0
+  const govLabel = getGovernanceLabel(accessLevel)
 
   return (
     <aside
       className={cn(
         "hidden md:flex flex-col border-r border-sidebar-border bg-sidebar transition-all duration-300 shrink-0 h-screen sticky top-0",
-        collapsed ? "w-[68px]" : "w-[240px]"
+        collapsed ? "w-[68px]" : "w-[244px]"
       )}
     >
-      {/* Logo */}
+      {/* Logo + Active View Tier */}
       <div className="flex h-16 items-center justify-between border-b border-sidebar-border px-4">
         {!collapsed && (
-          <Link href="/" className="flex items-center gap-2">
-            <img src="/logo.svg" alt="StaffPortal" className="h-7" />
-            <span className="font-semibold text-sidebar-foreground text-sm">the portal</span>
+          <Link href="/" className="flex items-center gap-2 min-w-0">
+            <img src="/logo.svg" alt="StaffPortal" className="h-7 shrink-0" />
+            <div className="min-w-0">
+              <span className="font-semibold text-sidebar-foreground text-sm block leading-tight truncate">
+                Zivic Nexus
+              </span>
+              <span className="text-[10px] font-semibold text-muted-foreground block leading-tight truncate">
+                {tierDef.shortLabel} View
+              </span>
+            </div>
           </Link>
         )}
         {collapsed && (
@@ -161,19 +243,18 @@ export function AppSidebar() {
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-4">
         {visibleGroups.map((group, groupIndex) => (
           <div key={group.label}>
-            {collapsed && groupIndex > 0 && (
-              <div className="mb-3 h-px bg-sidebar-border/60 mx-1" />
-            )}
+            {collapsed && groupIndex > 0 && <div className="mb-3 h-px bg-sidebar-border/60 mx-1" />}
             {!collapsed && (
               <p className="px-3 mb-1 text-[10px] font-bold tracking-widest uppercase text-muted-foreground/50 select-none">
                 {group.label}
               </p>
             )}
             <div className="space-y-0.5">
-              {group.items.map((item) => {
-                const isActive = item.href === "/"
-                  ? pathname === "/"
-                  : pathname === item.href || pathname.startsWith(`${item.href}/`)
+              {group.items.map(item => {
+                const isActive =
+                  item.href === "/"
+                    ? pathname === "/"
+                    : pathname === item.href || pathname.startsWith(`${item.href}/`)
                 return (
                   <Link
                     key={item.href}
@@ -186,10 +267,12 @@ export function AppSidebar() {
                         : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                     )}
                   >
-                    <item.icon className={cn(
-                      "h-[18px] w-[18px] shrink-0 transition-transform duration-200 group-hover:scale-105",
-                      isActive ? "text-primary" : ""
-                    )} />
+                    <item.icon
+                      className={cn(
+                        "h-[18px] w-[18px] shrink-0 transition-transform duration-200 group-hover:scale-105",
+                        isActive ? "text-primary" : ""
+                      )}
+                    />
                     {!collapsed && <span>{item.label}</span>}
                   </Link>
                 )
@@ -198,26 +281,24 @@ export function AppSidebar() {
           </div>
         ))}
 
-        {/* ADMIN group — collapsible dropdown for admin, normal visible for others */}
-        {showAdmin && (
+        {/* Role-specific Governance / HR / Accounts / IT section */}
+        {govItems.length > 0 && (
           <div>
             {collapsed && <div className="mb-3 h-px bg-sidebar-border/60 mx-1" />}
             {!collapsed && (
-              isAdmin ? (
-                <button
-                  onClick={() => setAdminOpen(o => !o)}
-                  className="w-full flex items-center justify-between px-3 mb-1 text-[10px] font-bold tracking-widest uppercase text-muted-foreground/50 hover:text-muted-foreground transition-colors select-none"
-                >
-                  <span>Admin</span>
-                  <ChevronRight className={cn("h-3 w-3 transition-transform duration-200", (adminOpen || isOnAdminPage) ? "rotate-90" : "")} />
-                </button>
-              ) : (
-                <p className="px-3 mb-1 text-[10px] font-bold tracking-widest uppercase text-muted-foreground/50 select-none">Admin</p>
-              )
+              <button
+                onClick={() => setGovOpen(o => !o)}
+                className="w-full flex items-center justify-between px-3 mb-1 text-[10px] font-bold tracking-widest uppercase text-muted-foreground/60 hover:text-muted-foreground transition-colors select-none"
+              >
+                <span>{govLabel}</span>
+                <ChevronRight
+                  className={cn("h-3 w-3 transition-transform duration-200", govOpen || isOnAdminPage ? "rotate-90" : "")}
+                />
+              </button>
             )}
-            {(isAdmin ? (adminOpen || isOnAdminPage || collapsed) : true) && (
+            {(govOpen || isOnAdminPage || collapsed) && (
               <div className="space-y-0.5">
-                {adminItems.map((item) => {
+                {govItems.map(item => {
                   const isActive = pathname === item.href || pathname.startsWith(`${item.href}/`)
                   return (
                     <Link
@@ -231,10 +312,12 @@ export function AppSidebar() {
                           : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                       )}
                     >
-                      <item.icon className={cn(
-                        "h-[18px] w-[18px] shrink-0 transition-transform duration-200 group-hover:scale-105",
-                        isActive ? "text-primary" : ""
-                      )} />
+                      <item.icon
+                        className={cn(
+                          "h-[18px] w-[18px] shrink-0 transition-transform duration-200 group-hover:scale-105",
+                          isActive ? "text-primary" : ""
+                        )}
+                      />
                       {!collapsed && <span>{item.label}</span>}
                     </Link>
                   )

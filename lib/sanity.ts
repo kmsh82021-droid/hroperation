@@ -209,3 +209,59 @@ export async function deleteSanityPassportPhotosByEmail(email: string): Promise<
     return 0
   }
 }
+
+/**
+ * Deletes raw onboarding KYC documents (Aadhaar / PAN) from Sanity CDN
+ * per Aadhaar Act §29 & Zivic Nexus Privacy Policy §5(b).
+ */
+export async function deleteSanityOnboardingDoc(params: {
+  email?: string | null
+  docType: string
+  assetUrl?: string | null
+}): Promise<number> {
+  const cfg = getSanityConfig()
+  if (!cfg.configured) return 0
+
+  try {
+    const safeDoc = params.docType.toLowerCase().replace(/[^a-z0-9_-]/g, '')
+    const filters: string[] = []
+    if (params.assetUrl && params.assetUrl.startsWith('https://cdn.sanity.io/')) {
+      const escapedUrl = params.assetUrl.replace(/"/g, '\\"')
+      filters.push(`url == "${escapedUrl}"`)
+    }
+    if (params.email) {
+      const emailKey = normalizeSanityEmailKey(params.email)
+      filters.push(`originalFilename match "${emailKey}__doc_${safeDoc}__*"`)
+    }
+    if (filters.length === 0) return 0
+
+    const query = `*[_type in ["sanity.imageAsset", "sanity.fileAsset"] && (${filters.join(' || ')})]._id`
+    const res = await fetch(
+      `https://${cfg.projectId}.api.sanity.io/v${SANITY_API_VERSION}/data/query/${cfg.dataset}?query=${encodeURIComponent(query)}`,
+      {
+        headers: { Authorization: `Bearer ${cfg.token}` },
+        cache: 'no-store',
+      }
+    )
+    if (!res.ok) return 0
+    const json = (await res.json()) as { result?: string[] }
+    const ids = (json.result ?? []).filter(Boolean)
+    if (ids.length === 0) return 0
+
+    await fetch(
+      `https://${cfg.projectId}.api.sanity.io/v${SANITY_API_VERSION}/data/mutate/${cfg.dataset}`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfg.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ mutations: ids.map((id) => ({ delete: { id } })) }),
+        cache: 'no-store',
+      }
+    )
+    return ids.length
+  } catch {
+    return 0
+  }
+}

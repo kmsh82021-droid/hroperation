@@ -164,7 +164,7 @@ export async function verifyOtp(formData: FormData) {
     })
 
     // Also update is_email_verified in profiles (just in case trigger missed it)
-    await supabaseAdmin.from('user_profiles').update({ is_email_verified: true, is_active: false }).eq('id', user.id)
+    await supabaseAdmin.from('user_profiles').update({ is_active: false }).eq('id', user.id)
 
     // Send the notification to the ADMIN!
     const { sendAdminNotification } = await import('@/lib/email')
@@ -434,38 +434,112 @@ export async function getCurrentUser() {
     const { data: { user }, error: authError } = await supabase.auth.getUser()
     if (authError || !user) return null
 
-    const { data: profile } = await supabase
-        .from('user_profiles')
-        .select(`
-      *,
-      department:departments(id, name),
-      location:locations(id, name)
-    `)
-        .eq('id', user.id)
-        .single()
+    const [{ data: profile }, { data: rolesData }, authAdminRes] = await Promise.all([
+        supabaseAdmin
+            .from('user_profiles')
+            .select('id, email, full_name, display_name, gender, department_id, designation, phone, joining_date, is_active, created_at, updated_at, department:departments(id, name)')
+            .eq('id', user.id)
+            .maybeSingle(),
+        supabaseAdmin
+            .from('user_roles')
+            .select('role')
+            .eq('user_id', user.id),
+        supabaseAdmin.auth.admin.getUserById(user.id).catch(() => ({ data: { user: null } })),
+    ])
 
-    const { data: rolesData } = await supabase
-        .from('user_roles')
-        .select('role')
-        .eq('user_id', user.id)
+    const { readD1StaffAccess } = await import('@/lib/rbac-server')
+    const { resolveUserAccess } = await import('@/lib/rbac')
 
-    const roles = rolesData?.map(r => r.role) ?? ['employee']
+    const email = (user.email ?? profile?.email ?? '').trim().toLowerCase()
+    const dbRoles = (rolesData ?? []).map(r => String(r.role).toLowerCase())
+    const adminUser = authAdminRes?.data?.user
+    const d1Record = await readD1StaffAccess(user.id, email)
+
+    const access = resolveUserAccess({
+        email,
+        dbRoles: dbRoles.length > 0 ? dbRoles : ['employee'],
+        appMetadata: (adminUser?.app_metadata ?? user.app_metadata ?? {}) as any,
+        d1Record,
+    })
+
+    const userMeta = (adminUser?.user_metadata ?? user.user_metadata ?? {}) as Record<string, unknown>
+    const avatarUrl = typeof userMeta.avatar_url === 'string' ? userMeta.avatar_url : null
+    const roles = dbRoles.length > 0 ? dbRoles : access.dbRoles
 
     return {
-        ...profile,
+        ...(profile ?? {}),
         id: user.id as string,
-        email: (user.email ?? profile?.email ?? '') as string,
+        email,
+        full_name: profile?.full_name ?? (typeof userMeta.full_name === 'string' ? userMeta.full_name : email.split('@')[0] || 'User'),
+        display_name: profile?.display_name ?? null,
+        job_title: (profile as any)?.designation ?? null,
+        designation: (profile as any)?.designation ?? null,
+        avatar_url: avatarUrl,
+        location: null,
         roles,
-        isAdmin: roles.includes('admin'),
-        isDirector: roles.includes('director'),
-        isAccounts: roles.includes('accounts'),
-        isReception: roles.includes('reception'),
+        accessLevel: access.accessLevel,
+        permissions: access.permissions,
+        scopedDepartments: access.scopedDepartments,
+        isFounder: access.isFounder,
+        isAdmin: access.accessLevel === 'founder' || access.accessLevel === 'admin' || roles.includes('admin'),
+        isDirector: access.accessLevel === 'director' || roles.includes('director'),
+        isHrAdmin: access.accessLevel === 'hr_admin',
+        isHrExecutive: access.accessLevel === 'hr_executive',
+        isAccounts: access.accessLevel === 'accounts' || roles.includes('accounts'),
+        isItAdmin: access.accessLevel === 'it_admin',
+        isReception: access.accessLevel === 'reception' || roles.includes('reception'),
+        isManager: access.accessLevel === 'manager' || roles.includes('manager'),
     }
 }
 
-export async function getMyProfileAndRoles(userId: string) {
-    const { data: profile } = await supabaseAdmin.from('user_profiles').select('id, email, full_name, display_name, job_title:designation, department_id, is_active').eq('id', userId).single();
-    const { data: roles } = await supabaseAdmin.from('user_roles').select('role').eq('user_id', userId);
-    return { profile, roles };
+export async function getMyProfileAndRoles(_ignoredUserId?: string) {
+    // SECURITY: Always resolve from verified session cookie, never trust client-supplied userId
+    const supabase = await createClient()
+    const { data: { user }, error } = await supabase.auth.getUser()
+    if (error || !user) {
+        return { profile: null, roles: [], accessLevel: 'employee' as const, permissions: [] as string[], isFounder: false }
+    }
+
+    const [{ data: profile }, { data: roles }, authAdminRes] = await Promise.all([
+        supabaseAdmin
+            .from('user_profiles')
+            .select('id, email, full_name, display_name, job_title:designation, department_id, phone, joining_date, is_active')
+            .eq('id', user.id)
+            .maybeSingle(),
+        supabaseAdmin.from('user_roles').select('role').eq('user_id', user.id),
+        supabaseAdmin.auth.admin.getUserById(user.id).catch(() => ({ data: { user: null } })),
+    ])
+
+    const { readD1StaffAccess } = await import('@/lib/rbac-server')
+    const { resolveUserAccess } = await import('@/lib/rbac')
+
+    const email = (user.email ?? profile?.email ?? '').trim().toLowerCase()
+    const dbRoles = (roles ?? []).map((r: any) => String(r.role).toLowerCase())
+    const adminUser = authAdminRes?.data?.user
+    const d1Record = await readD1StaffAccess(user.id, email)
+    const access = resolveUserAccess({
+        email,
+        dbRoles: dbRoles.length > 0 ? dbRoles : ['employee'],
+        appMetadata: (adminUser?.app_metadata ?? user.app_metadata ?? {}) as any,
+        d1Record,
+    })
+
+    const userMeta = (adminUser?.user_metadata ?? user.user_metadata ?? {}) as Record<string, unknown>
+    const avatarUrl = typeof userMeta.avatar_url === 'string' ? userMeta.avatar_url : null
+
+    return {
+        profile: profile
+            ? {
+                  ...profile,
+                  location_id: null,
+                  desk_extension: null,
+                  avatar_url: avatarUrl,
+              }
+            : null,
+        roles: roles && roles.length > 0 ? roles : access.dbRoles.map(role => ({ role })),
+        accessLevel: access.accessLevel,
+        permissions: access.permissions,
+        isFounder: access.isFounder,
+    }
 }
 

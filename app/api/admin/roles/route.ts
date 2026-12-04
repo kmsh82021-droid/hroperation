@@ -1,42 +1,24 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
-import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
+import { getServerAccessContext } from '@/lib/rbac-server'
+import {
+  canManageCareerRoles,
+  canReadCareerRoles,
+  hasPermission,
+} from '@/lib/rbac'
 
 export const dynamic = 'force-dynamic'
 
-/**
- * Strictly Founder / Admin only — HRBPs & regular employees cannot add/delete open roles.
- * Stored in Supabase 2 (wspinrmafrhwpgaegqni) -> public.career_roles
- * Rendered live on https://zivicnexus.com/careers
- */
-async function requireStrictAdmin() {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
-    return { ok: false as const, status: 401, error: 'Unauthorized' }
-  }
-
-  const { data: roleRows } = await supabaseAdmin
-    .from('user_roles')
-    .select('role')
-    .eq('user_id', user.id)
-
-  const roles = (roleRows || []).map((r: { role: string }) => String(r.role).toLowerCase())
-  if (!roles.includes('admin')) {
-    return { ok: false as const, status: 403, error: 'Only Founder / Admin can manage open roles.' }
-  }
-
-  return { ok: true as const, user }
-}
-
 export async function GET() {
-  const guard = await requireStrictAdmin()
-  if (!guard.ok) {
-    return NextResponse.json({ error: guard.error }, { status: guard.status })
+  const caller = await getServerAccessContext()
+  if (!caller) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+  if (!canReadCareerRoles(caller.access.accessLevel)) {
+    return NextResponse.json(
+      { error: 'Restricted to Founder, Admin, Director, HR Admin & HR Executive.' },
+      { status: 403 }
+    )
   }
 
   const sb2 = getSupabase2Admin()
@@ -50,19 +32,13 @@ export async function GET() {
     .order('created_at', { ascending: true })
 
   if (error) {
-    const missingTable =
-      error.code === 'PGRST205' ||
-      error.code === '42P01' ||
-      String(error.message || '').includes('schema cache')
-    return NextResponse.json(
-      {
-        error: missingTable
-          ? 'career_roles table not created yet in Supabase 2 (wspinrmafrhwpgaegqni). Run supabase/migrations/20261203_supabase2_career_roles.sql in Supabase 2 SQL Editor.'
-          : error.message,
-      },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: error.message }, { status: 500 })
   }
+
+  // Mask salary bands for HR Executive unless granted `view_compensation`
+  const maskSalary =
+    caller.access.accessLevel === 'hr_executive' &&
+    !hasPermission(caller.access, 'view_compensation')
 
   const roles = (data || []).map((r: any) => ({
     recordId: r.id,
@@ -71,8 +47,8 @@ export async function GET() {
     department: r.department || 'Operations',
     location: r.location || 'Lucknow',
     duration: r.duration || (r.track === 'Full-Time' ? 'Full-Time' : '3 – 6 Months'),
-    compensation: r.compensation || '',
-    monthly_salary: Number(r.monthly_salary) || 0,
+    compensation: maskSalary ? 'Restricted' : r.compensation || '',
+    monthly_salary: maskSalary ? null : Number(r.monthly_salary) || 0,
     daily_target_hours: Number(r.daily_target_hours) || 9,
     working_days_per_month: Number(r.working_days_per_month) || 26,
     notice_period_days: r.notice_period_days != null ? Number(r.notice_period_days) : 15,
@@ -90,48 +66,28 @@ export async function GET() {
     status: r.status === 'Not recruiting' ? 'Not recruiting' : 'Recruiting',
   }))
 
-  return NextResponse.json({ roles })
+  return NextResponse.json({
+    roles,
+    canManageRoles: canManageCareerRoles(caller.access),
+  })
 }
 
 export async function POST(request: NextRequest) {
-  const guard = await requireStrictAdmin()
-  if (!guard.ok) {
-    return NextResponse.json({ error: guard.error }, { status: guard.status })
+  const caller = await getServerAccessContext()
+  if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!canManageCareerRoles(caller.access)) {
+    return NextResponse.json(
+      { error: 'Only Founder / Admin or staff with Manage Career Roles permission can create roles.' },
+      { status: 403 }
+    )
   }
 
   const sb2 = getSupabase2Admin()
-  if (!sb2) {
-    return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
-  }
+  if (!sb2) return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
 
-  const body = (await request.json()) as {
-    title?: string
-    track?: 'Internship' | 'Full-Time'
-    department?: string
-    location?: string
-    duration?: string
-    compensation?: string
-    monthly_salary?: number | null
-    daily_target_hours?: number | null
-    working_days_per_month?: number | null
-    notice_period_days?: number | null
-    work_timings?: string
-    highlights?: string
-    terms_conditions?: string
-    leaves_per_week?: number | null
-    leaves_per_month?: number | null
-    leaves_per_year?: number | null
-    leaves_total?: number | null
-    casual_leaves?: number | null
-    holiday_leaves?: number | null
-    medical_leaves?: number | null
-    leave_clauses?: string
-  }
-
+  const body = (await request.json()) as Record<string, any>
   const title = body.title?.trim()
-  if (!title) {
-    return NextResponse.json({ error: 'Role title is required.' }, { status: 400 })
-  }
+  if (!title) return NextResponse.json({ error: 'Role title is required.' }, { status: 400 })
 
   const toNumOrNull = (v: unknown) => {
     if (v === '' || v === null || v === undefined) return null
@@ -152,7 +108,10 @@ export async function POST(request: NextRequest) {
       monthly_salary: toNumOrNull(body.monthly_salary) ?? 0,
       daily_target_hours: toNumOrNull(body.daily_target_hours) ?? 9,
       working_days_per_month: Math.max(1, Math.round(toNumOrNull(body.working_days_per_month) ?? 26)),
-      notice_period_days: Math.max(0, Math.round(toNumOrNull(body.notice_period_days) ?? (track === 'Full-Time' ? 30 : 15))),
+      notice_period_days: Math.max(
+        0,
+        Math.round(toNumOrNull(body.notice_period_days) ?? (track === 'Full-Time' ? 30 : 15))
+      ),
       work_timings: body.work_timings?.trim() || 'Mon–Sat, 10:00 AM – 6:30 PM IST',
       highlights: body.highlights?.trim() || '',
       terms_conditions: body.terms_conditions?.trim() || '',
@@ -173,53 +132,25 @@ export async function POST(request: NextRequest) {
     .select('id')
     .single()
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
-  }
-
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true, recordId: data?.id })
 }
 
 export async function PATCH(request: NextRequest) {
-  const guard = await requireStrictAdmin()
-  if (!guard.ok) {
-    return NextResponse.json({ error: guard.error }, { status: guard.status })
+  const caller = await getServerAccessContext()
+  if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!canManageCareerRoles(caller.access)) {
+    return NextResponse.json(
+      { error: 'Only Founder / Admin or staff with Manage Career Roles permission can edit roles.' },
+      { status: 403 }
+    )
   }
 
   const sb2 = getSupabase2Admin()
-  if (!sb2) {
-    return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
-  }
+  if (!sb2) return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
 
-  const body = (await request.json()) as {
-    recordId?: string
-    status?: 'Recruiting' | 'Not recruiting'
-    title?: string
-    track?: 'Internship' | 'Full-Time'
-    department?: string
-    location?: string
-    duration?: string
-    compensation?: string
-    monthly_salary?: number | null
-    daily_target_hours?: number | null
-    working_days_per_month?: number | null
-    notice_period_days?: number | null
-    work_timings?: string
-    highlights?: string
-    terms_conditions?: string
-    leaves_per_week?: number | null
-    leaves_per_month?: number | null
-    leaves_per_year?: number | null
-    leaves_total?: number | null
-    casual_leaves?: number | null
-    holiday_leaves?: number | null
-    medical_leaves?: number | null
-    leave_clauses?: string
-  }
-
-  if (!body.recordId) {
-    return NextResponse.json({ error: 'recordId is required.' }, { status: 400 })
-  }
+  const body = (await request.json()) as Record<string, any>
+  if (!body.recordId) return NextResponse.json({ error: 'recordId is required.' }, { status: 400 })
 
   const toNumOrNull = (v: unknown) => {
     if (v === '' || v === null || v === undefined) return null
@@ -266,38 +197,28 @@ export async function PATCH(request: NextRequest) {
   }
   if (body.leave_clauses !== undefined) patch.leave_clauses = body.leave_clauses.trim()
 
-  const { error } = await sb2
-    .from('career_roles')
-    .update(patch)
-    .eq('id', body.recordId)
-
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
-  }
-
+  const { error } = await sb2.from('career_roles').update(patch).eq('id', body.recordId)
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })
 }
 
 export async function DELETE(request: NextRequest) {
-  const guard = await requireStrictAdmin()
-  if (!guard.ok) {
-    return NextResponse.json({ error: guard.error }, { status: guard.status })
+  const caller = await getServerAccessContext()
+  if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!canManageCareerRoles(caller.access)) {
+    return NextResponse.json(
+      { error: 'Only Founder / Admin or staff with Manage Career Roles permission can delete roles.' },
+      { status: 403 }
+    )
   }
 
   const sb2 = getSupabase2Admin()
-  if (!sb2) {
-    return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
-  }
+  if (!sb2) return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
 
   const recordId = new URL(request.url).searchParams.get('recordId')?.trim()
-  if (!recordId) {
-    return NextResponse.json({ error: 'recordId is required.' }, { status: 400 })
-  }
+  if (!recordId) return NextResponse.json({ error: 'recordId is required.' }, { status: 400 })
 
   const { error } = await sb2.from('career_roles').delete().eq('id', recordId)
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
-  }
-
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })
 }

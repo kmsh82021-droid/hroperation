@@ -128,8 +128,8 @@ const INTERVIEW_OPTIONS = [
 const HIRING_OPTIONS = ["", "Hired", "Not hired"]
 
 export default function AdminApplicantsPage() {
-  const { roles: userRoles } = useAuth()
-  const isStrictAdmin = userRoles.includes("admin")
+  const { accessLevel, can } = useAuth()
+  const isStrictAdmin = ["founder", "admin", "director"].includes(accessLevel) || can("manage_career_roles")
 
   const [activeTab, setActiveTab] = useState<"applicants" | "roles">("applicants")
   const [applicants, setApplicants] = useState<Applicant[]>([])

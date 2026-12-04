@@ -4,7 +4,30 @@ import { useAuth, useDisplayName } from "@/lib/providers"
 import { signOut } from "@/lib/actions/auth"
 import { getNotifications } from "@/lib/actions/notifications"
 import type { NotificationItem } from "@/lib/actions/notifications"
-import { Sun, Moon, Bell, CheckCircle, XCircle, Clock, AlertCircle, UserPlus, ArrowRight, CalendarDays, FileText, Shield, BellRing, BarChart2, Server, LogOut, ShieldAlert, ClipboardList, GitBranch, FileSpreadsheet, Building2 } from "lucide-react"
+import {
+  Sun,
+  Moon,
+  Bell,
+  CheckCircle,
+  XCircle,
+  Clock,
+  AlertCircle,
+  UserPlus,
+  ArrowRight,
+  CalendarDays,
+  FileText,
+  Shield,
+  BellRing,
+  BarChart2,
+  Server,
+  LogOut,
+  ShieldAlert,
+  ClipboardList,
+  GitBranch,
+  FileSpreadsheet,
+  Ticket,
+  KeyRound,
+} from "lucide-react"
 import { useTheme } from "next-themes"
 import { useState, useEffect, useTransition } from "react"
 import {
@@ -17,27 +40,36 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import Link from "next/link"
+import {
+  ACCESS_TIER_DEFINITIONS,
+  canManageItTickets,
+  canManageOrg,
+  canManageSso,
+  canViewAuditLogs,
+  canViewSystemStatus,
+} from "@/lib/rbac"
 
 const NOTIF_CONFIG: Record<NotificationItem["kind"], { icon: React.ElementType; iconClass: string; bgClass: string }> = {
-  leave_approved:          { icon: CheckCircle, iconClass: "text-emerald-400", bgClass: "bg-emerald-500/10 border-emerald-500/20" },
-  leave_rejected:          { icon: XCircle,     iconClass: "text-rose-400",    bgClass: "bg-rose-500/10 border-rose-500/20"      },
-  leave_pending:           { icon: Clock,       iconClass: "text-amber-400",   bgClass: "bg-amber-500/10 border-amber-500/20"    },
-  team_leave_pending:      { icon: AlertCircle, iconClass: "text-amber-400",   bgClass: "bg-amber-500/10 border-amber-500/20"    },
-  visitor_checkin:         { icon: UserPlus,    iconClass: "text-violet-400",  bgClass: "bg-violet-500/10 border-violet-500/20"  },
-  expense_approved:        { icon: CheckCircle, iconClass: "text-emerald-400", bgClass: "bg-emerald-500/10 border-emerald-500/20" },
-  expense_rejected:        { icon: XCircle,     iconClass: "text-rose-400",    bgClass: "bg-rose-500/10 border-rose-500/20"      },
-  expense_pending:         { icon: Clock,       iconClass: "text-amber-400",   bgClass: "bg-amber-500/10 border-amber-500/20"    },
-  expense_pending_approval:{ icon: AlertCircle,    iconClass: "text-blue-400",    bgClass: "bg-blue-500/10 border-blue-500/20"     },
-  pr_approved:             { icon: CheckCircle,   iconClass: "text-emerald-400", bgClass: "bg-emerald-500/10 border-emerald-500/20" },
-  pr_rejected:             { icon: XCircle,       iconClass: "text-rose-400",    bgClass: "bg-rose-500/10 border-rose-500/20"      },
-  pr_pending:              { icon: Clock,         iconClass: "text-amber-400",   bgClass: "bg-amber-500/10 border-amber-500/20"    },
-  pr_submitted:            { icon: ClipboardList, iconClass: "text-violet-400",  bgClass: "bg-violet-500/10 border-violet-500/20"  },
+  leave_approved:           { icon: CheckCircle,   iconClass: "text-emerald-400", bgClass: "bg-emerald-500/10 border-emerald-500/20" },
+  leave_rejected:           { icon: XCircle,       iconClass: "text-rose-400",    bgClass: "bg-rose-500/10 border-rose-500/20"       },
+  leave_pending:            { icon: Clock,         iconClass: "text-amber-400",   bgClass: "bg-amber-500/10 border-amber-500/20"     },
+  team_leave_pending:       { icon: AlertCircle,   iconClass: "text-amber-400",   bgClass: "bg-amber-500/10 border-amber-500/20"     },
+  visitor_checkin:          { icon: UserPlus,      iconClass: "text-violet-400",  bgClass: "bg-violet-500/10 border-violet-500/20"   },
+  expense_approved:         { icon: CheckCircle,   iconClass: "text-emerald-400", bgClass: "bg-emerald-500/10 border-emerald-500/20" },
+  expense_rejected:         { icon: XCircle,       iconClass: "text-rose-400",    bgClass: "bg-rose-500/10 border-rose-500/20"       },
+  expense_pending:          { icon: Clock,         iconClass: "text-amber-400",   bgClass: "bg-amber-500/10 border-amber-500/20"     },
+  expense_pending_approval: { icon: AlertCircle,   iconClass: "text-blue-400",    bgClass: "bg-blue-500/10 border-blue-500/20"       },
+  pr_approved:              { icon: CheckCircle,   iconClass: "text-emerald-400", bgClass: "bg-emerald-500/10 border-emerald-500/20" },
+  pr_rejected:              { icon: XCircle,       iconClass: "text-rose-400",    bgClass: "bg-rose-500/10 border-rose-500/20"       },
+  pr_pending:               { icon: Clock,         iconClass: "text-amber-400",   bgClass: "bg-amber-500/10 border-amber-500/20"     },
+  pr_submitted:             { icon: ClipboardList, iconClass: "text-violet-400",  bgClass: "bg-violet-500/10 border-violet-500/20"   },
+  task_assigned:            { icon: ClipboardList, iconClass: "text-blue-400",    bgClass: "bg-blue-500/10 border-blue-500/20"       },
+  task_pending_approval:    { icon: AlertCircle,   iconClass: "text-amber-400",   bgClass: "bg-amber-500/10 border-amber-500/20"     },
+  task_approved:            { icon: CheckCircle,   iconClass: "text-emerald-400", bgClass: "bg-emerald-500/10 border-emerald-500/20" },
 }
 
 export function Topbar() {
-  const { profile, roles, isAdmin } = useAuth()
-  const isDirector = roles.includes("director")
-  const isReception = roles.includes("reception")
+  const { profile, accessLevel, isFounder } = useAuth()
   const displayName = useDisplayName()
   const { resolvedTheme, setTheme } = useTheme()
   const [mounted, setMounted] = useState(false)
@@ -45,12 +77,19 @@ export function Topbar() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [badgeCount, setBadgeCount] = useState(0)
 
+  const tierDef = ACCESS_TIER_DEFINITIONS[accessLevel]
+  const canOrg = canManageOrg(accessLevel)
+  const canAudit = canViewAuditLogs(accessLevel)
+  const canSso = canManageSso(accessLevel)
+  const canSystem = canViewSystemStatus(accessLevel)
+  const canIt = canManageItTickets(accessLevel)
+  const isReception = accessLevel === "reception"
+
   const LS_KEY = "notif_cleared_at"
   const getClearedAt = () => Number(localStorage.getItem(LS_KEY) ?? 0)
 
   useEffect(() => setMounted(true), [])
 
-  // Fetch notifications on mount and every 60s
   useEffect(() => {
     async function load() {
       const result = await getNotifications()
@@ -59,11 +98,20 @@ export function Topbar() {
         ? result.notifications.filter(n => new Date(n.timestamp).getTime() > clearedAt)
         : result.notifications
       setNotifications(filtered)
-      setBadgeCount(filtered.filter(n =>
-        n.kind === "team_leave_pending" || n.kind === "leave_approved" || n.kind === "leave_rejected" ||
-        n.kind === "expense_pending_approval" || n.kind === "expense_approved" || n.kind === "expense_rejected" ||
-        n.kind === "pr_submitted" || n.kind === "pr_approved" || n.kind === "pr_rejected"
-      ).length)
+      setBadgeCount(
+        filtered.filter(
+          n =>
+            n.kind === "team_leave_pending" ||
+            n.kind === "leave_approved" ||
+            n.kind === "leave_rejected" ||
+            n.kind === "expense_pending_approval" ||
+            n.kind === "expense_approved" ||
+            n.kind === "expense_rejected" ||
+            n.kind === "pr_submitted" ||
+            n.kind === "pr_approved" ||
+            n.kind === "pr_rejected"
+        ).length
+      )
     }
     load()
     const interval = setInterval(load, 60_000)
@@ -72,20 +120,10 @@ export function Topbar() {
 
   const initials = displayName
     .split(" ")
-    .map((n) => n[0])
+    .map(n => n[0])
     .join("")
     .toUpperCase()
     .slice(0, 2)
-
-  const primaryRole = roles.includes("admin")
-    ? "Admin"
-    : roles.includes("director")
-      ? "Director"
-      : roles.includes("accounts")
-        ? "Accounts"
-        : roles.includes("reception")
-          ? "Reception"
-          : "Employee"
 
   const handleSignOut = () => {
     startTransition(async () => {
@@ -97,21 +135,21 @@ export function Topbar() {
     <header className="flex h-16 items-center justify-between border-b border-border/50 bg-card/80 backdrop-blur-md px-4 md:px-6 sticky top-0 z-50">
       <div className="flex items-center gap-3 md:hidden">
         <Link href="/" className="flex items-center gap-2">
-          <img
-            src="/logo.png"
-            alt="StaffPortal"
-            className="h-6"
-          />
-          <span className="font-semibold text-sm text-foreground">StaffPortal</span>
+          <img src="/logo.png" alt="StaffPortal" className="h-6" />
+          <span className="font-semibold text-sm text-foreground">Zivic Nexus</span>
         </Link>
       </div>
 
       <div className="hidden md:block" />
 
       <div className="flex items-center gap-2">
-        {/* Role badge */}
-        <span className="hidden sm:flex items-center rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground">
-          {primaryRole}
+        {/* Canonical Access Tier Badge */}
+        <span
+          className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold ${tierDef.badgeClass}`}
+          title={tierDef.description}
+        >
+          <Shield className="h-3 w-3" />
+          {tierDef.label}
         </span>
 
         {/* Theme toggle */}
@@ -120,12 +158,11 @@ export function Topbar() {
           className="flex h-9 w-9 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted"
           aria-label="Toggle theme"
         >
-          {mounted
-            ? resolvedTheme === "dark"
-              ? <Sun className="h-4 w-4" />
-              : <Moon className="h-4 w-4" />
-            : <div className="h-4 w-4" />
-          }
+          {mounted ? (
+            resolvedTheme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />
+          ) : (
+            <div className="h-4 w-4" />
+          )}
         </button>
 
         {/* Notifications dropdown */}
@@ -144,7 +181,6 @@ export function Topbar() {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-80 p-0 overflow-hidden">
-            {/* Header */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-border/50">
               <p className="text-sm font-semibold text-foreground">Notifications</p>
               <div className="flex items-center gap-2">
@@ -155,7 +191,12 @@ export function Topbar() {
                 )}
                 {notifications.length > 0 && (
                   <button
-                    onClick={(e) => { e.stopPropagation(); localStorage.setItem(LS_KEY, String(Date.now())); setNotifications([]); setBadgeCount(0) }}
+                    onClick={e => {
+                      e.stopPropagation()
+                      localStorage.setItem(LS_KEY, String(Date.now()))
+                      setNotifications([])
+                      setBadgeCount(0)
+                    }}
                     className="text-[10px] font-semibold text-muted-foreground hover:text-foreground transition-colors"
                   >
                     Clear all
@@ -164,7 +205,6 @@ export function Topbar() {
               </div>
             </div>
 
-            {/* List */}
             {notifications.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 py-8 px-4 text-center">
                 <Bell className="h-8 w-8 text-muted-foreground/30" />
@@ -173,7 +213,7 @@ export function Topbar() {
               </div>
             ) : (
               <div className="max-h-[340px] overflow-y-auto divide-y divide-border/30">
-                {notifications.map((n) => {
+                {notifications.map(n => {
                   const cfg = NOTIF_CONFIG[n.kind]
                   const Icon = cfg.icon
                   return (
@@ -200,7 +240,6 @@ export function Topbar() {
               </div>
             )}
 
-            {/* Footer */}
             <div className="border-t border-border/50 px-4 py-2.5">
               <Link href="/" className="flex items-center justify-center gap-1.5 text-[11px] font-semibold text-brand-taupe hover:underline">
                 View all on dashboard <ArrowRight className="h-3 w-3" />
@@ -209,7 +248,7 @@ export function Topbar() {
           </DropdownMenuContent>
         </DropdownMenu>
 
-        {/* User avatar + dropdown */}
+        {/* User avatar + role-scoped dropdown */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button className="flex items-center gap-2" aria-label="User menu">
@@ -225,67 +264,32 @@ export function Topbar() {
             <DropdownMenuLabel>
               <p className="text-sm font-medium">{displayName}</p>
               <p className="text-xs text-muted-foreground">{profile?.email ?? ""}</p>
+              <p className="text-[10px] font-semibold text-primary mt-0.5">{tierDef.label}</p>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem asChild>
               <Link href="/settings">Settings</Link>
             </DropdownMenuItem>
-            {(isAdmin || isDirector) && (
+
+            {canOrg && (
               <>
-                {/* ── Leave ── */}
                 <DropdownMenuSeparator />
-                <DropdownMenuLabel className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/40 py-1">
-                  Leave
+                <DropdownMenuLabel className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/50 py-1">
+                  People &amp; Operations
                 </DropdownMenuLabel>
                 <DropdownMenuItem asChild>
+                  <Link href="/admin/users" className="flex items-center gap-2">
+                    <Shield className="h-3.5 w-3.5 text-muted-foreground" />Access &amp; Users
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
                   <Link href="/admin/leave" className="flex items-center gap-2">
-                    <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" />Allowances
+                    <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" />Leave Allowances
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild>
                   <Link href="/admin/leave-records" className="flex items-center gap-2">
                     <FileText className="h-3.5 w-3.5 text-muted-foreground" />Leave Records
-                  </Link>
-                </DropdownMenuItem>
-
-                {/* ── Attendance ── */}
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/40 py-1">
-                  Attendance
-                </DropdownMenuLabel>
-                {isAdmin && (
-                  <DropdownMenuItem asChild>
-                    <Link href="/admin/attendance" className="flex items-center gap-2">
-                      <ClipboardList className="h-3.5 w-3.5 text-muted-foreground" />Live Attendance
-                    </Link>
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem asChild>
-                  <Link href="/admin/roll-call" className="flex items-center gap-2">
-                    <ShieldAlert className="h-3.5 w-3.5 text-muted-foreground" />Roll Call
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link href="/admin/forgotten-clockouts" className="flex items-center gap-2">
-                    <LogOut className="h-3.5 w-3.5 text-muted-foreground" />Forgotten Clock-outs
-                  </Link>
-                </DropdownMenuItem>
-
-                {/* ── Reports ── */}
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/40 py-1">
-                  Reports
-                </DropdownMenuLabel>
-                {isAdmin && (
-                  <DropdownMenuItem asChild>
-                    <Link href="/admin/timesheets" className="flex items-center gap-2">
-                      <FileSpreadsheet className="h-3.5 w-3.5 text-muted-foreground" />My Timesheet
-                    </Link>
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem asChild>
-                  <Link href="/timesheets" className="flex items-center gap-2">
-                    <FileSpreadsheet className="h-3.5 w-3.5 text-muted-foreground" />Staff Timesheets
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild>
@@ -298,39 +302,47 @@ export function Topbar() {
                     <BarChart2 className="h-3.5 w-3.5 text-muted-foreground" />Analytics
                   </Link>
                 </DropdownMenuItem>
+              </>
+            )}
 
-                {/* ── System (admin only) ── */}
-                {isAdmin && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuLabel className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/40 py-1">
-                      System
-                    </DropdownMenuLabel>
-                    <DropdownMenuItem asChild>
-                      <Link href="/admin/users" className="flex items-center gap-2">
-                        <Shield className="h-3.5 w-3.5 text-muted-foreground" />Roles &amp; Users
-                      </Link>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem asChild>
-                      <Link href="/admin/notifications" className="flex items-center gap-2">
-                        <BellRing className="h-3.5 w-3.5 text-muted-foreground" />Notifications
-                      </Link>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem asChild>
-                      <Link href="/admin/audit" className="flex items-center gap-2">
-                        <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />Audit Log
-                      </Link>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem asChild>
-                      <Link href="/admin/system" className="flex items-center gap-2">
-                        <Server className="h-3.5 w-3.5 text-muted-foreground" />System Status
-                      </Link>
-                    </DropdownMenuItem>
-                  </>
+            {(canAudit || canSso || canSystem || canIt) && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/50 py-1">
+                  {isFounder ? "Founder Governance" : "System & IT"}
+                </DropdownMenuLabel>
+                {canIt && (
+                  <DropdownMenuItem asChild>
+                    <Link href="/admin/it" className="flex items-center gap-2">
+                      <Ticket className="h-3.5 w-3.5 text-muted-foreground" />IT Portal
+                    </Link>
+                  </DropdownMenuItem>
+                )}
+                {canSso && (
+                  <DropdownMenuItem asChild>
+                    <Link href="/admin/sso" className="flex items-center gap-2">
+                      <KeyRound className="h-3.5 w-3.5 text-muted-foreground" />Single Sign-On
+                    </Link>
+                  </DropdownMenuItem>
+                )}
+                {canAudit && (
+                  <DropdownMenuItem asChild>
+                    <Link href="/admin/audit" className="flex items-center gap-2">
+                      <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />Audit Log (Immutable)
+                    </Link>
+                  </DropdownMenuItem>
+                )}
+                {canSystem && (
+                  <DropdownMenuItem asChild>
+                    <Link href="/admin/system" className="flex items-center gap-2">
+                      <Server className="h-3.5 w-3.5 text-muted-foreground" />System Status
+                    </Link>
+                  </DropdownMenuItem>
                 )}
               </>
             )}
-            {isReception && !isAdmin && (
+
+            {isReception && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuLabel className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/50 py-1">
@@ -338,7 +350,12 @@ export function Topbar() {
                 </DropdownMenuLabel>
                 <DropdownMenuItem asChild>
                   <Link href="/admin/attendance" className="flex items-center gap-2">
-                    <ClipboardList className="h-3.5 w-3.5 text-muted-foreground" />Attendance
+                    <ClipboardList className="h-3.5 w-3.5 text-muted-foreground" />Live Attendance
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href="/admin/roll-call" className="flex items-center gap-2">
+                    <ShieldAlert className="h-3.5 w-3.5 text-muted-foreground" />Roll Call
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild>
@@ -348,6 +365,7 @@ export function Topbar() {
                 </DropdownMenuItem>
               </>
             )}
+
             <DropdownMenuSeparator />
             <DropdownMenuItem
               className="text-destructive focus:text-destructive"

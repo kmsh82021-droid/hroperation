@@ -1,39 +1,56 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
+import {
+  getServerAccessContext,
+  persistUserAccessControl,
+  resolveTargetUserAccess,
+} from '@/lib/rbac-server'
+import {
+  type AccessLevel,
+  canGrantAccessLevel,
+  canManageOrg,
+  deriveAccessLevelFromDbRoles,
+  isFounderEmail,
+  isValidAccessLevel,
+} from '@/lib/rbac'
 
 export const dynamic = 'force-dynamic'
 
 export async function PATCH(request: NextRequest) {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
+  const caller = await getServerAccessContext()
+  if (!caller) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
-
-  const { data: callerRoles } = await supabaseAdmin
-    .from('user_roles')
-    .select('role')
-    .eq('user_id', user.id)
-  const isAdmin = (callerRoles ?? []).some((r: { role: string }) =>
-    ['admin', 'director'].includes(String(r.role).toLowerCase())
-  )
-  if (!isAdmin) {
-    return NextResponse.json({ error: 'Admin access required.' }, { status: 403 })
+  if (!canManageOrg(caller.access.accessLevel)) {
+    return NextResponse.json({ error: 'Admin / HR Admin access required.' }, { status: 403 })
   }
 
   const body = (await request.json()) as {
     user_id?: string
     department_id?: string | null
     manager_id?: string | null
-    role?: 'employee' | 'manager' | 'director' | 'admin'
+    role?: string
   }
 
   if (!body.user_id) {
     return NextResponse.json({ error: 'user_id is required.' }, { status: 400 })
+  }
+
+  const { data: targetProf } = await supabaseAdmin
+    .from('user_profiles')
+    .select('id, email')
+    .eq('id', body.user_id)
+    .maybeSingle()
+
+  if (!targetProf) {
+    return NextResponse.json({ error: 'User not found.' }, { status: 404 })
+  }
+
+  const targetEmail = (targetProf.email || '').trim().toLowerCase()
+  const target = await resolveTargetUserAccess(body.user_id, targetEmail)
+
+  if ((target.access.accessLevel === 'founder' || isFounderEmail(targetEmail)) && caller.access.accessLevel !== 'founder') {
+    return NextResponse.json({ error: 'Only the Founder can modify Founder assignments.' }, { status: 403 })
   }
 
   // 1. Update Department
@@ -63,22 +80,10 @@ export async function PATCH(request: NextRequest) {
       .eq('priority', 1)
 
     if (delErr) {
-      const missingTable =
-        delErr.code === 'PGRST205' ||
-        delErr.code === '42P01' ||
-        String(delErr.message || '').includes('schema cache')
-      return NextResponse.json(
-        {
-          error: missingTable
-            ? 'user_approvers table not created yet in Supabase 1. Run supabase/migrations/20261203_fix_missing_core_tables.sql in Supabase 1 SQL Editor.'
-            : delErr.message,
-        },
-        { status: 500 }
-      )
+      return NextResponse.json({ error: delErr.message }, { status: 500 })
     }
 
     if (body.manager_id) {
-      // Remove any duplicate mapping of the same approver at another priority first
       await supabaseAdmin
         .from('user_approvers')
         .delete()
@@ -96,40 +101,36 @@ export async function PATCH(request: NextRequest) {
     }
   }
 
-  // 3. Update Primary Role (optional)
+  // 3. Update Access Level / Role (strictly routed through central RBAC engine — no assigned_by!)
   if (body.role) {
-    const validRoles = new Set(['employee', 'manager', 'director', 'admin'])
-    if (!validRoles.has(body.role)) {
-      return NextResponse.json({ error: 'Invalid role.' }, { status: 400 })
+    const desiredLevel: AccessLevel = isValidAccessLevel(body.role)
+      ? body.role
+      : deriveAccessLevelFromDbRoles([body.role], targetEmail)
+
+    const grantCheck = canGrantAccessLevel({
+      actorLevel: caller.access.accessLevel,
+      targetCurrentLevel: target.access.accessLevel,
+      desiredLevel,
+      isSelf: body.user_id === caller.userId,
+      targetEmail,
+    })
+    if (!grantCheck.allowed) {
+      return NextResponse.json({ error: grantCheck.reason ?? 'Forbidden.' }, { status: 403 })
     }
-    if (body.user_id === user.id && body.role !== 'admin') {
-      return NextResponse.json(
-        { error: 'You cannot remove your own Admin role.' },
-        { status: 400 }
-      )
-    }
 
-    // Remove hierarchy roles before setting the chosen one, keeping non-hierarchy roles intact
-    await (supabaseAdmin as any)
-      .from('user_roles')
-      .delete()
-      .eq('user_id', body.user_id)
-      .in('role', ['employee', 'manager', 'director', 'admin'])
-
-    const rolesToInsert =
-      body.role === 'employee'
-        ? [{ user_id: body.user_id, role: 'employee', assigned_by: user.id }]
-        : [
-            { user_id: body.user_id, role: 'employee', assigned_by: user.id },
-            { user_id: body.user_id, role: body.role, assigned_by: user.id },
-          ]
-
-    const { error: roleErr } = await (supabaseAdmin as any)
-      .from('user_roles')
-      .upsert(rolesToInsert, { onConflict: 'user_id,role' })
-
-    if (roleErr) {
-      return NextResponse.json({ error: roleErr.message }, { status: 500 })
+    const persistRes = await persistUserAccessControl({
+      targetUserId: body.user_id,
+      targetEmail,
+      accessLevel: desiredLevel,
+      actorId: caller.userId,
+      actorEmail: caller.email,
+      beforeSummary: {
+        access_level: target.access.accessLevel,
+        db_roles: target.dbRoles,
+      },
+    })
+    if (!persistRes.ok) {
+      return NextResponse.json({ error: persistRes.error }, { status: 500 })
     }
   }
 

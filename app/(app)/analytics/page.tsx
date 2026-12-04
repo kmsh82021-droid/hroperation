@@ -1,21 +1,16 @@
 export const dynamic = "force-dynamic"
 
 import { redirect } from "next/navigation"
-import { getCurrentUser } from "@/lib/actions/auth"
 import { supabaseAdmin } from "@/lib/supabase/admin"
 import { AnalyticsClient } from "./analytics-client"
 import { getAllWorkSchedules } from "@/lib/actions/schedule"
+import { getServerAccessContext } from "@/lib/rbac-server"
+import { canViewAnalytics } from "@/lib/rbac"
 
 export default async function AnalyticsPage() {
-  const ctx = await getCurrentUser()
-  if (!ctx) redirect("/login")
-
-  const { data: rolesData } = await supabaseAdmin
-    .from("user_roles")
-    .select("role")
-    .eq("user_id", ctx.id)
-  const roles = (rolesData ?? []).map((r: any) => r.role)
-  if (!roles.includes("admin") && !roles.includes("director")) redirect("/")
+  const caller = await getServerAccessContext()
+  if (!caller) redirect("/login")
+  if (!canViewAnalytics(caller.access.accessLevel)) redirect("/")
 
   const year = new Date().getFullYear()
   const yearStart = year + "-01-01"
@@ -28,8 +23,8 @@ export default async function AnalyticsPage() {
     { data: wfhRecords },
     { data: leaveRequests },
     { data: visitors },
-    { data: complaints },
-    { data: feedbackItems },
+    complaintsRes,
+    feedbackRes,
     schedules,
   ] = await Promise.all([
     supabaseAdmin
@@ -39,7 +34,7 @@ export default async function AnalyticsPage() {
       .order("full_name"),
     supabaseAdmin
       .from("attendance")
-      .select("id, user_id, work_date, clock_in, clock_out, total_hours, status, expected_arrival_time, early_leave, early_leave_reason, running_late, late_reason")
+      .select("id, user_id, work_date, clock_in, clock_out, total_hours, status, early_leave, early_leave_reason, notes")
       .gte("work_date", yearStart)
       .lte("work_date", yearEnd)
       .order("work_date"),
@@ -60,26 +55,37 @@ export default async function AnalyticsPage() {
       .gte("visit_date", yearStart)
       .lte("visit_date", yearEnd)
       .order("visit_date"),
-    supabaseAdmin
+    (supabaseAdmin as any)
       .from("complaints")
       .select("id, user_id, subject, severity, category, status, is_anonymous, created_at")
-      .order("created_at", { ascending: false }),
-    supabaseAdmin
+      .order("created_at", { ascending: false })
+      .then((r: any) => r)
+      .catch(() => ({ data: [] })),
+    (supabaseAdmin as any)
       .from("feedback")
       .select("id, user_id, subject, category, status, created_at")
-      .order("created_at", { ascending: false }),
+      .order("created_at", { ascending: false })
+      .then((r: any) => r)
+      .catch(() => ({ data: [] })),
     getAllWorkSchedules(),
   ])
+
+  const normalizedAttendance = (attendance ?? []).map((a: any) => ({
+    ...a,
+    running_late: a.status === "late",
+    late_reason: a.status === "late" ? a.notes : null,
+    expected_arrival_time: null,
+  }))
 
   return (
     <AnalyticsClient
       users={(users ?? []) as any}
-      attendance={(attendance ?? []) as any}
+      attendance={normalizedAttendance}
       wfhRecords={(wfhRecords ?? []) as any}
       leaveRequests={leaveRequests ?? []}
       visitors={visitors ?? []}
-      complaints={complaints ?? []}
-      feedbackItems={feedbackItems ?? []}
+      complaints={complaintsRes?.data ?? []}
+      feedbackItems={feedbackRes?.data ?? []}
       schedules={schedules}
       today={today}
     />

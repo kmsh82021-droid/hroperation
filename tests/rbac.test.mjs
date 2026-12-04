@@ -1,0 +1,215 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  ACCESS_LEVELS,
+  VALID_DB_ROLES,
+  GRANULAR_PERMISSIONS,
+  mapAccessLevelToDbRoles,
+  resolveUserAccess,
+  canGrantAccessLevel,
+  getGrantableTiers,
+  canToggleTargetActive,
+  canViewTargetCompensation,
+  canViewTargetKyc,
+  canVerifyAndPurgeKyc,
+  canResetTargetFaceId,
+  canSendOffers,
+  canOverrideOfferSalary,
+  canReadCareerRoles,
+  canManageCareerRoles,
+  canViewAuditLogs,
+  canManageSso,
+  canManageItTickets,
+  resolveInitialAccessFromLark,
+} from '../lib/rbac.ts'
+
+test('every canonical access tier maps strictly to Postgres CHECK-allowed user_roles values', () => {
+  const allowed = new Set(VALID_DB_ROLES)
+  assert.equal(ACCESS_LEVELS.length, 11)
+  for (const level of ACCESS_LEVELS) {
+    const dbRoles = mapAccessLevelToDbRoles(level)
+    assert.ok(dbRoles.length >= 1, `${level} must map to at least one db role`)
+    assert.ok(dbRoles.includes('employee'), `${level} must include baseline employee role`)
+    for (const r of dbRoles) {
+      assert.ok(allowed.has(r), `role "${r}" for tier "${level}" violates user_roles_role_check`)
+    }
+  }
+  assert.deepEqual(mapAccessLevelToDbRoles('hr_admin'), ['hr', 'employee'])
+  assert.deepEqual(mapAccessLevelToDbRoles('hr_executive'), ['hr', 'employee'])
+  assert.deepEqual(mapAccessLevelToDbRoles('it_admin'), ['employee'])
+  assert.deepEqual(mapAccessLevelToDbRoles('intern'), ['employee'])
+})
+
+test('Founder auto-detection and immutability cannot be bypassed', () => {
+  const founder = resolveUserAccess({
+    email: 'contact@zivicnexus.com',
+    dbRoles: ['employee'],
+    appMetadata: { hr_access_level: 'employee' },
+  })
+  assert.equal(founder.accessLevel, 'founder')
+  assert.equal(founder.isFounder, true)
+  assert.deepEqual(founder.permissions, [...GRANULAR_PERMISSIONS])
+
+  // Admin cannot demote Founder
+  const demoteByAdmin = canGrantAccessLevel({
+    actorLevel: 'admin',
+    targetCurrentLevel: 'founder',
+    desiredLevel: 'employee',
+    isSelf: false,
+    targetEmail: 'contact@zivicnexus.com',
+  })
+  assert.equal(demoteByAdmin.allowed, false)
+
+  // Even Founder cannot demote themselves out of Founder
+  const selfDemote = canGrantAccessLevel({
+    actorLevel: 'founder',
+    targetCurrentLevel: 'founder',
+    desiredLevel: 'admin',
+    isSelf: true,
+    targetEmail: 'contact@zivicnexus.com',
+  })
+  assert.equal(selfDemote.allowed, false)
+
+  // Nobody can deactivate Founder
+  assert.equal(
+    canToggleTargetActive({
+      actorLevel: 'founder',
+      targetCurrentLevel: 'founder',
+      isSelf: false,
+      targetEmail: 'contact@zivicnexus.com',
+    }).allowed,
+    false
+  )
+})
+
+test('separation of duties: no self-escalation and strict grant ceilings', () => {
+  // Admin cannot self-escalate to Founder
+  assert.equal(
+    canGrantAccessLevel({
+      actorLevel: 'admin',
+      targetCurrentLevel: 'admin',
+      desiredLevel: 'founder',
+      isSelf: true,
+    }).allowed,
+    false
+  )
+
+  // Admin can grant up to hr_admin on regular employees, but not admin/director/founder
+  const adminGrantable = getGrantableTiers({
+    actorLevel: 'admin',
+    targetCurrentLevel: 'employee',
+    isSelf: false,
+  })
+  assert.ok(adminGrantable.includes('hr_admin'))
+  assert.ok(adminGrantable.includes('accounts'))
+  assert.ok(adminGrantable.includes('it_admin'))
+  assert.ok(!adminGrantable.includes('founder'))
+  assert.ok(!adminGrantable.includes('admin'))
+  assert.ok(!adminGrantable.includes('director'))
+
+  // HR Admin can ONLY assign employee or intern to non-privileged staff
+  const hrGrantable = getGrantableTiers({
+    actorLevel: 'hr_admin',
+    targetCurrentLevel: 'employee',
+    isSelf: false,
+  })
+  assert.deepEqual(hrGrantable.sort(), ['employee', 'intern'])
+
+  // HR Admin cannot modify another HR Admin or Accounts user
+  assert.equal(
+    canGrantAccessLevel({
+      actorLevel: 'hr_admin',
+      targetCurrentLevel: 'accounts',
+      desiredLevel: 'employee',
+      isSelf: false,
+    }).allowed,
+    false
+  )
+
+  // Manager / Employee / IT Admin cannot grant any access levels
+  for (const level of ['hr_executive', 'accounts', 'it_admin', 'reception', 'manager', 'employee', 'intern']) {
+    assert.equal(
+      getGrantableTiers({
+        actorLevel: level,
+        targetCurrentLevel: 'employee',
+        isSelf: false,
+      }).length,
+      0,
+      `${level} must not be able to grant access`
+    )
+  }
+})
+
+test('compensation visibility enforces Founder privacy and hides salaries from Managers & unpermitted HR', () => {
+  const founder = resolveUserAccess({ email: 'contact@zivicnexus.com' })
+  const admin = resolveUserAccess({ email: 'ops@team.zivicnexus.com', appMetadata: { hr_access_level: 'admin' } })
+  const accounts = resolveUserAccess({ email: 'acc@team.zivicnexus.com', appMetadata: { hr_access_level: 'accounts' } })
+  const hrDefault = resolveUserAccess({ email: 'hr@team.zivicnexus.com', appMetadata: { hr_access_level: 'hr_admin' } })
+  const hrWithPay = resolveUserAccess({
+    email: 'hr2@team.zivicnexus.com',
+    appMetadata: { hr_access_level: 'hr_admin', hr_permissions: ['view_compensation', 'verify_kyc'] },
+  })
+  const manager = resolveUserAccess({ email: 'mgr@team.zivicnexus.com', appMetadata: { hr_access_level: 'manager' } })
+
+  // Founder salary visible ONLY to Founder (and self)
+  assert.equal(canViewTargetCompensation({ actor: founder, targetLevel: 'founder', isSelf: true }), true)
+  assert.equal(canViewTargetCompensation({ actor: admin, targetLevel: 'founder', isSelf: false }), false)
+  assert.equal(canViewTargetCompensation({ actor: accounts, targetLevel: 'founder', isSelf: false }), false)
+  assert.equal(canViewTargetCompensation({ actor: hrWithPay, targetLevel: 'founder', isSelf: false }), false)
+
+  // Employee salary: visible to founder/admin/accounts/hrWithPay; hidden from manager & default hr_admin
+  assert.equal(canViewTargetCompensation({ actor: accounts, targetLevel: 'employee', isSelf: false }), true)
+  assert.equal(canViewTargetCompensation({ actor: hrDefault, targetLevel: 'employee', isSelf: false }), false)
+  assert.equal(canViewTargetCompensation({ actor: hrWithPay, targetLevel: 'employee', isSelf: false }), true)
+  assert.equal(canViewTargetCompensation({ actor: manager, targetLevel: 'employee', isSelf: false }), false)
+  assert.equal(canViewTargetCompensation({ actor: manager, targetLevel: 'manager', isSelf: true }), true)
+})
+
+test('KYC, Face ID, Career Roles, Offers, Audit Logs & IT Admin boundaries', () => {
+  const founder = resolveUserAccess({ email: 'founder@team.zivicnexus.com' })
+  const hrAdmin = resolveUserAccess({ email: 'hr@team.zivicnexus.com', appMetadata: { hr_access_level: 'hr_admin' } })
+  const hrExec = resolveUserAccess({ email: 'recruiter@team.zivicnexus.com', appMetadata: { hr_access_level: 'hr_executive' } })
+  const itAdmin = resolveUserAccess({ email: 'it@team.zivicnexus.com', appMetadata: { hr_access_level: 'it_admin' } })
+
+  // KYC visibility & purge
+  assert.equal(canViewTargetKyc({ actor: hrAdmin, targetLevel: 'employee', isSelf: false }), 'full')
+  assert.equal(canViewTargetKyc({ actor: hrAdmin, targetLevel: 'founder', isSelf: false }), 'none')
+  assert.equal(canViewTargetKyc({ actor: hrExec, targetLevel: 'employee', isSelf: false }), 'status_only')
+  assert.equal(canVerifyAndPurgeKyc({ actor: hrAdmin, targetLevel: 'employee' }), true)
+  assert.equal(canVerifyAndPurgeKyc({ actor: hrAdmin, targetLevel: 'founder' }), false)
+  assert.equal(canResetTargetFaceId({ actor: hrAdmin, targetLevel: 'employee' }), true)
+  assert.equal(canResetTargetFaceId({ actor: hrAdmin, targetLevel: 'director' }), false)
+
+  // Career roles & Offers
+  assert.equal(canReadCareerRoles('hr_admin'), true)
+  assert.equal(canReadCareerRoles('hr_executive'), true)
+  assert.equal(canManageCareerRoles(hrAdmin), false)
+  assert.equal(canSendOffers(hrAdmin), true)
+  assert.equal(canSendOffers(hrExec), false)
+  assert.equal(canOverrideOfferSalary(hrAdmin), false)
+  assert.equal(canOverrideOfferSalary(founder), true)
+
+  // Audit logs & SSO strictly Founder-only
+  assert.equal(canViewAuditLogs('founder'), true)
+  assert.equal(canViewAuditLogs('admin'), false)
+  assert.equal(canViewAuditLogs('hr_admin'), false)
+  assert.equal(canManageSso('founder'), true)
+  assert.equal(canManageSso('admin'), false)
+
+  // IT Admin manages IT tickets, NOT HR
+  assert.equal(canManageItTickets(itAdmin.accessLevel), true)
+  assert.equal(canManageItTickets('hr_admin'), false)
+})
+
+test('Lark SSO initial role mapping maps HR to hr_admin/hr_executive, NEVER admin', () => {
+  assert.equal(resolveInitialAccessFromLark('contact@zivicnexus.com', ''), 'founder')
+  assert.equal(resolveInitialAccessFromLark('founder@team.zivicnexus.com', 'Founder'), 'founder')
+  assert.equal(resolveInitialAccessFromLark('hr@team.zivicnexus.com', 'HR Head'), 'hr_admin')
+  assert.equal(resolveInitialAccessFromLark('priya@team.zivicnexus.com', 'HRBP'), 'hr_admin')
+  assert.equal(resolveInitialAccessFromLark('riya@team.zivicnexus.com', 'Talent Acquisition Recruiter'), 'hr_executive')
+  assert.equal(resolveInitialAccessFromLark('amit@team.zivicnexus.com', 'Senior Accountant'), 'accounts')
+  assert.equal(resolveInitialAccessFromLark('dev@team.zivicnexus.com', 'IT Support Engineer'), 'it_admin')
+  assert.equal(resolveInitialAccessFromLark('neha@team.zivicnexus.com', 'Engineering Manager'), 'manager')
+  assert.equal(resolveInitialAccessFromLark('rohit@team.zivicnexus.com', 'Marketing Intern'), 'intern')
+  assert.equal(resolveInitialAccessFromLark('alex@team.zivicnexus.com', 'Software Engineer'), 'employee')
+})
