@@ -768,7 +768,7 @@ export default function PayrollPage() {
       )}
 
       {/* Resignation & Automatic Mandatory Notice Period */}
-      {!viewingUserId && (
+      {!inspectUserId && (
         <ResignationPanel
           noticePeriodDays={
             assignment?.notice_period_days != null
