@@ -3,7 +3,8 @@
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getServerAccessContext } from '@/lib/rbac-server'
 import { canViewLeaveRecords } from '@/lib/rbac'
-import { sumPendingDays } from '@/lib/leave-balance'
+import { extractLeaveYear, roundDays } from '@/lib/leave-balance'
+import { getUserLeaveBalancesForYear } from '@/lib/leave-balance-server'
 import path from 'path'
 import fs from 'fs'
 
@@ -36,29 +37,12 @@ export async function generateLeaveFormPDF(
     .single()
 
   if (reqErr || !req) return { error: 'Leave request not found' }
-  if (req.user_id !== caller.userId && !isPrivileged) return { error: 'Unauthorized' }
+  const isDesignatedApprover = Boolean(req.approver_id && req.approver_id === caller.userId)
+  if (req.user_id !== caller.userId && !isDesignatedApprover && !isPrivileged) return { error: 'Unauthorized' }
   if (req.status !== 'approved') return { error: 'Only approved leave can be downloaded' }
 
-  const year = new Date().getFullYear()
-  const [{ data: rawBalances }, { data: pendingRows }] = await Promise.all([
-    supabaseAdmin
-      .from('leave_balances')
-      .select('leave_type, total, used')
-      .eq('user_id', req.user_id)
-      .eq('year', year)
-      .order('leave_type'),
-    supabaseAdmin
-      .from('leave_requests')
-      .select('leave_type, days_count, start_date, status')
-      .eq('user_id', req.user_id)
-      .eq('status', 'pending')
-      .gte('start_date', `${year}-01-01`)
-      .lte('start_date', `${year}-12-31`),
-  ])
-  const balances = (rawBalances ?? []).map((b: any) => ({
-    ...b,
-    pending: sumPendingDays(pendingRows, { leaveType: b.leave_type, year }),
-  }))
+  const year = extractLeaveYear(req.start_date) ?? new Date().getFullYear()
+  const { balances, annualCarry } = await getUserLeaveBalancesForYear(req.user_id, year)
 
   const PDFDocument = (await import('pdfkit')).default
 
@@ -190,12 +174,16 @@ export async function generateLeaveFormPDF(
       y += HDR_RH
 
       for (const b of balances) {
-        const rem = (b.total ?? 0) - (b.used ?? 0) - (b.pending ?? 0)
+        if (b.leave_type === 'unpaid') continue
+        const carry = b.leave_type === 'annual' ? annualCarry : 0
+        const effectiveTotal = roundDays((b.total ?? 0) + carry)
+        const rem = roundDays(effectiveTotal - (b.used ?? 0) - (b.pending ?? 0))
         const isCurrentLeave = b.leave_type === req.leave_type
         if (isCurrentLeave) {
           doc.rect(MARGIN, y, W, BAL_RH).fillColor('#FFFDE7').fill()
         }
-        const vals = [cap(b.leave_type), String(b.total ?? 0), String(b.used ?? 0), String(b.pending ?? 0), String(rem)]
+        const totalDisplay = carry > 0 ? `${effectiveTotal} (incl. ${carry} CF)` : String(b.total ?? 0)
+        const vals = [cap(b.leave_type), totalDisplay, String(b.used ?? 0), String(b.pending ?? 0), String(rem)]
         let bxr = MARGIN
         vals.forEach((v, i) => {
           doc.rect(bxr, y, cols[i], BAL_RH).strokeColor('#E8E8E8').lineWidth(0.3).stroke()

@@ -8,6 +8,7 @@ import { getWorkSchedule } from "@/lib/actions/schedule"
 import { calcExpectedHoursThisWeek, scheduledDaysPassedThisWeek, contractedHoursThisWeek } from "@/lib/schedule-helpers"
 import { getServerAccessContext } from "@/lib/rbac-server"
 import { canManageOrg } from "@/lib/rbac"
+import { getUserLeaveBalancesForYear } from "@/lib/leave-balance-server"
 
 export default async function DashboardPage() {
   const caller = await getServerAccessContext()
@@ -44,14 +45,12 @@ export default async function DashboardPage() {
   const [
     { data: todayAttArr },
     { data: weekAtt },
-    { data: balances },
-    { data: lastYearAnnualBal },
+    leaveBalancesResult,
     { count: pendingLeave },
     { count: myPendingLeave },
     { data: ownLeave },
     { count: visitorsCount },
     { data: diaryRemindersRaw },
-    { data: myPendingRows },
     notifResult,
   ] = await Promise.all([
     supabaseAdmin
@@ -66,18 +65,7 @@ export default async function DashboardPage() {
       .select("total_hours, clock_in, clock_out")
       .eq("user_id", userId)
       .gte("work_date", weekStartStr),
-    supabaseAdmin
-      .from("leave_balances")
-      .select("leave_type, total, used")
-      .eq("user_id", userId)
-      .eq("year", currentYear),
-    supabaseAdmin
-      .from("leave_balances")
-      .select("total, used")
-      .eq("user_id", userId)
-      .eq("leave_type", "annual" as any)
-      .eq("year", currentYear - 1)
-      .maybeSingle(),
+    getUserLeaveBalancesForYear(userId, currentYear),
     isAdmin
       ? supabaseAdmin
           .from("leave_requests")
@@ -89,6 +77,7 @@ export default async function DashboardPage() {
           .from("leave_requests")
           .select("*", { count: "exact", head: true })
           .eq("status", "pending")
+          .neq("user_id", userId)
           .in("user_id", approvedUserIds)
       : Promise.resolve({ count: 0, data: null, error: null }),
     supabaseAdmin
@@ -115,31 +104,10 @@ export default async function DashboardPage() {
       .lte("reminder_at", sevenDaysFromNowStr)
       .order("reminder_at", { ascending: true })
       .limit(5),
-    supabaseAdmin
-      .from("leave_requests")
-      .select("leave_type, days_count")
-      .eq("user_id", userId)
-      .eq("status", "pending"),
     getNotifications().catch(() => ({ notifications: [], badgeCount: 0 })),
   ])
 
-  const pendingByType = new Map<string, number>()
-  for (const r of myPendingRows ?? []) {
-    pendingByType.set(r.leave_type, (pendingByType.get(r.leave_type) ?? 0) + Number(r.days_count ?? 0))
-  }
-
-  const maxCarry = 5
-  let annualCarry = 0
-  if (lastYearAnnualBal) {
-    const remaining = Math.max(0, Number((lastYearAnnualBal as any).total) - Number((lastYearAnnualBal as any).used))
-    annualCarry = Math.min(remaining, maxCarry)
-  }
-
-  const enrichedBalances = (balances ?? []).map((b: any) => ({
-    ...b,
-    pending: pendingByType.get(b.leave_type) ?? 0,
-    carried_forward: b.leave_type === "annual" ? annualCarry : 0,
-  }))
+  const enrichedBalances = leaveBalancesResult.balances
 
   const visitorsToday = visitorsCount ?? 0
   const diaryReminders: any[] = diaryRemindersRaw ?? []

@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { createClient } from "@/lib/supabase/client"
 import { submitCorrection, reviewCorrection, directCorrection, getTeamCorrections, getStaffAttendance } from "@/lib/actions/corrections"
 import { getCurrentUser } from "@/lib/actions/auth"
+import { canEditAttendance } from "@/lib/rbac"
 
 type AttendanceRecord = {
   id: string
@@ -77,7 +78,8 @@ function DayStamp({ date }: { date: string }) {
 }
 
 export default function CorrectionsPage() {
-  const { isAdmin, isReception } = useAuth()
+  const { accessLevel } = useAuth()
+  const canManageCorrections = canEditAttendance(accessLevel)
   const [loading, setLoading] = useState(true)
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([])
   const [corrections, setCorrections] = useState<Correction[]>([])
@@ -105,9 +107,9 @@ export default function CorrectionsPage() {
 
   async function loadData() {
     const _authCtx = await getCurrentUser()
-    const user = _authCtx!
-    const { isAdmin, isReception } = _authCtx!
+    const user = _authCtx
     if (!user) { setLoading(false); return }
+    const allowTeam = canEditAttendance(accessLevel) || Boolean(user.isAdmin || user.isReception)
 
     const since = new Date()
     since.setDate(since.getDate() - 30)
@@ -132,10 +134,10 @@ export default function CorrectionsPage() {
     setAttendanceRecords(att ?? [])
     setCorrections((mine ?? []) as any)
 
-    if (isAdmin || isReception) {
+    if (allowTeam) {
       const [{ data: team }, { data: staff }] = await Promise.all([
         getTeamCorrections(),
-        supabase.from("user_profiles").select("id, full_name").eq("is_active", true).order("full_name", { ascending: true }),
+        supabase.from("user_profiles").select("id, full_name").eq("is_active", true).neq("id", user.id).order("full_name", { ascending: true }),
       ])
       setTeamCorrections((team ?? []) as any)
       setStaffList((staff ?? []) as any)
@@ -150,7 +152,7 @@ export default function CorrectionsPage() {
     setDirectRecords((data ?? []) as AttendanceRecord[])
   }
 
-  useEffect(() => { loadData() }, [isAdmin, isReception])
+  useEffect(() => { loadData() }, [accessLevel])
 
   function originalForField(rec: AttendanceRecord, field: string) {
     const raw = rec[field as keyof AttendanceRecord] as string | null
@@ -296,7 +298,7 @@ export default function CorrectionsPage() {
               </span>
             )}
           </TabsTrigger>
-          {(isAdmin || isReception) && (
+          {canManageCorrections && (
             <TabsTrigger value="team" className="rounded-lg gap-1.5">
               Team Queue
               {teamCorrections.length > 0 && (
@@ -306,7 +308,7 @@ export default function CorrectionsPage() {
               )}
             </TabsTrigger>
           )}
-          {(isAdmin || isReception) && (
+          {canManageCorrections && (
             <TabsTrigger value="direct" className="rounded-lg gap-1.5">
               Direct Fix
             </TabsTrigger>
@@ -407,7 +409,7 @@ export default function CorrectionsPage() {
         </TabsContent>
 
         {/* ── Team Queue (admin) ────────────────────────────────── */}
-        {(isAdmin || isReception) && (
+        {canManageCorrections && (
           <TabsContent value="team" className="space-y-3">
             {teamCorrections.length === 0 ? (
               <EmptyState title="All clear" description="No pending corrections to review." />
@@ -456,7 +458,7 @@ export default function CorrectionsPage() {
           </TabsContent>
         )}
         {/* ── Direct Fix (admin/reception) ──────────────────────── */}
-        {(isAdmin || isReception) && (
+        {canManageCorrections && (
           <TabsContent value="direct" className="space-y-4">
             <div className="space-y-1">
               <p className="text-sm text-muted-foreground">Select a staff member to view and directly fix their attendance.</p>

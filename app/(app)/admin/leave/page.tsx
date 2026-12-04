@@ -11,6 +11,13 @@ import { LeaveHowItWorks } from "./leave-how-it-works"
 import { LeaveExportButton } from "./leave-export-button"
 import { getServerAccessContext } from "@/lib/rbac-server"
 import { canManageLeaveAllowances } from "@/lib/rbac"
+import {
+  computeAnnualCarryForward,
+  extractCarryConfig,
+  extractLeaveYear,
+  roundDays,
+} from "@/lib/leave-balance"
+import { listAllAuthUsers } from "@/lib/leave-balance-server"
 
 export const dynamic = "force-dynamic"
 
@@ -22,7 +29,7 @@ export default async function AdminLeavePage() {
   const currentYear = new Date().getFullYear()
   const lastYear = currentYear - 1
 
-  const [{ data: profiles }, { data: balancesAll }, { data: pendingReqs }, authUsersRes] = await Promise.all([
+  const [{ data: profiles }, { data: balancesAll }, { data: pendingReqs }, authUsers] = await Promise.all([
     supabaseAdmin
       .from("user_profiles")
       .select("id, full_name, display_name, email, is_active")
@@ -33,24 +40,34 @@ export default async function AdminLeavePage() {
       .in("year", [currentYear, lastYear]),
     supabaseAdmin
       .from("leave_requests")
-      .select("user_id, leave_type, days_count")
-      .eq("status", "pending"),
-    supabaseAdmin.auth.admin.listUsers({ perPage: 1000 }).catch(() => ({ data: { users: [] } })),
+      .select("user_id, leave_type, days_count, start_date")
+      .eq("status", "pending")
+      .gte("start_date", `${lastYear}-01-01`)
+      .lte("start_date", `${currentYear}-12-31`),
+    listAllAuthUsers(),
   ])
 
   const carryMap = new Map<string, { maxCarry: number; carryForwardDays: number }>()
-  for (const u of authUsersRes.data?.users ?? []) {
-    const meta = (u.user_metadata ?? {}) as Record<string, any>
+  for (const u of authUsers) {
+    const cfg = extractCarryConfig(u.user_metadata ?? null)
     carryMap.set(u.id, {
-      maxCarry: Number(meta.max_carry_forward ?? 5),
-      carryForwardDays: Number(meta.carry_forward_days ?? 0),
+      maxCarry: cfg.maxCarryForward,
+      carryForwardDays: cfg.carryForwardDays,
     })
   }
 
   const pendingMap = new Map<string, number>()
+  const lastYearAnnualPendingMap = new Map<string, number>()
   for (const r of pendingReqs ?? []) {
-    const k = `${r.user_id}|${r.leave_type}`
-    pendingMap.set(k, (pendingMap.get(k) ?? 0) + Number(r.days_count ?? 0))
+    const reqYear = extractLeaveYear(r.start_date)
+    const days = Number(r.days_count ?? 0)
+    if (!Number.isFinite(days) || days <= 0) continue
+    if (reqYear === currentYear) {
+      const k = `${r.user_id}|${r.leave_type}`
+      pendingMap.set(k, roundDays((pendingMap.get(k) ?? 0) + days))
+    } else if (reqYear === lastYear && r.leave_type === "annual") {
+      lastYearAnnualPendingMap.set(r.user_id, roundDays((lastYearAnnualPendingMap.get(r.user_id) ?? 0) + days))
+    }
   }
 
   const balMap = new Map<string, { total: number; used: number }>()
@@ -64,13 +81,15 @@ export default async function AdminLeavePage() {
   }
 
   function getCarryInfo(userId: string): { carry: number; isAuto: boolean } {
-    const maxCarry = carryMap.get(userId)?.maxCarry ?? 5
+    const cfg = carryMap.get(userId)
     const ly = lastYearMap.get(userId)
-    if (ly) {
-      const remaining = Math.max(0, ly.total - ly.used)
-      return { carry: Math.min(remaining, maxCarry), isAuto: true }
-    }
-    return { carry: carryMap.get(userId)?.carryForwardDays ?? 0, isAuto: false }
+    const carry = computeAnnualCarryForward({
+      lastYearBalance: ly ?? null,
+      lastYearPendingDays: lastYearAnnualPendingMap.get(userId) ?? 0,
+      maxCarryForward: cfg?.maxCarry ?? 5,
+      manualCarryForwardDays: cfg?.carryForwardDays ?? 0,
+    })
+    return { carry, isAuto: Boolean(ly) }
   }
 
   function getBalance(userId: string, type: string) {

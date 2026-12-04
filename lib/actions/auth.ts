@@ -157,13 +157,19 @@ export async function verifyOtp(formData: FormData) {
     if (meta.signup_otp !== otp) return { error: 'Invalid OTP.' }
     if (Date.now() > (meta.signup_otp_expires || 0)) return { error: 'OTP has expired. Please sign up again or request a new one.' }
 
-    // Mark as confirmed and clear OTP
+    // Mark as confirmed, record verification in user_metadata (live SB1 user_profiles has no is_email_verified column), and clear OTP
     await supabaseAdmin.auth.admin.updateUserById(user.id, {
         email_confirm: true,
-        user_metadata: { ...meta, signup_otp: null, signup_otp_expires: null }
+        user_metadata: {
+            ...meta,
+            is_email_verified: true,
+            email_verified_at: new Date().toISOString(),
+            signup_otp: null,
+            signup_otp_expires: null,
+        }
     })
 
-    // Also update is_email_verified in profiles (just in case trigger missed it)
+    // Account stays inactive until an administrator approves it
     await supabaseAdmin.from('user_profiles').update({ is_active: false }).eq('id', user.id)
 
     // Send the notification to the ADMIN!

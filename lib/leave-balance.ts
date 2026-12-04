@@ -29,6 +29,45 @@ function parseFiniteNonNegative(value: unknown, fallback: number): number {
   return n
 }
 
+export function roundDays(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100
+}
+
+export function isValidIsoDate(value: string | null | undefined): boolean {
+  if (!value) return false
+  const trimmed = String(value).trim()
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
+  if (!match) return false
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false
+  const d = new Date(Date.UTC(year, month - 1, day))
+  return (
+    d.getUTCFullYear() === year &&
+    d.getUTCMonth() === month - 1 &&
+    d.getUTCDate() === day
+  )
+}
+
+export function getTodayIsoDate(now: Date = new Date(), timeZone: string = 'Asia/Kolkata'): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now)
+    const y = parts.find(p => p.type === 'year')?.value
+    const m = parts.find(p => p.type === 'month')?.value
+    const d = parts.find(p => p.type === 'day')?.value
+    if (y && m && d) return `${y}-${m}-${d}`
+  } catch {
+    // Fallback to UTC ISO date
+  }
+  return now.toISOString().slice(0, 10)
+}
+
 export function extractCarryConfig(userMetadata?: Record<string, unknown> | null): CarryConfig {
   const meta = userMetadata ?? {}
   return {
@@ -64,7 +103,7 @@ export function sumPendingDays(
       total += days
     }
   }
-  return Math.round(total * 100) / 100
+  return roundDays(total)
 }
 
 export function computeAnnualCarryForward(params: {
@@ -78,10 +117,10 @@ export function computeAnnualCarryForward(params: {
     const lyTotal = parseFiniteNonNegative(params.lastYearBalance.total, 0)
     const lyUsed = parseFiniteNonNegative(params.lastYearBalance.used, 0)
     const lyPending = parseFiniteNonNegative(params.lastYearPendingDays, 0)
-    const remaining = Math.max(0, lyTotal - lyUsed - lyPending)
-    return Math.min(remaining, maxCarry)
+    const remaining = Math.max(0, roundDays(lyTotal - lyUsed - lyPending))
+    return roundDays(Math.min(remaining, maxCarry))
   }
-  return parseFiniteNonNegative(params.manualCarryForwardDays, 0)
+  return roundDays(parseFiniteNonNegative(params.manualCarryForwardDays, 0))
 }
 
 export function computeRemainingBalance(params: {
@@ -96,6 +135,6 @@ export function computeRemainingBalance(params: {
   const used = parseFiniteNonNegative(params.used, 0)
   const pending = parseFiniteNonNegative(params.pendingDays, 0)
   const carry = params.leaveType === 'annual' ? parseFiniteNonNegative(params.annualCarry, 0) : 0
-  const raw = Math.round((baseTotal + carry - used - pending) * 100) / 100
+  const raw = roundDays(baseTotal + carry - used - pending)
   return params.clampZero === false ? raw : Math.max(0, raw)
 }

@@ -3,7 +3,8 @@
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getServerAccessContext } from '@/lib/rbac-server'
 import { canManageLeaveAllowances } from '@/lib/rbac'
-import { computeAnnualCarryForward, extractCarryConfig, extractLeaveYear } from '@/lib/leave-balance'
+import { computeAnnualCarryForward, extractCarryConfig, extractLeaveYear, roundDays } from '@/lib/leave-balance'
+import { listAllAuthUsers } from '@/lib/leave-balance-server'
 import ExcelJS from 'exceljs'
 
 export async function exportLeaveAllowances(): Promise<{ base64?: string; filename?: string; error?: string }> {
@@ -16,7 +17,7 @@ export async function exportLeaveAllowances(): Promise<{ base64?: string; filena
     const currentYear = new Date().getFullYear()
     const lastYear = currentYear - 1
 
-    const [{ data: profiles }, { data: balancesAll }, { data: pendingReqs }, authUsersRes] = await Promise.all([
+    const [{ data: profiles }, { data: balancesAll }, { data: pendingReqs }, authUsers] = await Promise.all([
         supabaseAdmin
             .from('user_profiles')
             .select('id, full_name, display_name, email')
@@ -31,12 +32,12 @@ export async function exportLeaveAllowances(): Promise<{ base64?: string; filena
             .eq('status', 'pending')
             .gte('start_date', `${lastYear}-01-01`)
             .lte('start_date', `${currentYear}-12-31`),
-        supabaseAdmin.auth.admin.listUsers({ perPage: 1000 }).catch(() => ({ data: { users: [] } })),
+        listAllAuthUsers(),
     ])
 
     const carryMap = new Map<string, { maxCarry: number; carryForwardDays: number }>()
-    for (const u of authUsersRes.data?.users ?? []) {
-        const cfg = extractCarryConfig((u.user_metadata ?? null) as Record<string, unknown> | null)
+    for (const u of authUsers) {
+        const cfg = extractCarryConfig(u.user_metadata ?? null)
         carryMap.set(u.id, {
             maxCarry: cfg.maxCarryForward,
             carryForwardDays: cfg.carryForwardDays,
@@ -51,9 +52,9 @@ export async function exportLeaveAllowances(): Promise<{ base64?: string; filena
         if (!Number.isFinite(days) || days <= 0) continue
         if (reqYear === currentYear) {
             const k = `${r.user_id}|${r.leave_type}`
-            pendingMap.set(k, (pendingMap.get(k) ?? 0) + days)
+            pendingMap.set(k, roundDays((pendingMap.get(k) ?? 0) + days))
         } else if (reqYear === lastYear && r.leave_type === 'annual') {
-            lastYearAnnualPendingMap.set(r.user_id, (lastYearAnnualPendingMap.get(r.user_id) ?? 0) + days)
+            lastYearAnnualPendingMap.set(r.user_id, roundDays((lastYearAnnualPendingMap.get(r.user_id) ?? 0) + days))
         }
     }
 

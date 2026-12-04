@@ -12,6 +12,7 @@ interface OfferData {
   created_at?: string | null
   candidate_name: string
   candidate_email: string
+  candidate_phone?: string | null
   role_title: string
   track: string
   department: string
@@ -138,10 +139,12 @@ export default function PublicOfferAcceptancePage() {
   const pdfDownloadUrl = `/api/offers/${encodeURIComponent(token)}/pdf?download=1`
   const mandatoryDeclaration =
     "I accept this offer in my full consciousness and agree to all terms, conditions, and company compliances."
+  const applicationPhone =
+    (offer.candidate_phone || "").trim() || "[Phone number used in application]"
   const mandatoryMailto = `mailto:contact@zivicnexus.com?subject=${encodeURIComponent(
     `Offer Acceptance — ${offer.role_title}${offer.offer_ref ? ` (${offer.offer_ref})` : ""}`
   )}&body=${encodeURIComponent(
-    `Dear Zivic Nexus Team,\n\n${mandatoryDeclaration}\n\nCandidate Name: ${offer.candidate_name}\nRole: ${offer.role_title}${
+    `Dear Zivic Nexus Team,\n\n${mandatoryDeclaration}\n\nFull Name: ${offer.candidate_name}\nApplication Email: ${offer.candidate_email}\nApplication Phone: ${applicationPhone}\nRole: ${offer.role_title}\nTrack: ${offer.track}${
       offer.offer_ref ? `\nOffer Reference: ${offer.offer_ref}` : ""
     }\nJoining Date: ${offer.joined_date}\n\nRegards,\n${offer.candidate_name}`
   )}`
@@ -297,7 +300,9 @@ export default function PublicOfferAcceptancePage() {
               </div>
               <p className="text-[11px] text-amber-300/90 pt-1">
                 Reminder: Please also ensure you have emailed your mandatory compliance acceptance to{" "}
-                <strong>contact@zivicnexus.com</strong>{expiryLabel ? ` before ${expiryLabel}` : ""}.
+                <strong>contact@zivicnexus.com</strong>{expiryLabel ? ` before ${expiryLabel}` : ""}, including your{" "}
+                <strong>Full Name</strong>, <strong>Application Email</strong>, and{" "}
+                <strong>Phone Number</strong> used during your internship/full-time application submission.
               </p>
             </div>
           ) : offer.status === "declined" ? (
@@ -337,7 +342,10 @@ export default function PublicOfferAcceptancePage() {
                 </p>
                 <p className="text-zinc-300 leading-relaxed">
                   Along with signing below, you must also send an acceptance email to{" "}
-                  <strong className="text-white">contact@zivicnexus.com</strong> stating:{" "}
+                  <strong className="text-white">contact@zivicnexus.com</strong> including your{" "}
+                  <strong className="text-white">Full Name</strong>,{" "}
+                  <strong className="text-white">Application Email</strong>, and{" "}
+                  <strong className="text-white">Phone Number</strong> used during your internship/full-time application submission{offer.offer_ref ? ` (plus Offer Reference ${offer.offer_ref})` : ""}, stating:{" "}
                   <em className="text-amber-200">&ldquo;{mandatoryDeclaration}&rdquo;</em>
                 </p>
                 <a

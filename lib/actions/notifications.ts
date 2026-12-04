@@ -114,13 +114,14 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
     canSeeApplicants ? fetchPendingApplicantNotifications() : Promise.resolve([] as NotificationItem[]),
   ])
 
-  // Team pending leave — admins/directors/hr_admin see all; approvers see their assigned people
+  // Team pending leave — admins/directors/hr_admin see all (excluding self); approvers see their assigned people (excluding self)
   let teamPending: any[] = []
   if (isAdmin || isDirector || isHrAdmin) {
     const { data } = await supabaseAdmin
       .from("leave_requests")
       .select("id, leave_type, start_date, days_count, created_at, user_profiles!leave_requests_user_id_fkey(display_name, full_name)")
       .eq("status", "pending")
+      .neq("user_id", user.id)
       .order("created_at", { ascending: false })
       .limit(10)
     teamPending = data ?? []
@@ -130,21 +131,41 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
       .from("user_approvers")
       .select("user_id")
       .eq("approver_id", user.id)
-    const approvedUserIds = (approverRows ?? []).map((r: any) => r.user_id)
+    const approvedUserIds = (approverRows ?? [])
+      .map((r: any) => String(r.user_id))
+      .filter((id: string) => id && id !== user.id)
 
-    // Fetch pending leave where: user is in approver list OR approver_id on the request matches
-    const filter = approvedUserIds.length > 0
-      ? `approver_id.eq.${user.id},user_id.in.(${approvedUserIds.join(",")})`
-      : `approver_id.eq.${user.id}`
+    // Parameterized queries (no PostgREST .or() string interpolation), always excluding actor's own requests
+    const [{ data: directAssigned }, { data: reporteePending }] = await Promise.all([
+      supabaseAdmin
+        .from("leave_requests")
+        .select("id, leave_type, start_date, days_count, created_at, user_profiles!leave_requests_user_id_fkey(display_name, full_name)")
+        .eq("status", "pending")
+        .eq("approver_id", user.id)
+        .neq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(10),
+      approvedUserIds.length > 0
+        ? supabaseAdmin
+            .from("leave_requests")
+            .select("id, leave_type, start_date, days_count, created_at, user_profiles!leave_requests_user_id_fkey(display_name, full_name)")
+            .eq("status", "pending")
+            .in("user_id", approvedUserIds)
+            .neq("user_id", user.id)
+            .order("created_at", { ascending: false })
+            .limit(10)
+        : Promise.resolve({ data: [] }),
+    ])
 
-    const { data } = await supabaseAdmin
-      .from("leave_requests")
-      .select("id, leave_type, start_date, days_count, created_at, user_profiles!leave_requests_user_id_fkey(display_name, full_name)")
-      .eq("status", "pending")
-      .or(filter)
-      .order("created_at", { ascending: false })
-      .limit(10)
-    teamPending = data ?? []
+    const seen = new Set<string>()
+    teamPending = [...(directAssigned ?? []), ...(reporteePending ?? [])]
+      .filter((r: any) => {
+        if (!r?.id || seen.has(r.id)) return false
+        seen.add(r.id)
+        return true
+      })
+      .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)))
+      .slice(0, 10)
   }
 
   // Expenses pending my approval (admin/director/manager)

@@ -16,7 +16,7 @@ import {
   canReviewAttendanceCorrection,
   canReviewLeaveRequest,
 } from '@/lib/rbac'
-import { extractLeaveYear } from '@/lib/leave-balance'
+import { extractLeaveYear, roundDays } from '@/lib/leave-balance'
 import { getUserLeaveBalanceSnapshot } from '@/lib/leave-balance-server'
 
 type CorrectionField = 'clock_in' | 'clock_out' | 'break_start' | 'break_end'
@@ -103,7 +103,18 @@ export async function approveLeave(leaveId: string): Promise<{ success: boolean;
     .maybeSingle()
 
   if (updateErr) return { success: false, error: updateErr.message }
-  if (!updatedLeave) return { success: true }
+  if (!updatedLeave) {
+    const { data: latest } = await supabaseAdmin
+      .from('leave_requests')
+      .select('status')
+      .eq('id', leaveId)
+      .maybeSingle()
+    if (latest?.status === 'approved') return { success: true }
+    return {
+      success: false,
+      error: `This leave request was already updated (current status: "${latest?.status ?? 'unknown'}"). Please refresh.`,
+    }
+  }
 
   const year = extractLeaveYear(leave.start_date) ?? new Date().getFullYear()
 
@@ -117,13 +128,22 @@ export async function approveLeave(leaveId: string): Promise<{ success: boolean;
     .maybeSingle()
 
   if (balance) {
-    const newUsed = Number(balance.used) + Number(leave.days_count)
-    await supabaseAdmin
+    const newUsed = roundDays(Number(balance.used) + Number(leave.days_count))
+    const { error: balErr } = await supabaseAdmin
       .from('leave_balances')
       .update({ used: newUsed })
       .eq('user_id', leave.user_id)
       .eq('leave_type', leave.leave_type)
       .eq('year', year)
+    if (balErr) {
+      // Compensate: revert leave_requests back to pending so status and balance stay consistent
+      await supabaseAdmin
+        .from('leave_requests')
+        .update({ status: 'pending', reviewed_at: null })
+        .eq('id', leaveId)
+        .eq('status', 'approved')
+      return { success: false, error: `Failed to update leave balance: ${balErr.message}` }
+    }
   }
 
   // Send email — outside balance check so sick/unpaid/maternity get emails too
@@ -162,6 +182,7 @@ export async function approveLeave(leaveId: string): Promise<{ success: boolean;
     afterData: { status: 'approved', approver_level: ctx.access.accessLevel },
   })
 
+  revalidatePath('/')
   revalidatePath('/manager/approvals')
   revalidatePath('/leave')
   revalidatePath('/admin/leave')
@@ -204,7 +225,18 @@ export async function rejectLeave(leaveId: string, reason: string): Promise<{ su
     .maybeSingle()
 
   if (updateErr) return { success: false, error: updateErr.message }
-  if (!updatedLeave) return { success: true }
+  if (!updatedLeave) {
+    const { data: latest } = await supabaseAdmin
+      .from('leave_requests')
+      .select('status')
+      .eq('id', leaveId)
+      .maybeSingle()
+    if (latest?.status === 'rejected') return { success: true }
+    return {
+      success: false,
+      error: `This leave request was already updated (current status: "${latest?.status ?? 'unknown'}"). Please refresh.`,
+    }
+  }
 
   const year = extractLeaveYear(leave.start_date) ?? new Date().getFullYear()
 
@@ -242,6 +274,7 @@ export async function rejectLeave(leaveId: string, reason: string): Promise<{ su
     afterData: { status: 'rejected', rejection_reason: reason, approver_level: ctx.access.accessLevel },
   })
 
+  revalidatePath('/')
   revalidatePath('/manager/approvals')
   revalidatePath('/leave')
   revalidatePath('/admin/leave')
@@ -305,14 +338,53 @@ export async function approveCorrection(correctionId: string): Promise<{ success
     .maybeSingle()
 
   if (corrErr) return { success: false, error: corrErr.message }
-  if (!updatedCorr) return { success: true }
+  if (!updatedCorr) {
+    const { data: latest } = await supabaseAdmin
+      .from('attendance_corrections')
+      .select('status')
+      .eq('id', correctionId)
+      .maybeSingle()
+    if (latest?.status === 'applied') return { success: true }
+    return {
+      success: false,
+      error: `This correction was already updated (current status: "${latest?.status ?? 'unknown'}"). Please refresh.`,
+    }
+  }
 
   const { error: attErr } = await supabaseAdmin
     .from('attendance')
     .update(buildAttendanceFieldUpdate(safeField, proposedISO))
     .eq('id', correction.attendance_id)
 
-  if (attErr) return { success: false, error: attErr.message }
+  if (attErr) {
+    // Compensate: revert correction back to 'submitted' so it is not stuck in 'applied'
+    await supabaseAdmin
+      .from('attendance_corrections')
+      .update({ status: 'submitted', reviewed_by: null, reviewed_at: null })
+      .eq('id', correctionId)
+      .eq('status', 'applied')
+    return { success: false, error: attErr.message }
+  }
+
+  // Recalculate total_hours when clock_in or clock_out changes so timesheets/payroll stay accurate
+  if (safeField === 'clock_in' || safeField === 'clock_out') {
+    const { data: updatedAtt } = await supabaseAdmin
+      .from('attendance')
+      .select('clock_in, clock_out')
+      .eq('id', correction.attendance_id)
+      .maybeSingle()
+    if (updatedAtt?.clock_in && updatedAtt?.clock_out) {
+      const inMs = new Date(updatedAtt.clock_in).getTime()
+      const outMs = new Date(updatedAtt.clock_out).getTime()
+      if (Number.isFinite(inMs) && Number.isFinite(outMs) && outMs >= inMs) {
+        const newHours = roundDays((outMs - inMs) / 3_600_000)
+        await supabaseAdmin
+          .from('attendance')
+          .update({ total_hours: newHours })
+          .eq('id', correction.attendance_id)
+      }
+    }
+  }
 
   await writeAuditLog({
     actorId: ctx.userId,
@@ -348,6 +420,7 @@ export async function approveCorrection(correctionId: string): Promise<{ success
     }).catch(console.error)
   }
 
+  revalidatePath('/')
   revalidatePath('/manager/approvals')
   revalidatePath('/corrections')
   revalidatePath('/attendance')
@@ -391,7 +464,18 @@ export async function rejectCorrection(correctionId: string): Promise<{ success:
     .maybeSingle()
 
   if (corrErr) return { success: false, error: corrErr.message }
-  if (!updatedCorr) return { success: true }
+  if (!updatedCorr) {
+    const { data: latest } = await supabaseAdmin
+      .from('attendance_corrections')
+      .select('status')
+      .eq('id', correctionId)
+      .maybeSingle()
+    if (latest?.status === 'rejected') return { success: true }
+    return {
+      success: false,
+      error: `This correction was already updated (current status: "${latest?.status ?? 'unknown'}"). Please refresh.`,
+    }
+  }
 
   await writeAuditLog({
     actorId: ctx.userId,
@@ -423,6 +507,7 @@ export async function rejectCorrection(correctionId: string): Promise<{ success:
     }).catch(console.error)
   }
 
+  revalidatePath('/')
   revalidatePath('/manager/approvals')
   revalidatePath('/corrections')
   return { success: true }

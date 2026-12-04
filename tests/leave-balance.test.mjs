@@ -4,6 +4,9 @@ import {
   DEFAULT_MAX_CARRY_FORWARD,
   extractCarryConfig,
   extractLeaveYear,
+  isValidIsoDate,
+  getTodayIsoDate,
+  roundDays,
   sumPendingDays,
   computeAnnualCarryForward,
   computeRemainingBalance,
@@ -143,5 +146,40 @@ test('computeRemainingBalance adds annualCarry only to annual leave and supports
       clampZero: false,
     }),
     -2
+  )
+})
+
+test('isValidIsoDate validates calendar dates strictly and rejects rollover/malformed values', () => {
+  assert.equal(isValidIsoDate('2026-04-15'), true)
+  assert.equal(isValidIsoDate('2024-02-29'), true) // leap year
+  assert.equal(isValidIsoDate('2026-02-29'), false) // non-leap year
+  assert.equal(isValidIsoDate('2026-02-31'), false) // impossible date
+  assert.equal(isValidIsoDate('2026-13-01'), false)
+  assert.equal(isValidIsoDate('2026-04-00'), false)
+  assert.equal(isValidIsoDate('not-a-date'), false)
+  assert.equal(isValidIsoDate(''), false)
+  assert.equal(isValidIsoDate(null), false)
+})
+
+test('getTodayIsoDate formats YYYY-MM-DD in Asia/Kolkata without UTC off-by-one drift', () => {
+  // 2026-04-14 19:00 UTC is already 2026-04-15 00:30 IST
+  const utcEvening = new Date('2026-04-14T19:00:00.000Z')
+  assert.equal(getTodayIsoDate(utcEvening, 'Asia/Kolkata'), '2026-04-15')
+  assert.equal(getTodayIsoDate(utcEvening, 'UTC'), '2026-04-14')
+})
+
+test('roundDays eliminates IEEE-754 floating point noise on fractional leave balances', () => {
+  assert.equal(roundDays(0.1 + 0.2), 0.3)
+  assert.equal(roundDays(1.2 + 0.1), 1.3)
+  assert.equal(roundDays(2.5 + 0.5), 3)
+  assert.equal(
+    sumPendingDays(
+      [
+        { leave_type: 'annual', days_count: 0.1, start_date: '2026-05-01', status: 'pending' },
+        { leave_type: 'annual', days_count: 0.2, start_date: '2026-05-02', status: 'pending' },
+      ],
+      { leaveType: 'annual', year: 2026 }
+    ),
+    0.3
   )
 })

@@ -8,8 +8,16 @@ import { getEmailFlags } from '@/lib/actions/app-settings'
 import { calcWorkingDays } from '@/lib/helpers'
 import { getServerAccessContext } from '@/lib/rbac-server'
 import { canLogSickLeaveOnBehalf } from '@/lib/rbac'
-import { extractLeaveYear } from '@/lib/leave-balance'
+import {
+  extractLeaveYear,
+  getTodayIsoDate,
+  isValidIsoDate,
+  roundDays,
+} from '@/lib/leave-balance'
 import { getUserLeaveBalanceSnapshot } from '@/lib/leave-balance-server'
+import { revalidatePath } from 'next/cache'
+
+const ALLOWED_DAY_TYPES = new Set(['full', 'half_am', 'half_pm'])
 
 export async function submitLeaveRequest(params: {
   leaveType: string
@@ -18,19 +26,21 @@ export async function submitLeaveRequest(params: {
   dayType: string
   reason: string
 }): Promise<{ success: boolean; error?: string }> {
-  // Validate dates
-  const startObj = new Date(params.startDate)
-  const endObj = new Date(params.endDate)
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
+  // Validate dates (strict calendar ISO dates + IST today comparison — no local-TZ off-by-one)
+  const startDate = String(params.startDate ?? '').trim()
+  const endDate = String(params.endDate ?? '').trim()
 
-  if (Number.isNaN(startObj.getTime()) || Number.isNaN(endObj.getTime())) {
+  if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate)) {
     return { success: false, error: 'Invalid start or end date.' }
   }
-  if (endObj < startObj) {
+  if (endDate < startDate) {
     return { success: false, error: 'End date cannot be before start date.' }
   }
-  if (startObj < today && params.leaveType !== 'sick') {
+  if (!ALLOWED_DAY_TYPES.has(params.dayType)) {
+    return { success: false, error: 'Invalid day type.' }
+  }
+  const todayIso = getTodayIsoDate()
+  if (startDate < todayIso && params.leaveType !== 'sick') {
     return { success: false, error: 'Cannot book leave in the past.' }
   }
 
@@ -51,13 +61,17 @@ export async function submitLeaveRequest(params: {
 
   // Calculate days — excludes bank holidays + days not in employee's contracted schedule
   const daysCount = await calcWorkingDays(
-    params.startDate,
-    params.endDate,
+    startDate,
+    endDate,
     params.dayType as 'full' | 'half_am' | 'half_pm',
     user.id
   )
 
-  const currentYear = extractLeaveYear(params.startDate) ?? new Date().getFullYear()
+  if (!Number.isFinite(daysCount) || daysCount <= 0) {
+    return { success: false, error: 'Selected dates contain 0 working days.' }
+  }
+
+  const currentYear = extractLeaveYear(startDate) ?? new Date().getFullYear()
 
   // ── Sick leave: auto-approve, no approver required ───────────
   if (params.leaveType === 'sick') {
@@ -77,8 +91,8 @@ export async function submitLeaveRequest(params: {
       .insert({
         user_id: user.id,
         leave_type: 'sick' as any,
-        start_date: params.startDate,
-        end_date: params.endDate,
+        start_date: startDate,
+        end_date: endDate,
         day_type: params.dayType as any,
         days_count: daysCount,
         reason: params.reason,
@@ -91,12 +105,16 @@ export async function submitLeaveRequest(params: {
     if (insertError) return { success: false, error: insertError.message }
 
     if (sickSnapshot.balance) {
-      await supabaseAdmin
+      const { error: balErr } = await supabaseAdmin
         .from('leave_balances')
-        .update({ used: sickSnapshot.balance.used + daysCount })
+        .update({ used: roundDays(sickSnapshot.balance.used + daysCount) })
         .eq('user_id', user.id)
         .eq('leave_type', 'sick' as any)
         .eq('year', currentYear)
+      if (balErr) {
+        await supabaseAdmin.from('leave_requests').delete().eq('id', request.id)
+        return { success: false, error: `Failed to update sick leave balance: ${balErr.message}` }
+      }
     }
 
     await writeAuditLog({
@@ -107,13 +125,16 @@ export async function submitLeaveRequest(params: {
       entityId: request.id,
       afterData: {
         leave_type: 'sick',
-        start_date: params.startDate,
-        end_date: params.endDate,
+        start_date: startDate,
+        end_date: endDate,
         days_count: daysCount,
         auto_approved: true,
       },
     })
 
+    revalidatePath('/')
+    revalidatePath('/leave')
+    revalidatePath('/admin/leave')
     return { success: true }
   }
 
@@ -178,8 +199,8 @@ export async function submitLeaveRequest(params: {
     .insert({
       user_id: user.id,
       leave_type: params.leaveType as any,
-      start_date: params.startDate,
-      end_date: params.endDate,
+      start_date: startDate,
+      end_date: endDate,
       day_type: params.dayType as any,
       days_count: daysCount,
       reason: params.reason,
@@ -200,8 +221,8 @@ export async function submitLeaveRequest(params: {
     entityId: request.id,
     afterData: {
       leave_type: params.leaveType,
-      start_date: params.startDate,
-      end_date: params.endDate,
+      start_date: startDate,
+      end_date: endDate,
       days_count: daysCount,
     },
   })
@@ -209,7 +230,7 @@ export async function submitLeaveRequest(params: {
   // Send email (non-blocking, respects admin toggle)
   if (profile.email) {
     const remainingAfter = snapshot.balance
-      ? Math.max(0, Math.round((snapshot.rawRemaining - daysCount) * 100) / 100)
+      ? Math.max(0, roundDays(snapshot.rawRemaining - daysCount))
       : 0
     const flags = await getEmailFlags()
 
@@ -218,8 +239,8 @@ export async function submitLeaveRequest(params: {
         employeeEmail: profile.email,
         employeeName: profile.full_name ?? profile.email,
         leaveType: params.leaveType,
-        startDate: params.startDate,
-        endDate: params.endDate,
+        startDate,
+        endDate,
         daysCount,
         reason: params.reason,
         approverName: approverProfile?.full_name ?? 'Your Manager',
@@ -229,6 +250,10 @@ export async function submitLeaveRequest(params: {
     }
   }
 
+  revalidatePath('/')
+  revalidatePath('/leave')
+  revalidatePath('/admin/leave')
+  revalidatePath('/manager/approvals')
   return { success: true }
 }
 
@@ -248,23 +273,29 @@ export async function logSickLeaveOnBehalf(params: {
   }
 
   if (!params.userId) return { success: false, error: 'Employee is required.' }
-  const startObj = new Date(params.startDate)
-  const endObj = new Date(params.endDate)
-  if (Number.isNaN(startObj.getTime()) || Number.isNaN(endObj.getTime())) {
+  const startDate = String(params.startDate ?? '').trim()
+  const endDate = String(params.endDate ?? '').trim()
+  if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate)) {
     return { success: false, error: 'Invalid start or end date.' }
   }
-  if (endObj < startObj) {
+  if (endDate < startDate) {
     return { success: false, error: 'End date cannot be before start date.' }
+  }
+  if (!ALLOWED_DAY_TYPES.has(params.dayType)) {
+    return { success: false, error: 'Invalid day type.' }
   }
 
   const daysCount = await calcWorkingDays(
-    params.startDate,
-    params.endDate,
+    startDate,
+    endDate,
     params.dayType as 'full' | 'half_am' | 'half_pm',
     params.userId
   )
+  if (!Number.isFinite(daysCount) || daysCount <= 0) {
+    return { success: false, error: 'Selected dates contain 0 working days.' }
+  }
 
-  const currentYear = extractLeaveYear(params.startDate) ?? new Date().getFullYear()
+  const currentYear = extractLeaveYear(startDate) ?? new Date().getFullYear()
   const sickSnapshot = await getUserLeaveBalanceSnapshot(params.userId, 'sick', currentYear)
 
   if (sickSnapshot.balance) {
@@ -281,8 +312,8 @@ export async function logSickLeaveOnBehalf(params: {
     .insert({
       user_id: params.userId,
       leave_type: 'sick',
-      start_date: params.startDate,
-      end_date: params.endDate,
+      start_date: startDate,
+      end_date: endDate,
       day_type: params.dayType,
       days_count: daysCount,
       reason: params.reason,
@@ -295,12 +326,16 @@ export async function logSickLeaveOnBehalf(params: {
   if (insertError) return { success: false, error: insertError.message }
 
   if (sickSnapshot.balance) {
-    await supabaseAdmin
+    const { error: balErr } = await supabaseAdmin
       .from('leave_balances')
-      .update({ used: sickSnapshot.balance.used + daysCount })
+      .update({ used: roundDays(sickSnapshot.balance.used + daysCount) })
       .eq('user_id', params.userId)
       .eq('leave_type', 'sick' as any)
       .eq('year', currentYear)
+    if (balErr) {
+      await supabaseAdmin.from('leave_requests').delete().eq('id', request.id)
+      return { success: false, error: `Failed to update sick leave balance: ${balErr.message}` }
+    }
   }
 
   await writeAuditLog({
@@ -312,14 +347,18 @@ export async function logSickLeaveOnBehalf(params: {
     afterData: {
       leave_type: 'sick',
       target_user_id: params.userId,
-      start_date: params.startDate,
-      end_date: params.endDate,
+      start_date: startDate,
+      end_date: endDate,
       days_count: daysCount,
       logged_on_behalf: true,
       actor_level: ctx.access.accessLevel,
     },
   })
 
+  revalidatePath('/')
+  revalidatePath('/leave')
+  revalidatePath('/admin/leave')
+  revalidatePath('/reception')
   return { success: true }
 }
 
@@ -362,7 +401,16 @@ export async function withdrawLeave(requestId: string): Promise<{ success: boole
     return { success: false, error: updateError.message }
   }
   if (!updatedReq) {
-    return { success: true }
+    const { data: latest } = await supabaseAdmin
+      .from('leave_requests')
+      .select('status')
+      .eq('id', requestId)
+      .maybeSingle()
+    if (latest?.status === 'withdrawn') return { success: true }
+    return {
+      success: false,
+      error: `This leave request was already updated (current status: "${latest?.status ?? 'unknown'}"). Please refresh.`,
+    }
   }
 
   // Reverse `used` balance ONLY if the request was previously approved.
@@ -379,12 +427,22 @@ export async function withdrawLeave(requestId: string): Promise<{ success: boole
       .maybeSingle()
 
     if (balance) {
-      await supabaseAdmin
+      const refundedUsed = Math.max(0, roundDays(Number(balance.used) - Number(request.days_count)))
+      const { error: balErr } = await supabaseAdmin
         .from('leave_balances')
-        .update({ used: Math.max(0, Number(balance.used) - Number(request.days_count)) })
+        .update({ used: refundedUsed })
         .eq('user_id', user.id)
         .eq('leave_type', request.leave_type)
         .eq('year', currentYear)
+      if (balErr) {
+        // Compensate: restore previous status if balance refund failed
+        await supabaseAdmin
+          .from('leave_requests')
+          .update({ status: previousStatus })
+          .eq('id', requestId)
+          .eq('status', 'withdrawn')
+        return { success: false, error: `Failed to restore leave balance: ${balErr.message}` }
+      }
     }
   }
 
@@ -427,5 +485,9 @@ export async function withdrawLeave(requestId: string): Promise<{ success: boole
     afterData: { status: 'withdrawn', previous_status: previousStatus } as any,
   })
 
+  revalidatePath('/')
+  revalidatePath('/leave')
+  revalidatePath('/admin/leave')
+  revalidatePath('/manager/approvals')
   return { success: true }
 }

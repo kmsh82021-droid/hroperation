@@ -2,7 +2,8 @@
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getServerAccessContext } from '@/lib/rbac-server'
 import { canViewLeaveRecords } from '@/lib/rbac'
-import { computeAnnualCarryForward, extractCarryConfig, sumPendingDays } from '@/lib/leave-balance'
+import { extractLeaveYear, roundDays } from '@/lib/leave-balance'
+import { getUserLeaveBalancesForYear } from '@/lib/leave-balance-server'
 import path from 'path'
 import fs from 'fs'
 
@@ -48,36 +49,14 @@ async function handleRequest(id: string) {
     .single()
 
   if (leaveErr || !leave) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  if (leave.user_id !== caller.userId && !isPrivileged) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
+  const isDesignatedApprover = Boolean(leave.approver_id && leave.approver_id === caller.userId)
+  if (leave.user_id !== caller.userId && !isDesignatedApprover && !isPrivileged) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
+  }
   if (leave.status !== 'approved' && leave.status !== 'withdrawn') return NextResponse.json({ error: 'Only approved or withdrawn leave can be downloaded' }, { status: 400 })
 
-  const year = new Date().getFullYear()
-  const lastYear = year - 1
-  const [{ data: rawBalances }, { data: lastYearBal }, { data: pendingRows }, authUserRes] = await Promise.all([
-    supabaseAdmin.from('leave_balances').select('leave_type, total, used').eq('user_id', leave.user_id).eq('year', year).order('leave_type'),
-    supabaseAdmin.from('leave_balances').select('total, used').eq('user_id', leave.user_id).eq('leave_type', 'annual').eq('year', lastYear).maybeSingle(),
-    supabaseAdmin
-      .from('leave_requests')
-      .select('leave_type, days_count, start_date, status')
-      .eq('user_id', leave.user_id)
-      .eq('status', 'pending')
-      .gte('start_date', `${lastYear}-01-01`)
-      .lte('start_date', `${year}-12-31`),
-    supabaseAdmin.auth.admin.getUserById(leave.user_id).catch(() => ({ data: { user: null } })),
-  ])
-
-  const carryCfg = extractCarryConfig((authUserRes?.data?.user?.user_metadata ?? null) as Record<string, unknown> | null)
-  const lastYearPending = sumPendingDays(pendingRows, { leaveType: 'annual', year: lastYear })
-  const annualCarry = computeAnnualCarryForward({
-    lastYearBalance: lastYearBal,
-    lastYearPendingDays: lastYearPending,
-    maxCarryForward: carryCfg.maxCarryForward,
-    manualCarryForwardDays: carryCfg.carryForwardDays,
-  })
-  const balances = (rawBalances ?? []).map((b: any) => ({
-    ...b,
-    pending: sumPendingDays(pendingRows, { leaveType: b.leave_type, year }),
-  }))
+  const year = extractLeaveYear(leave.start_date) ?? new Date().getFullYear()
+  const { balances, annualCarry } = await getUserLeaveBalancesForYear(leave.user_id, year)
 
   const PDFDocument = (await import('pdfkit')).default
   const emp = leave.employee as any
@@ -167,8 +146,8 @@ async function handleRequest(id: string) {
       for (const b of balances) {
         if (b.leave_type === 'unpaid') continue
         const carry = b.leave_type === 'annual' ? annualCarry : 0
-        const effectiveTotal = (b.total ?? 0) + carry
-        const rem = effectiveTotal - (b.used ?? 0) - (b.pending ?? 0)
+        const effectiveTotal = roundDays((b.total ?? 0) + carry)
+        const rem = roundDays(effectiveTotal - (b.used ?? 0) - (b.pending ?? 0))
         const isCurrent = b.leave_type === leave.leave_type
         if (isCurrent) doc.rect(MARGIN, y, W, BAL_RH).fillColor('#FFFDE7').fill()
         let bxr = MARGIN

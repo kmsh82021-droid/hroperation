@@ -9,6 +9,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { writeAuditLog } from '@/lib/audit'
+import { sanitizeRedirectPath } from '@/lib/security-utils'
 
 function escapeHtml(value: string): string {
   return value
@@ -31,13 +32,29 @@ async function markEmailVerifiedInMetadata(user: {
 }) {
   const [{ data: profileCheck }, authUserRes] = await Promise.all([
     supabaseAdmin.from('user_profiles').select('full_name').eq('id', user.id).maybeSingle(),
-    supabaseAdmin.auth.admin.getUserById(user.id).catch(() => ({ data: { user: null } })),
+    supabaseAdmin.auth.admin
+      .getUserById(user.id)
+      .catch(() => ({ data: { user: null }, error: new Error('lookup_failed') })),
   ])
 
-  const prevMeta = (authUserRes?.data?.user?.user_metadata ?? user.user_metadata ?? {}) as Record<string, unknown>
+  const fetchedAuthUser = authUserRes?.data?.user ?? null
+  const prevMeta = (fetchedAuthUser?.user_metadata ?? user.user_metadata ?? {}) as Record<string, unknown>
   const alreadyVerified = Boolean(prevMeta.is_email_verified)
 
   if (!alreadyVerified) {
+    // Only write user_metadata if we loaded authoritative auth user metadata (avoid clobbering newer keys)
+    if (fetchedAuthUser) {
+      await supabaseAdmin.auth.admin
+        .updateUserById(user.id, {
+          user_metadata: {
+            ...prevMeta,
+            is_email_verified: true,
+            email_verified_at: new Date().toISOString(),
+          },
+        })
+        .catch(console.error)
+    }
+
     const { sendAdminNotification } = await import('@/lib/email')
     const displayName = escapeHtml(
       profileCheck?.full_name ||
@@ -53,16 +70,6 @@ async function markEmailVerifiedInMetadata(user: {
          <li><strong>Email:</strong> ${displayEmail}</li>
        </ul>`
     ).catch(console.error)
-
-    await supabaseAdmin.auth.admin
-      .updateUserById(user.id, {
-        user_metadata: {
-          ...prevMeta,
-          is_email_verified: true,
-          email_verified_at: new Date().toISOString(),
-        },
-      })
-      .catch(console.error)
   }
 }
 
@@ -121,7 +128,7 @@ export async function GET(request: NextRequest) {
   const code = searchParams.get('code')
   const token_hash = searchParams.get('token_hash')
   const type = searchParams.get('type') as 'email' | 'recovery' | 'magiclink' | null
-  const next = searchParams.get('next') ?? '/'
+  const next = sanitizeRedirectPath(searchParams.get('next'), '/')
   const error = searchParams.get('error')
   const errorDesc = searchParams.get('error_description')
 

@@ -197,9 +197,11 @@ export async function POST(request: NextRequest) {
   const totalLeaves = offer.casual_leaves + offer.holiday_leaves + offer.medical_leaves
   const mandatoryReplyDeclaration =
     'I accept this offer in my full consciousness and agree to all terms, conditions, and company compliances.'
+  const applicationPhone =
+    (offer.candidate_phone || '').trim() || '[Phone number used in application]'
   const mailtoSubject = encodeURIComponent(`Offer Acceptance — ${offer.role_title} (${offerRef})`)
   const mailtoBody = encodeURIComponent(
-    `Dear Zivic Nexus Team,\n\n${mandatoryReplyDeclaration}\n\nCandidate Name: ${candidateName}\nRole: ${offer.role_title}\nOffer Reference: ${offerRef}\nJoining Date: ${offer.joined_date}\n\nRegards,\n${candidateName}`
+    `Dear Zivic Nexus Team,\n\n${mandatoryReplyDeclaration}\n\nFull Name: ${candidateName}\nApplication Email: ${candidateEmail}\nApplication Phone: ${applicationPhone}\nRole: ${offer.role_title}\nTrack: ${offer.track}\nOffer Reference: ${offerRef}\nJoining Date: ${offer.joined_date}\n\nRegards,\n${candidateName}`
   )
   const mandatoryMailtoUrl = `mailto:contact@zivicnexus.com?subject=${mailtoSubject}&body=${mailtoBody}`
 
@@ -242,7 +244,11 @@ export async function POST(request: NextRequest) {
           <div style="font-size:11px;font-weight:bold;letter-spacing:0.8px;color:#ea580c;text-transform:uppercase;margin-bottom:6px;">
             Mandatory Email Confirmation Required (Before ${expiryDateDisplay})
           </div>
-          You must send an acceptance email to <strong>contact@zivicnexus.com</strong> quoting Offer Reference <strong>${offerRef}</strong> with the following declaration:
+          You must send an acceptance email to <strong>contact@zivicnexus.com</strong> quoting Offer Reference <strong>${offerRef}</strong> that MUST include BOTH:
+          <ul style="margin:8px 0 8px 18px;padding:0;color:#0f172a;">
+            <li style="margin-bottom:4px;">The exact acceptance declaration shown below, <strong>AND</strong></li>
+            <li>Your <strong>Full Name</strong>, <strong>Email Address</strong>, and <strong>Phone Number</strong> used during your internship/full-time application submission (plus Offer Reference <strong>${offerRef}</strong>).</li>
+          </ul>
           <blockquote style="margin:10px 0;padding:10px 12px;background:#fff7ed;border-left:4px solid #ea580c;font-style:italic;font-weight:bold;color:#0f172a;">
             "${mandatoryReplyDeclaration}"
           </blockquote>

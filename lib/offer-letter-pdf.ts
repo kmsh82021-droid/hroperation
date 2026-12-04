@@ -590,23 +590,14 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
       y = doc.y + 12
     }
 
-    // 3-Step Roadmap Box
+    // 3-Step Roadmap Box (dynamically sized so wrapped copy never overlaps or clips)
     y += 6
     const roadTop = y
-    doc.roundedRect(M_L, roadTop, CONTENT_W, 224, 10).fill(ORANGE_LIGHT)
-    doc.roundedRect(M_L, roadTop, CONTENT_W, 224, 10).lineWidth(1).strokeColor(ORANGE_BORDER).stroke()
-
-    doc
-      .font('Helvetica-Bold')
-      .fontSize(11)
-      .fillColor(ORANGE)
-      .text('YOUR 3-STEP PRE-BOARDING & ONBOARDING ROADMAP', M_L + 16, roadTop + 14)
-
     const steps = [
       {
         num: '1',
         title: `Accept Digitally & Reply to ${COMPANY_SUPPORT_EMAIL} (Within ${validDays} Days)`,
-        desc: `Sign via your Offer Portal link AND send a mandatory confirmation email to ${COMPANY_SUPPORT_EMAIL} on or before ${expiryDateLong} stating: "I accept this offer in my full consciousness and agree to all terms, conditions, and company compliances."`,
+        desc: `Sign via your Offer Portal link AND send a mandatory confirmation email to ${COMPANY_SUPPORT_EMAIL} on or before ${expiryDateLong} stating: "I accept this offer in my full consciousness and agree to all terms, conditions, and company compliances." You must also include your Full Name, Application Email, and Phone Number used during your internship/full-time application submission.`,
       },
       {
         num: '2',
@@ -620,8 +611,28 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
       },
     ]
 
+    const stepHeights = steps.map((s) => {
+      const titleH = doc.font('Helvetica-Bold').fontSize(9.8).heightOfString(s.title, { width: CONTENT_W - 64 })
+      const descH = doc.font('Helvetica').fontSize(8.7).heightOfString(s.desc, {
+        width: CONTENT_W - 64,
+        lineGap: 2.2,
+      })
+      return Math.max(54, titleH + 4 + descH + 10)
+    })
+    const roadBoxH = 38 + stepHeights.reduce((sum, h) => sum + h, 0) + 6
+
+    doc.roundedRect(M_L, roadTop, CONTENT_W, roadBoxH, 10).fill(ORANGE_LIGHT)
+    doc.roundedRect(M_L, roadTop, CONTENT_W, roadBoxH, 10).lineWidth(1).strokeColor(ORANGE_BORDER).stroke()
+
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(11)
+      .fillColor(ORANGE)
+      .text('YOUR 3-STEP PRE-BOARDING & ONBOARDING ROADMAP', M_L + 16, roadTop + 14)
+
     let sy = roadTop + 38
-    for (const s of steps) {
+    for (let idx = 0; idx < steps.length; idx++) {
+      const s = steps[idx]
       doc.circle(M_L + 28, sy + 10, 11).fill(NAVY)
       doc
         .font('Helvetica-Bold')
@@ -633,15 +644,16 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
         .fontSize(9.8)
         .fillColor(NAVY)
         .text(s.title, M_L + 48, sy, { width: CONTENT_W - 64 })
+      const descTop = doc.y + 2
       doc
         .font('Helvetica')
         .fontSize(8.7)
         .fillColor(SLATE_TEXT)
-        .text(s.desc, M_L + 48, sy + 13, { width: CONTENT_W - 64, lineGap: 2.2 })
-      sy += 60
+        .text(s.desc, M_L + 48, descTop, { width: CONTENT_W - 64, lineGap: 2.2 })
+      sy += stepHeights[idx]
     }
 
-    y = roadTop + 242
+    y = roadTop + roadBoxH + 16
     doc
       .font('Helvetica')
       .fontSize(10)
@@ -1083,13 +1095,13 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
     y = drawSectionStrip(y, '04. OFFER VALIDITY, MANDATORY EMAIL REVERT & CONDITIONS PRECEDENT')
     doc
       .font('Helvetica')
-      .fontSize(8.9)
+      .fontSize(8.7)
       .fillColor(SLATE_TEXT)
       .text(
-        `This offer shall automatically stand withdrawn if we do not receive BOTH (a) your digital acceptance on the Offer Portal AND (b) your mandatory confirmation email sent to ${COMPANY_SUPPORT_EMAIL} stating "I accept this offer in my full consciousness and agree to all terms, conditions, and company compliances." within ${validDays} calendar days from issue (on or before ${expiryDateLong}). Joining is subject to timely acceptance, Staff Portal onboarding, and verification of pre-boarding documents in Annexure II.`,
+        `This offer shall automatically stand withdrawn if we do not receive BOTH (a) your digital acceptance on the Offer Portal AND (b) your mandatory confirmation email sent to ${COMPANY_SUPPORT_EMAIL} stating "I accept this offer in my full consciousness and agree to all terms, conditions, and company compliances." along with your Full Name, Application Email, and Phone Number used during your internship/full-time application submission (quoting Offer Reference ${offerRef}) within ${validDays} calendar days from issue (on or before ${expiryDateLong}). Joining is subject to timely acceptance, Staff Portal onboarding, and verification of pre-boarding documents in Annexure II.`,
         M_L,
         y,
-        { width: CONTENT_W, lineGap: 2.5 }
+        { width: CONTENT_W, lineGap: 2.3 }
       )
     y = doc.y + 10
 

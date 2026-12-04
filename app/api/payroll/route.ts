@@ -16,6 +16,7 @@ import {
   resolveTargetUserAccess,
 } from '@/lib/rbac-server'
 import { canViewTargetCompensation } from '@/lib/rbac'
+import { getUserLeaveBalancesForYear } from '@/lib/leave-balance-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -363,11 +364,7 @@ export async function GET(request: NextRequest) {
       .eq('user_id', targetUserId)
       .gte('wfh_date', monthStart)
       .lte('wfh_date', monthEnd),
-    supabaseAdmin
-      .from('leave_balances')
-      .select('leave_type, total, used')
-      .eq('user_id', targetUserId)
-      .eq('year', year),
+    getUserLeaveBalancesForYear(targetUserId, year),
   ])
 
   const monthlySalary = showComp ? Number(assignment?.monthly_salary) || 0 : 0
@@ -419,7 +416,7 @@ export async function GET(request: NextRequest) {
       jobTitle: assignment?.role_title || (targetProfile as any)?.designation || null,
     },
     assignment: safeAssignment,
-    leaveBalances: (balancesRes.data || []).map((b: any) => ({ ...b, pending: 0, carried_forward: 0 })),
+    leaveBalances: balancesRes.balances,
     approvedPaidLeaveUsedThisYear,
     summary: showComp ? payroll.summary : maskPayrollSummary(payroll.summary),
     days: showComp ? payroll.days : maskPayrollDays(payroll.days),
