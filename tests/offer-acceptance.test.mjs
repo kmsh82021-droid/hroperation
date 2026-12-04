@@ -46,6 +46,40 @@ function extractPdfPagesText(pdfBuffer) {
   }
 }
 
+/**
+ * Computes the maximum body text Y coordinate (top-down, A4 height = 841.89pt, footer divider at 782pt)
+ * on a 1-indexed page, excluding the running footer text below y=785.
+ */
+function getPageBodyMaxY(pdfBuffer, targetPageOneBased) {
+  const raw = pdfBuffer.toString('latin1')
+  const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g
+  let match
+  let pageNum = 0
+  while ((match = streamRegex.exec(raw)) !== null) {
+    try {
+      const inflated = zlib.inflateSync(Buffer.from(match[1], 'latin1')).toString('latin1')
+      if (!inflated.includes('BT') || !inflated.includes('Tm')) continue
+      pageNum++
+      if (pageNum !== targetPageOneBased) continue
+
+      let maxBodyY = 0
+      const tmRe = /1 0 0 1 ([0-9.-]+) ([0-9.-]+) Tm/g
+      let t
+      while ((t = tmRe.exec(inflated)) !== null) {
+        const docY = 841.89 - parseFloat(t[2])
+        // Running footer sits at y >= 788 (line at FOOTER_Y = 782)
+        if (docY < 785 && docY > maxBodyY) {
+          maxBodyY = docY
+        }
+      }
+      return maxBodyY
+    } catch {
+      // Non-FlateDecode stream
+    }
+  }
+  return 0
+}
+
 function makeSampleOffer(overrides = {}) {
   return {
     id: '11111111-2222-3333-4444-555555555555',
@@ -158,5 +192,58 @@ test('offer email route and public offer acceptance page include Full Name, Appl
   assert.ok(
     /candidate_phone\?:\s*string\s*\|\s*null/.test(publicPage),
     'OfferData in app/offer/[token]/page.tsx must declare candidate_phone?: string | null'
+  )
+
+  // Security & validity consistency: offer routes must escape HTML and compute validity dynamically
+  const publicRoute = fs.readFileSync(path.join(root, 'app/api/offers/[token]/route.ts'), 'utf8')
+  assert.ok(adminRoute.includes('escapeHtml('), 'app/api/admin/offers/route.ts must HTML-escape dynamic email fields')
+  assert.ok(publicRoute.includes('escapeHtml('), 'app/api/offers/[token]/route.ts must HTML-escape untrusted signedName and offer fields')
+  assert.ok(!publicRoute.includes('10-day validity window'), 'app/api/offers/[token]/route.ts must not hardcode 10-day validity')
+  assert.ok(!publicPage.includes('valid for 10 days'), 'app/offer/[token]/page.tsx must not hardcode 10 days validity')
+})
+
+test('generateOfferLetterPdf keeps Page 2 and Page 5 strictly above footer line (y <= 770) even with long fields', async () => {
+  const worstCasePaidAccepted = await generateOfferLetterPdf(
+    makeSampleOffer({
+      id: 'offer-test-long-99999999-aaaa-bbbb-cccc',
+      offer_ref: 'ZN/OFFER/20261204/LONGREF99',
+      candidate_name: 'Venkateshwar Subramanian Krishnamurthy',
+      candidate_email: 'venkateshwar.krishnamurthy.longemail@example.com',
+      role_title: 'Principal Full-Stack AI Systems & Digital Marketing Automation Architect',
+      track: 'Full-Time',
+      department: 'Engineering, Product & AI Growth Operations',
+      location: 'Lucknow / Hybrid (Headquarters & Remote Client Sites)',
+      duration: '6 Months Probation + Full-Time Conversion',
+      monthly_salary: 125450,
+      work_timings: 'Monday to Saturday, 10:00 AM to 6:30 PM IST with Alternate Saturday Half-Day',
+      notice_period_days: 60,
+      status: 'accepted',
+      signed_name: 'Venkateshwar Subramanian Krishnamurthy',
+      accepted_at: '2026-12-05T10:30:00.000Z',
+      accepted_ip: '2401:4900:1c2a:9b40:1234:5678:9abc:def0',
+    })
+  )
+
+  const page2MaxY = getPageBodyMaxY(worstCasePaidAccepted, 2)
+  const page5MaxY = getPageBodyMaxY(worstCasePaidAccepted, 5)
+  assert.ok(page2MaxY > 0 && page2MaxY <= 770, `Page 2 body bottom (${page2MaxY}) must stay clear of footer at y=782`)
+  assert.ok(page5MaxY > 0 && page5MaxY <= 770, `Page 5 body bottom (${page5MaxY}) must stay clear of footer at y=782`)
+
+  const worstCasePending = await generateOfferLetterPdf(
+    makeSampleOffer({
+      role_title: 'Principal Full-Stack AI Systems & Digital Marketing Automation Architect',
+      track: 'Full-Time',
+      department: 'Engineering, Product & AI Growth Operations',
+      location: 'Lucknow / Hybrid (Headquarters & Remote Client Sites)',
+      duration: '6 Months Probation + Full-Time Conversion',
+      monthly_salary: 125450,
+      work_timings: 'Monday to Saturday, 10:00 AM to 6:30 PM IST with Alternate Saturday Half-Day',
+      status: 'sent',
+    })
+  )
+  const pendingPage5MaxY = getPageBodyMaxY(worstCasePending, 5)
+  assert.ok(
+    pendingPage5MaxY > 0 && pendingPage5MaxY <= 770,
+    `Pending Page 5 body bottom (${pendingPage5MaxY}) must stay clear of footer at y=782`
   )
 })

@@ -816,15 +816,16 @@ export function canReviewLeaveRequest(params: {
   actorId: string
   targetUserId: string
   designatedApproverId?: string | null
+  isAssignedApprover?: boolean
 }): { allowed: boolean; reason?: string } {
-  const { actorLevel, actorId, targetUserId, designatedApproverId } = params
+  const { actorLevel, actorId, targetUserId, designatedApproverId, isAssignedApprover } = params
   if (!actorId || !targetUserId) {
     return { allowed: false, reason: 'Invalid actor or target user.' }
   }
   if (actorId === targetUserId) {
     return { allowed: false, reason: 'You cannot approve or reject your own leave request.' }
   }
-  if (designatedApproverId && designatedApproverId === actorId) {
+  if ((designatedApproverId && designatedApproverId === actorId) || isAssignedApprover) {
     return { allowed: true }
   }
   if (['founder', 'admin', 'director', 'hr_admin'].includes(actorLevel)) {

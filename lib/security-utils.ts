@@ -70,3 +70,17 @@ export function detectSafeImageMime(bytes: Uint8Array): SafePhotoMimeType | null
 
   return null
 }
+
+/**
+ * Escapes untrusted or dynamic strings for safe HTML interpolation
+ * (e.g. transactional HTML emails).
+ */
+export function escapeHtml(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) return ''
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}

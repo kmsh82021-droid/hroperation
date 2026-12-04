@@ -10,6 +10,8 @@ import {
   sumPendingDays,
   computeAnnualCarryForward,
   computeRemainingBalance,
+  normalizeAttendanceTimestamp,
+  computeAttendanceTotalHours,
 } from '../lib/leave-balance.ts'
 
 test('extractCarryConfig parses valid metadata and falls back safely on missing or malformed values', () => {
@@ -181,5 +183,42 @@ test('roundDays eliminates IEEE-754 floating point noise on fractional leave bal
       { leaveType: 'annual', year: 2026 }
     ),
     0.3
+  )
+})
+
+test('normalizeAttendanceTimestamp converts legacy HH:MM strings using workDate and preserves ISO values', () => {
+  assert.equal(normalizeAttendanceTimestamp('09:30', '2026-12-04'), '2026-12-04T09:30:00.000Z')
+  assert.equal(normalizeAttendanceTimestamp('9:05:30', '2026-12-04'), '2026-12-04T09:05:30.000Z')
+  const iso = '2026-12-04T04:00:00.000Z'
+  assert.equal(normalizeAttendanceTimestamp(iso, '2026-12-04'), iso)
+  assert.equal(normalizeAttendanceTimestamp('25:99', '2026-12-04'), '25:99')
+})
+
+test('computeAttendanceTotalHours subtracts valid break intervals and guards invalid ordering', () => {
+  // 09:00 to 18:00 (9h) minus 13:00..14:00 (1h break) = 8.0h
+  assert.equal(
+    computeAttendanceTotalHours({
+      clock_in: '2026-12-04T09:00:00.000Z',
+      clock_out: '2026-12-04T18:00:00.000Z',
+      break_start: '2026-12-04T13:00:00.000Z',
+      break_end: '2026-12-04T14:00:00.000Z',
+    }),
+    8
+  )
+  // No break -> full span
+  assert.equal(
+    computeAttendanceTotalHours({
+      clock_in: '2026-12-04T09:00:00.000Z',
+      clock_out: '2026-12-04T17:30:00.000Z',
+    }),
+    8.5
+  )
+  // clock_out before clock_in -> null
+  assert.equal(
+    computeAttendanceTotalHours({
+      clock_in: '2026-12-04T18:00:00.000Z',
+      clock_out: '2026-12-04T09:00:00.000Z',
+    }),
+    null
   )
 })

@@ -16,7 +16,12 @@ import {
   canReviewAttendanceCorrection,
   canReviewLeaveRequest,
 } from '@/lib/rbac'
-import { extractLeaveYear, roundDays } from '@/lib/leave-balance'
+import {
+  computeAttendanceTotalHours,
+  extractLeaveYear,
+  normalizeAttendanceTimestamp,
+  roundDays,
+} from '@/lib/leave-balance'
 import { getUserLeaveBalanceSnapshot } from '@/lib/leave-balance-server'
 
 type CorrectionField = 'clock_in' | 'clock_out' | 'break_start' | 'break_end'
@@ -66,6 +71,18 @@ async function resolveAccountsEmails(excludeEmail?: string | null): Promise<stri
   return accountsEmails
 }
 
+async function isUserAssignedApprover(targetUserId: string, actorId: string): Promise<boolean> {
+  if (!targetUserId || !actorId || targetUserId === actorId) return false
+  const { data } = await supabaseAdmin
+    .from('user_approvers')
+    .select('approver_id')
+    .eq('user_id', targetUserId)
+    .eq('approver_id', actorId)
+    .limit(1)
+    .maybeSingle()
+  return Boolean(data?.approver_id)
+}
+
 export async function approveLeave(leaveId: string): Promise<{ success: boolean; error?: string }> {
   const ctx = await getServerAccessContext()
   if (!ctx) return { success: false, error: 'Not authenticated' }
@@ -78,11 +95,17 @@ export async function approveLeave(leaveId: string): Promise<{ success: boolean;
 
   if (!leave) return { success: false, error: 'Leave request not found' }
 
+  const assignedApprover =
+    leave.approver_id !== ctx.userId && leave.user_id !== ctx.userId
+      ? await isUserAssignedApprover(leave.user_id, ctx.userId)
+      : false
+
   const authz = canReviewLeaveRequest({
     actorLevel: ctx.access.accessLevel,
     actorId: ctx.userId,
     targetUserId: leave.user_id,
     designatedApproverId: leave.approver_id,
+    isAssignedApprover: assignedApprover,
   })
   if (!authz.allowed) {
     return { success: false, error: authz.reason ?? 'Not authorised to approve this request' }
@@ -201,11 +224,17 @@ export async function rejectLeave(leaveId: string, reason: string): Promise<{ su
 
   if (!leave) return { success: false, error: 'Leave request not found' }
 
+  const assignedApprover =
+    leave.approver_id !== ctx.userId && leave.user_id !== ctx.userId
+      ? await isUserAssignedApprover(leave.user_id, ctx.userId)
+      : false
+
   const authz = canReviewLeaveRequest({
     actorLevel: ctx.access.accessLevel,
     actorId: ctx.userId,
     targetUserId: leave.user_id,
     designatedApproverId: leave.approver_id,
+    isAssignedApprover: assignedApprover,
   })
   if (!authz.allowed) {
     return { success: false, error: authz.reason ?? 'Not authorised to reject this request' }
@@ -320,13 +349,10 @@ export async function approveCorrection(correctionId: string): Promise<{ success
     .maybeSingle()
 
   // Normalise legacy "HH:MM" values
-  let proposedISO = correction.proposed_value
-  if (!proposedISO.includes('T') && attendanceRow?.work_date) {
-    const [h, m] = proposedISO.split(':').map(Number)
-    const dt = new Date(`${attendanceRow.work_date}T00:00:00.000Z`)
-    dt.setUTCHours(h, m, 0, 0)
-    proposedISO = dt.toISOString()
-  }
+  const proposedISO = normalizeAttendanceTimestamp(
+    correction.proposed_value,
+    attendanceRow?.work_date
+  )
 
   // Mark applied atomically first to prevent concurrent double application
   const { data: updatedCorr, error: corrErr } = await supabaseAdmin
@@ -366,24 +392,18 @@ export async function approveCorrection(correctionId: string): Promise<{ success
     return { success: false, error: attErr.message }
   }
 
-  // Recalculate total_hours when clock_in or clock_out changes so timesheets/payroll stay accurate
-  if (safeField === 'clock_in' || safeField === 'clock_out') {
-    const { data: updatedAtt } = await supabaseAdmin
+  // Recalculate net total_hours (subtracting any valid break interval) whenever any time field changes
+  const { data: updatedAtt } = await supabaseAdmin
+    .from('attendance')
+    .select('clock_in, clock_out, break_start, break_end')
+    .eq('id', correction.attendance_id)
+    .maybeSingle()
+  const newHours = updatedAtt ? computeAttendanceTotalHours(updatedAtt) : null
+  if (newHours !== null) {
+    await supabaseAdmin
       .from('attendance')
-      .select('clock_in, clock_out')
+      .update({ total_hours: newHours })
       .eq('id', correction.attendance_id)
-      .maybeSingle()
-    if (updatedAtt?.clock_in && updatedAtt?.clock_out) {
-      const inMs = new Date(updatedAtt.clock_in).getTime()
-      const outMs = new Date(updatedAtt.clock_out).getTime()
-      if (Number.isFinite(inMs) && Number.isFinite(outMs) && outMs >= inMs) {
-        const newHours = roundDays((outMs - inMs) / 3_600_000)
-        await supabaseAdmin
-          .from('attendance')
-          .update({ total_hours: newHours })
-          .eq('id', correction.attendance_id)
-      }
-    }
   }
 
   await writeAuditLog({

@@ -138,3 +138,54 @@ export function computeRemainingBalance(params: {
   const raw = roundDays(baseTotal + carry - used - pending)
   return params.clampZero === false ? raw : Math.max(0, raw)
 }
+
+/**
+ * Normalizes legacy `"HH:MM"` correction timestamps into full ISO-8601 strings
+ * anchored to `workDate`, leaving valid ISO strings untouched.
+ */
+export function normalizeAttendanceTimestamp(
+  proposedValue: string,
+  workDate?: string | null
+): string {
+  const trimmed = String(proposedValue ?? '').trim()
+  if (!trimmed || trimmed.includes('T') || !workDate || !isValidIsoDate(workDate)) {
+    return trimmed
+  }
+  const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed)
+  if (!match) return trimmed
+  const h = Number(match[1])
+  const m = Number(match[2])
+  const s = match[3] ? Number(match[3]) : 0
+  if (h < 0 || h > 23 || m < 0 || m > 59 || s < 0 || s > 59) return trimmed
+  const dt = new Date(`${workDate}T00:00:00.000Z`)
+  dt.setUTCHours(h, m, s, 0)
+  return dt.toISOString()
+}
+
+/**
+ * Computes net worked hours from clock_in/clock_out minus any valid break interval
+ * (break_start..break_end), rounded to 2 decimal places — consistent with lib/payroll.ts.
+ */
+export function computeAttendanceTotalHours(record: {
+  clock_in?: string | null
+  clock_out?: string | null
+  break_start?: string | null
+  break_end?: string | null
+}): number | null {
+  if (!record.clock_in || !record.clock_out) return null
+  const inMs = new Date(record.clock_in).getTime()
+  const outMs = new Date(record.clock_out).getTime()
+  if (!Number.isFinite(inMs) || !Number.isFinite(outMs) || outMs < inMs) return null
+
+  let breakMs = 0
+  if (record.break_start && record.break_end) {
+    const bs = new Date(record.break_start).getTime()
+    const be = new Date(record.break_end).getTime()
+    if (Number.isFinite(bs) && Number.isFinite(be) && be > bs) {
+      breakMs = be - bs
+    }
+  }
+
+  const netMs = Math.max(0, outMs - inMs - breakMs)
+  return roundDays(netMs / 3_600_000)
+}

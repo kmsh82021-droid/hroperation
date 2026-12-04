@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { sanitizeRedirectPath, detectSafeImageMime } from '../lib/security-utils.ts'
+import { sanitizeRedirectPath, detectSafeImageMime, escapeHtml } from '../lib/security-utils.ts'
 
 test('sanitizeRedirectPath allows same-origin relative paths and blocks open redirects', () => {
   assert.equal(sanitizeRedirectPath('/'), '/')
@@ -55,9 +55,24 @@ function collectTsFiles(dir) {
   return results
 }
 
-test('SB1 schema-drift regression guard: no app/ or lib/ query selects/writes dropped columns', () => {
+test('escapeHtml neutralizes HTML tags, quotes, and ampersands safely', () => {
+  assert.equal(escapeHtml('Sales & Marketing'), 'Sales &amp; Marketing')
+  assert.equal(
+    escapeHtml('<a href="https://evil.test">Click \'here\'</a>'),
+    '&lt;a href=&quot;https://evil.test&quot;&gt;Click &#39;here&#39;&lt;/a&gt;'
+  )
+  assert.equal(escapeHtml(null), '')
+  assert.equal(escapeHtml(undefined), '')
+  assert.equal(escapeHtml(42), '42')
+})
+
+test('SB1 schema-drift regression guard: no app/, lib/, or components/ query selects/writes dropped columns', () => {
   const root = process.cwd()
-  const files = [...collectTsFiles(path.join(root, 'app')), ...collectTsFiles(path.join(root, 'lib'))]
+  const files = [
+    ...collectTsFiles(path.join(root, 'app')),
+    ...collectTsFiles(path.join(root, 'lib')),
+    ...collectTsFiles(path.join(root, 'components')),
+  ]
 
   const forbiddenPatterns = [
     // Dropped leave_balances columns in PostgREST select/update/upsert/insert calls
@@ -69,10 +84,14 @@ test('SB1 schema-drift regression guard: no app/ or lib/ query selects/writes dr
       name: 'leave_balances write pending/carried_forward',
       regex: /from\(['"]leave_balances['"]\)[\s\S]{0,160}\.(update|upsert|insert)\(\s*\{[^}]*\b(pending|carried_forward)\s*:/,
     },
-    // Dropped user_profiles columns in PostgREST select/update/insert calls
+    // Dropped user_profiles columns in PostgREST select/update/insert calls (direct or embedded relation)
     {
       name: 'user_profiles select dropped columns',
       regex: /from\(['"]user_profiles['"]\)[\s\S]{0,220}\.select\(['"][^'"]*\b(max_carry_forward|carry_forward_days|avatar_url|is_email_verified)\b[^'"]*['"]\)/,
+    },
+    {
+      name: 'user_profiles embedded relation select dropped columns',
+      regex: /user_profiles(?:![a-zA-Z0-9_]+)?\([^)]*\b(max_carry_forward|carry_forward_days|avatar_url|is_email_verified)\b[^)]*\)/,
     },
     {
       name: 'user_profiles write dropped columns',

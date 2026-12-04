@@ -323,7 +323,7 @@ test('leave and correction approval RBAC enforces hr_admin/director/admin/founde
     assert.equal(canViewLeaveRecords(level), true)
   }
 
-  // Manager can review ONLY if designatedApproverId matches actorId
+  // Manager can review if designatedApproverId matches OR if listed in user_approvers (priority 1-3)
   assert.equal(
     canReviewLeaveRequest({
       actorLevel: 'manager',
@@ -332,6 +332,27 @@ test('leave and correction approval RBAC enforces hr_admin/director/admin/founde
       designatedApproverId: 'mgr-1',
     }).allowed,
     true
+  )
+  assert.equal(
+    canReviewLeaveRequest({
+      actorLevel: 'manager',
+      actorId: 'mgr-2',
+      targetUserId: 'emp-1',
+      designatedApproverId: 'mgr-1',
+      isAssignedApprover: true,
+    }).allowed,
+    true
+  )
+  // Even with isAssignedApprover=true, anti-self-approval MUST still block self-review
+  assert.equal(
+    canReviewLeaveRequest({
+      actorLevel: 'manager',
+      actorId: 'emp-1',
+      targetUserId: 'emp-1',
+      designatedApproverId: 'emp-1',
+      isAssignedApprover: true,
+    }).allowed,
+    false
   )
   assert.equal(
     canReviewLeaveRequest({

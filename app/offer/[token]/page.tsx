@@ -120,11 +120,20 @@ export default function PublicOfferAcceptancePage() {
     Number(offer.holiday_leaves || 0) +
     Number(offer.medical_leaves || 0)
 
+  const createdMs = offer.created_at ? new Date(offer.created_at).getTime() : null
   const expiryMs = offer.expires_at
     ? new Date(offer.expires_at).getTime()
-    : offer.created_at
-    ? new Date(offer.created_at).getTime() + 10 * 24 * 60 * 60 * 1000
+    : createdMs != null && !Number.isNaN(createdMs)
+    ? createdMs + 10 * 24 * 60 * 60 * 1000
     : null
+  const validDays =
+    createdMs != null &&
+    expiryMs != null &&
+    !Number.isNaN(createdMs) &&
+    !Number.isNaN(expiryMs) &&
+    expiryMs > createdMs
+      ? Math.max(1, Math.round((expiryMs - createdMs) / (24 * 60 * 60 * 1000)))
+      : 10
   const isExpired =
     offer.status === "sent" && expiryMs != null && !Number.isNaN(expiryMs) && Date.now() > expiryMs
   const expiryLabel =
@@ -318,7 +327,7 @@ export default function PublicOfferAcceptancePage() {
               <AlertCircle className="h-10 w-10 text-amber-400 mx-auto" />
               <h3 className="text-lg font-extrabold text-amber-300">Offer Expired (Auto-Withdrawn)</h3>
               <p className="text-xs text-amber-200/85">
-                This Offer Cum Appointment Letter was valid for 10 days (until {expiryLabel}) and has automatically stood withdrawn. Please contact <strong>founder@team.zivicnexus.com</strong> if you need a re-issued offer.
+                This Offer Cum Appointment Letter was valid for {validDays} {validDays === 1 ? "day" : "days"} (until {expiryLabel}) and has automatically stood withdrawn. Please contact <strong>founder@team.zivicnexus.com</strong> if you need a re-issued offer.
               </p>
             </div>
           ) : (

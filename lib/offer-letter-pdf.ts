@@ -965,13 +965,13 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
     // =====================================================================
     addTrackedPage('formal', 'Offer Letter')
 
-    y = 104
+    y = 98
     doc.font('Helvetica-Bold').fontSize(10.5).fillColor(NAVY).text(`Dear ${candidateName},`, M_L, y)
-    y += 18
+    y += 16
 
     doc
       .font('Helvetica')
-      .fontSize(9.5)
+      .fontSize(9.4)
       .fillColor(SLATE_TEXT)
       .text(
         `With reference to your application and subsequent evaluation/interview with us, we are pleased to offer you ${
@@ -979,9 +979,9 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
         } with ${COMPANY_LEGAL}${department ? ` in the ${department} department` : ''} as ${roleTitle} (${track}) on the following terms and conditions:`,
         M_L,
         y,
-        { width: CONTENT_W, lineGap: 3 }
+        { width: CONTENT_W, lineGap: 2.6 }
       )
-    y = doc.y + 12
+    y = doc.y + 10
 
     // 01. ROLE & PLACE OF POSTING
     y = drawSectionStrip(y, '01. ROLE, DEPARTMENT & PLACE OF POSTING')
@@ -991,49 +991,49 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
         : ''
     doc
       .font('Helvetica')
-      .fontSize(9.2)
+      .fontSize(9.1)
       .fillColor(SLATE_TEXT)
       .text(
         `Your initial posting will be at ${location}${durationPhrase}. Depending on business and project needs, you may be assigned to work remotely, in hybrid mode, or at any designated Zivic Nexus office or project location without additional remuneration.`,
         M_L,
         y,
-        { width: CONTENT_W, lineGap: 3 }
+        { width: CONTENT_W, lineGap: 2.6 }
       )
-    y = doc.y + 6
+    y = doc.y + 5
     doc
       .font('Helvetica-Bold')
-      .fontSize(9.2)
+      .fontSize(9.1)
       .fillColor(NAVY)
       .text(`Expected Joining Date: You are requested to join on or before ${joiningDateLong}.`, M_L, y, {
         width: CONTENT_W,
       })
-    y = doc.y + 12
+    y = doc.y + 10
 
     // 02. COMPENSATION / STIPEND
     y = drawSectionStrip(y, isUnpaid ? '02. STIPEND, AICTE NON-FEE UNDERTAKING & RECOGNITION' : '02. COMPENSATION & PAY GRADE')
     if (isUnpaid) {
       doc
         .font('Helvetica-Bold')
-        .fontSize(9.5)
+        .fontSize(9.4)
         .fillColor(NAVY)
         .text('Stipend: Unpaid Internship - Rs. 0/- (Rupees Zero Only) per month.', M_L, y, {
           width: CONTENT_W,
         })
-      y = doc.y + 5
+      y = doc.y + 4
       doc
         .font('Helvetica')
-        .fontSize(9.2)
+        .fontSize(9.1)
         .fillColor(SLATE_TEXT)
         .text(
           'Zero-Fee Confirmation: In strict accordance with AICTE National Internship Portal guidelines and Zivic Nexus ethics, Zivic Nexus does NOT charge any fee, training cost, or monetary amount from students or interns for participating in this internship program. Upon successful completion of your assigned deliverables and tenure, you will receive an official Internship Completion Certificate and performance evaluation (with consideration for future paid opportunities based on merit).',
           M_L,
           y,
-          { width: CONTENT_W, lineGap: 3 }
+          { width: CONTENT_W, lineGap: 2.6 }
         )
     } else {
       doc
         .font('Helvetica-Bold')
-        .fontSize(9.5)
+        .fontSize(9.4)
         .fillColor(NAVY)
         .text(
           `Monthly ${isInternship ? 'Stipend' : 'Fixed Salary'}: ${formatInr(monthlySalary)} (Rupees ${numberToIndianWords(monthlySalary)}) per month`,
@@ -1041,10 +1041,10 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
           y,
           { width: CONTENT_W }
         )
-      y = doc.y + 4
+      y = doc.y + 3.5
       doc
         .font('Helvetica-Bold')
-        .fontSize(9.2)
+        .fontSize(9.1)
         .fillColor(ORANGE)
         .text(
           `Annualized Total Compensation: ${formatInr(annualSalary)} (Rupees ${numberToIndianWords(annualSalary)}) per annum`,
@@ -1052,44 +1052,44 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
           y,
           { width: CONTENT_W }
         )
-      y = doc.y + 5
+      y = doc.y + 4.5
       doc
         .font('Helvetica')
-        .fontSize(9)
+        .fontSize(8.9)
         .fillColor(SLATE_TEXT)
         .text(
           `Your compensation follows Zivic Nexus's transparent Daily Pay Grade framework (${workingDays} working days/month, ${dailyHours} hours/day full-day target -> Rs. ${dailyPay.toLocaleString('en-IN')}/day, Rs. ${hourlyPay.toLocaleString('en-IN')}/hour pro-rata), detailed in Annexure I. In the month of joining or separation, pay is pro-rated strictly on verified days/hours worked and manager-approved paid leaves. All payments are subject to prevailing Indian tax regulations.`,
           M_L,
           y,
-          { width: CONTENT_W, lineGap: 2.8 }
+          { width: CONTENT_W, lineGap: 2.5 }
         )
     }
-    y = doc.y + 12
+    y = doc.y + 10
 
     // 03. WORK TIMINGS, LEAVES & NOTICE PERIOD
     y = drawSectionStrip(y, '03. WORK TIMINGS, LEAVE ENTITLEMENT & MANDATORY NOTICE PERIOD')
     doc
       .font('Helvetica')
-      .fontSize(9.1)
+      .fontSize(9)
       .fillColor(SLATE_TEXT)
       .text(
         `Work Timings: ${workTimings} (Daily Target: ${dailyHours} hours/day across ${workingDays} working days/month). Attendance is recorded daily on the Zivic Nexus Staff Portal via Face ID and verified work-location check-in/out.`,
         M_L,
         y,
-        { width: CONTENT_W, lineGap: 2.8 }
+        { width: CONTENT_W, lineGap: 2.5 }
       )
-    y = doc.y + 4
+    y = doc.y + 3.5
     doc
       .font('Helvetica')
-      .fontSize(9.1)
+      .fontSize(9)
       .fillColor(SLATE_TEXT)
       .text(
         `Leave Entitlement: Total ${totalLeaves} Allowed Leaves (${casualLeaves} Casual, ${holidayLeaves} Holiday, ${medicalLeaves} Medical), subject to manager approval on the Staff Portal Leave Calendar. Mandatory Notice Period: ${noticeDays} Days written notice is required for resignation or separation (detailed in Annexure II).`,
         M_L,
         y,
-        { width: CONTENT_W, lineGap: 2.8 }
+        { width: CONTENT_W, lineGap: 2.5 }
       )
-    y = doc.y + 12
+    y = doc.y + 10
 
     // 04. OFFER VALIDITY & CONDITIONS PRECEDENT
     y = drawSectionStrip(y, '04. OFFER VALIDITY, MANDATORY EMAIL REVERT & CONDITIONS PRECEDENT')
@@ -1101,62 +1101,71 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
         `This offer shall automatically stand withdrawn if we do not receive BOTH (a) your digital acceptance on the Offer Portal AND (b) your mandatory confirmation email sent to ${COMPANY_SUPPORT_EMAIL} stating "I accept this offer in my full consciousness and agree to all terms, conditions, and company compliances." along with your Full Name, Application Email, and Phone Number used during your internship/full-time application submission (quoting Offer Reference ${offerRef}) within ${validDays} calendar days from issue (on or before ${expiryDateLong}). Joining is subject to timely acceptance, Staff Portal onboarding, and verification of pre-boarding documents in Annexure II.`,
         M_L,
         y,
-        { width: CONTENT_W, lineGap: 2.3 }
+        { width: CONTENT_W, lineGap: 2.2 }
       )
     y = doc.y + 10
 
     // Authorised Signatory + Stamp PNG on left, Quick Acceptance Summary on right
-    const sigRowY = y
-    drawProprietorStampBlock(M_L, sigRowY, false)
+    // Automatically use compact signature layout (or break page on extreme wrap) so footer at y=782 is never overlapped
+    let sigRowY = y
+    let compactSig = sigRowY > 622
+    let ackH = compactSig ? 114 : 130
+    if (sigRowY + Math.max(ackH, compactSig ? 112 : 138) > 770) {
+      addTrackedPage('formal', 'Offer Letter')
+      sigRowY = 104
+      compactSig = false
+      ackH = 130
+    }
+    drawProprietorStampBlock(M_L, sigRowY, compactSig)
 
     // Right side: Quick Acknowledgement Box
     const ackX = M_L + 245
     const ackW = CONTENT_W - 245
     if (offer.status === 'accepted') {
-      doc.roundedRect(ackX, sigRowY, ackW, 134, 8).fill(EMERALD_BG)
-      doc.roundedRect(ackX, sigRowY, ackW, 134, 8).lineWidth(1.2).strokeColor(EMERALD_BORDER).stroke()
+      doc.roundedRect(ackX, sigRowY, ackW, ackH, 8).fill(EMERALD_BG)
+      doc.roundedRect(ackX, sigRowY, ackW, ackH, 8).lineWidth(1.2).strokeColor(EMERALD_BORDER).stroke()
       doc
         .font('Helvetica-Bold')
-        .fontSize(9)
+        .fontSize(compactSig ? 8.5 : 9)
         .fillColor(EMERALD)
-        .text('DIGITALLY ACCEPTED & SIGNED', ackX + 12, sigRowY + 11)
+        .text('DIGITALLY ACCEPTED & SIGNED', ackX + 12, sigRowY + (compactSig ? 9 : 11))
       doc
         .font('Helvetica')
-        .fontSize(8.2)
+        .fontSize(compactSig ? 7.8 : 8.2)
         .fillColor(SLATE_TEXT)
         .text(
           `Signed By: ${sanitizePdfText(offer.signed_name || candidateName)}\nAccepted On: ${formatIstTimestamp(
             offer.accepted_at
-          )}\nIP Address: ${sanitizePdfText(offer.accepted_ip || 'Logged')}\nReporting Date: ${joiningDateLong}\nCloudflare D1 Audit ID:\n${offer.id}`,
+          )}\nIP Address: ${sanitizePdfText(offer.accepted_ip || 'Logged')}\nReporting Date: ${joiningDateLong}\nCloudflare D1 Audit ID: ${offer.id}`,
           ackX + 12,
-          sigRowY + 27,
-          { width: ackW - 24, lineGap: 3 }
+          sigRowY + (compactSig ? 23 : 27),
+          { width: ackW - 24, lineGap: compactSig ? 2.2 : 3 }
         )
     } else {
-      doc.roundedRect(ackX, sigRowY, ackW, 134, 8).fill(LIGHT_BG)
-      doc.roundedRect(ackX, sigRowY, ackW, 134, 8).lineWidth(0.8).strokeColor(BORDER).stroke()
+      doc.roundedRect(ackX, sigRowY, ackW, ackH, 8).fill(LIGHT_BG)
+      doc.roundedRect(ackX, sigRowY, ackW, ackH, 8).lineWidth(0.8).strokeColor(BORDER).stroke()
       doc
         .font('Helvetica-Bold')
-        .fontSize(8.8)
+        .fontSize(compactSig ? 8.4 : 8.8)
         .fillColor(NAVY)
-        .text('ACKNOWLEDGEMENT & ACCEPTANCE', ackX + 12, sigRowY + 10)
+        .text('ACKNOWLEDGEMENT & ACCEPTANCE', ackX + 12, sigRowY + (compactSig ? 8 : 10))
       doc
         .font('Helvetica')
-        .fontSize(8)
+        .fontSize(compactSig ? 7.6 : 8)
         .fillColor(SLATE_TEXT)
         .text(
           'I have read and understood all terms and conditions relating to my engagement/employment and unconditionally accept the same.',
           ackX + 12,
-          sigRowY + 24,
-          { width: ackW - 24, lineGap: 2.2 }
+          sigRowY + (compactSig ? 21 : 24),
+          { width: ackW - 24, lineGap: compactSig ? 1.8 : 2.2 }
         )
       doc
         .font('Helvetica')
-        .fontSize(8.2)
+        .fontSize(compactSig ? 7.9 : 8.2)
         .fillColor(MUTED)
-        .text('Reporting Date: _______________________', ackX + 12, sigRowY + 68)
-        .text('Signature: ____________________________', ackX + 12, sigRowY + 89)
-        .text('Date: _________________________________', ackX + 12, sigRowY + 110)
+        .text('Reporting Date: _______________________', ackX + 12, sigRowY + (compactSig ? 58 : 66))
+        .text('Signature: ____________________________', ackX + 12, sigRowY + (compactSig ? 76 : 87))
+        .text('Date: _________________________________', ackX + 12, sigRowY + (compactSig ? 94 : 108))
     }
 
     // =====================================================================

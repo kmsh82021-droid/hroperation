@@ -6,6 +6,7 @@ import { createOfferInD1, listOffersFromD1 } from '@/lib/offers-d1'
 import { buildOfferRef, generateOfferLetterPdf, getOfferExpiryIso } from '@/lib/offer-letter-pdf'
 import { getIstDateString } from '@/lib/payroll'
 import { getServerAccessContext } from '@/lib/rbac-server'
+import { escapeHtml } from '@/lib/security-utils'
 import {
   canOverrideOfferSalary,
   canReadCareerRoles,
@@ -205,6 +206,21 @@ export async function POST(request: NextRequest) {
   )
   const mandatoryMailtoUrl = `mailto:contact@zivicnexus.com?subject=${mailtoSubject}&body=${mailtoBody}`
 
+  const safeCandidateName = escapeHtml(candidateName)
+  const safeOfferRef = escapeHtml(offerRef)
+  const safeExpiryDateDisplay = escapeHtml(expiryDateDisplay)
+  const safeRoleTitle = escapeHtml(offer.role_title)
+  const safeTrack = escapeHtml(offer.track)
+  const safeDepartment = escapeHtml(offer.department)
+  const safeDuration = escapeHtml(offer.duration)
+  const safeCompLabel = escapeHtml(offer.compensation_label)
+  const safeWorkTimings = escapeHtml(offer.work_timings)
+  const safeLocation = escapeHtml(offer.location)
+  const safeJoinedDate = escapeHtml(offer.joined_date)
+  const safeAcceptUrl = escapeHtml(acceptUrl)
+  const safePdfUrl = escapeHtml(pdfUrl)
+  const safeMailtoUrl = escapeHtml(mandatoryMailtoUrl)
+
   const emailRes = await sendEmail({
     to: candidateEmail,
     subject: `Official Offer Cum Appointment Letter — ${offer.role_title} at Zivic Nexus (${offerRef})`,
@@ -217,57 +233,57 @@ export async function POST(request: NextRequest) {
             Zivic Nexus · Official Offer Cum Appointment Letter
           </p>
           <h2 style="margin:6px 0 2px;color:#0f172a;font-size:21px;">
-            Dear ${candidateName}, Greetings and Welcome to the Zivic Nexus Family!
+            Dear ${safeCandidateName}, Greetings and Welcome to the Zivic Nexus Family!
           </h2>
-          <p style="margin:0;font-size:12px;color:#64748b;">Reference No: <strong>${offerRef}</strong> · Valid Until: <strong>${expiryDateDisplay}</strong></p>
+          <p style="margin:0;font-size:12px;color:#64748b;">Reference No: <strong>${safeOfferRef}</strong> · Valid Until: <strong>${safeExpiryDateDisplay}</strong></p>
         </div>
 
         <p style="font-size:14px;line-height:1.65;color:#1e293b;">
           Further to our discussion and evaluation, we are pleased to offer you the position of
-          <strong>${offer.role_title}</strong> (${offer.track} · ${offer.department}) at <strong>Zivic Nexus</strong>.
+          <strong>${safeRoleTitle}</strong> (${safeTrack} · ${safeDepartment}) at <strong>Zivic Nexus</strong>.
           Please find your complete branded <strong>Offer Cum Appointment Letter Pack (PDF)</strong> enclosed with this email.
         </p>
 
         <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:16px;margin:18px 0;font-size:13px;line-height:1.75;">
-          <div><strong>Offer Reference:</strong> ${offerRef}</div>
-          <div><strong>Role &amp; Department:</strong> ${offer.role_title} (${offer.track} · ${offer.department})</div>
-          ${offer.duration ? `<div><strong>Duration:</strong> ${offer.duration}</div>` : ''}
-          <div><strong>Compensation / Stipend:</strong> ${offer.compensation_label}</div>
-          <div><strong>Work Timings:</strong> ${offer.work_timings} (${offer.daily_target_hours} hrs/day · ${offer.working_days_per_month} working days/mo)</div>
-          <div><strong>Location:</strong> ${offer.location}</div>
+          <div><strong>Offer Reference:</strong> ${safeOfferRef}</div>
+          <div><strong>Role &amp; Department:</strong> ${safeRoleTitle} (${safeTrack} · ${safeDepartment})</div>
+          ${offer.duration ? `<div><strong>Duration:</strong> ${safeDuration}</div>` : ''}
+          <div><strong>Compensation / Stipend:</strong> ${safeCompLabel}</div>
+          <div><strong>Work Timings:</strong> ${safeWorkTimings} (${offer.daily_target_hours} hrs/day · ${offer.working_days_per_month} working days/mo)</div>
+          <div><strong>Location:</strong> ${safeLocation}</div>
           <div><strong>Leave Allowance:</strong> ${totalLeaves} Total (${offer.casual_leaves} Casual · ${offer.holiday_leaves} Holiday · ${offer.medical_leaves} Medical)</div>
           <div><strong>Mandatory Notice Period:</strong> ${offer.notice_period_days} Days</div>
-          <div><strong>Tentative Joining Date:</strong> ${offer.joined_date}</div>
+          <div><strong>Tentative Joining Date:</strong> ${safeJoinedDate}</div>
         </div>
 
         <div style="background:#f8fafc;border:2px solid #0f172a;border-radius:12px;padding:15px 16px;margin:16px 0;font-size:13px;line-height:1.65;color:#0f172a;">
           <div style="font-size:11px;font-weight:bold;letter-spacing:0.8px;color:#ea580c;text-transform:uppercase;margin-bottom:6px;">
-            Mandatory Email Confirmation Required (Before ${expiryDateDisplay})
+            Mandatory Email Confirmation Required (Before ${safeExpiryDateDisplay})
           </div>
-          You must send an acceptance email to <strong>contact@zivicnexus.com</strong> quoting Offer Reference <strong>${offerRef}</strong> that MUST include BOTH:
+          You must send an acceptance email to <strong>contact@zivicnexus.com</strong> quoting Offer Reference <strong>${safeOfferRef}</strong> that MUST include BOTH:
           <ul style="margin:8px 0 8px 18px;padding:0;color:#0f172a;">
             <li style="margin-bottom:4px;">The exact acceptance declaration shown below, <strong>AND</strong></li>
-            <li>Your <strong>Full Name</strong>, <strong>Email Address</strong>, and <strong>Phone Number</strong> used during your internship/full-time application submission (plus Offer Reference <strong>${offerRef}</strong>).</li>
+            <li>Your <strong>Full Name</strong>, <strong>Email Address</strong>, and <strong>Phone Number</strong> used during your internship/full-time application submission (plus Offer Reference <strong>${safeOfferRef}</strong>).</li>
           </ul>
           <blockquote style="margin:10px 0;padding:10px 12px;background:#fff7ed;border-left:4px solid #ea580c;font-style:italic;font-weight:bold;color:#0f172a;">
             "${mandatoryReplyDeclaration}"
           </blockquote>
           <div style="margin-top:10px;">
-            <a href="${mandatoryMailtoUrl}" style="display:inline-block;background:#0f172a;color:#ffffff;font-weight:bold;text-decoration:none;padding:9px 18px;border-radius:8px;font-size:12.5px;">
+            <a href="${safeMailtoUrl}" style="display:inline-block;background:#0f172a;color:#ffffff;font-weight:bold;text-decoration:none;padding:9px 18px;border-radius:8px;font-size:12.5px;">
               Send Mandatory Acceptance Email to contact@zivicnexus.com →
             </a>
           </div>
         </div>
 
         <div style="text-align:center;margin:24px 0;">
-          <a href="${acceptUrl}" style="display:inline-block;background:#ea580c;color:#ffffff;font-weight:bold;text-decoration:none;padding:13px 28px;border-radius:10px;font-size:14px;">
+          <a href="${safeAcceptUrl}" style="display:inline-block;background:#ea580c;color:#ffffff;font-weight:bold;text-decoration:none;padding:13px 28px;border-radius:10px;font-size:14px;">
             Review Full Offer &amp; Accept Digitally →
           </a>
         </div>
 
         <p style="font-size:12px;color:#64748b;text-align:center;margin-bottom:20px;">
-          Direct Offer Portal Link: <a href="${acceptUrl}" style="color:#ea580c;">${acceptUrl}</a><br/>
-          Download Offer PDF Copy: <a href="${pdfUrl}" style="color:#0f172a;">Download Official PDF</a>
+          Direct Offer Portal Link: <a href="${safeAcceptUrl}" style="color:#ea580c;">${safeAcceptUrl}</a><br/>
+          Download Offer PDF Copy: <a href="${safePdfUrl}" style="color:#0f172a;">Download Official PDF</a>
         </p>
 
         <div style="border-top:1px solid #e2e8f0;padding-top:14px;font-size:12.5px;line-height:1.6;color:#475569;">

@@ -3,6 +3,7 @@ import { getOfferByToken, recordOfferDecisionInD1 } from '@/lib/offers-d1'
 import { buildOfferRef, generateOfferLetterPdf, getOfferExpiryIso } from '@/lib/offer-letter-pdf'
 import { getLarkTenantAccessToken } from '@/lib/lark'
 import { sendEmail } from '@/lib/email'
+import { escapeHtml } from '@/lib/security-utils'
 
 export const dynamic = 'force-dynamic'
 
@@ -60,13 +61,18 @@ export async function POST(
     )
   }
 
-  // Enforce 10-day automatic withdrawal / offer expiry (matching enterprise offer validity)
-  const expiryTime = new Date(getOfferExpiryIso(existing)).getTime()
+  // Enforce automatic withdrawal / offer expiry (matching configured offer validity)
+  const expiryIso = getOfferExpiryIso(existing)
+  const expiryTime = new Date(expiryIso).getTime()
+  const issuedTime = new Date(existing.created_at || Date.now()).getTime()
+  const validDays =
+    !Number.isNaN(issuedTime) && !Number.isNaN(expiryTime) && expiryTime > issuedTime
+      ? Math.max(1, Math.round((expiryTime - issuedTime) / (24 * 60 * 60 * 1000)))
+      : 10
   if (!Number.isNaN(expiryTime) && Date.now() > expiryTime) {
     return NextResponse.json(
       {
-        error:
-          'This Offer Cum Appointment Letter has expired (10-day validity window elapsed) and stands automatically withdrawn. Please contact Zivic Nexus HR if you require a re-issued offer.',
+        error: `This Offer Cum Appointment Letter has expired (${validDays}-day validity window elapsed) and stands automatically withdrawn. Please contact Zivic Nexus HR if you require a re-issued offer.`,
         expired: true,
         offer: existing,
       },
@@ -138,6 +144,15 @@ export async function POST(
     }
   }
 
+  const safeOfferRef = escapeHtml(offerRef)
+  const safeCandidateName = escapeHtml(existing.candidate_name)
+  const safeCandidateEmail = escapeHtml(existing.candidate_email)
+  const safeRoleTitle = escapeHtml(existing.role_title)
+  const safeSignedName = escapeHtml(signedName)
+  const safeIp = escapeHtml(ip || 'Recorded')
+  const safeRecordId = escapeHtml(existing.id)
+  const safeTimestamp = escapeHtml(updated?.accepted_at || new Date().toISOString())
+
   await sendEmail({
     to: [existing.candidate_email, founderEmail],
     subject: `Offer ${decisionLabel} — ${existing.candidate_name} (${existing.role_title}) [${offerRef}]`,
@@ -146,19 +161,19 @@ export async function POST(
     html: `
       <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:14px;">
         <h2 style="margin:0 0 8px;color:${body.decision === 'accepted' ? '#059669' : '#dc2626'};">
-          Offer ${decisionLabel} — ${offerRef}
+          Offer ${decisionLabel} — ${safeOfferRef}
         </h2>
         <p style="font-size:14px;line-height:1.6;">
-          <strong>${existing.candidate_name}</strong> (${existing.candidate_email}) has digitally <strong>${body.decision}</strong> the offer for <strong>${existing.role_title}</strong> at Zivic Nexus.
+          <strong>${safeCandidateName}</strong> (${safeCandidateEmail}) has digitally <strong>${body.decision}</strong> the offer for <strong>${safeRoleTitle}</strong> at Zivic Nexus.
           ${body.decision === 'accepted' ? 'The countersigned official Offer Cum Appointment Letter PDF (bearing both the Zivic Nexus Proprietor stamp and candidate digital audit stamp) is attached for your permanent records.' : ''}
         </p>
         <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;padding:12px;font-size:12px;line-height:1.75;">
-          <div><strong>Offer Reference:</strong> ${offerRef}</div>
-          <div><strong>Digital Signature:</strong> ${signedName}</div>
-          <div><strong>Timestamp (UTC):</strong> ${updated?.accepted_at || new Date().toISOString()}</div>
-          <div><strong>IP Address:</strong> ${ip || 'Recorded'}</div>
+          <div><strong>Offer Reference:</strong> ${safeOfferRef}</div>
+          <div><strong>Digital Signature:</strong> ${safeSignedName}</div>
+          <div><strong>Timestamp (UTC):</strong> ${safeTimestamp}</div>
+          <div><strong>IP Address:</strong> ${safeIp}</div>
           <div><strong>Mandatory Notice Period:</strong> ${existing.notice_period_days} Days</div>
-          <div><strong>Logged in Cloudflare D1:</strong> Record ID <code>${existing.id}</code></div>
+          <div><strong>Logged in Cloudflare D1:</strong> Record ID <code>${safeRecordId}</code></div>
         </div>
       </div>
     `,

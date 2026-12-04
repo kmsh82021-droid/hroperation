@@ -8,7 +8,10 @@ import { getEmailFlags } from '@/lib/actions/app-settings'
 import { revalidatePath } from 'next/cache'
 import { getServerAccessContext } from '@/lib/rbac-server'
 import { canEditAttendance, canReviewAttendanceCorrection } from '@/lib/rbac'
-import { roundDays } from '@/lib/leave-balance'
+import {
+  computeAttendanceTotalHours,
+  normalizeAttendanceTimestamp,
+} from '@/lib/leave-balance'
 
 type CorrectionField = 'clock_in' | 'clock_out' | 'break_start' | 'break_end'
 const ALLOWED_CORRECTION_FIELDS = new Set<CorrectionField>([
@@ -235,31 +238,28 @@ export async function directCorrection(params: {
     }
   }
 
+  // Normalise legacy "HH:MM" values into ISO timestamps before writing to timestamptz columns
+  const proposedISO = normalizeAttendanceTimestamp(params.proposedValue, params.workDate)
+
   const { error: updateErr } = await supabaseAdmin
     .from('attendance')
-    .update(buildAttendanceFieldUpdate(params.field, params.proposedValue))
+    .update(buildAttendanceFieldUpdate(params.field, proposedISO))
     .eq('id', record.id)
 
   if (updateErr) return { success: false, error: updateErr.message }
 
-  // Recalculate total_hours if clock_in or clock_out changed
-  if (params.field === 'clock_in' || params.field === 'clock_out') {
-    const { data: updatedRow } = await supabaseAdmin
+  // Recalculate net total_hours (subtracting any valid break interval) whenever any time field changes
+  const { data: updatedRow } = await supabaseAdmin
+    .from('attendance')
+    .select('clock_in, clock_out, break_start, break_end')
+    .eq('id', record.id)
+    .maybeSingle()
+  const newHours = updatedRow ? computeAttendanceTotalHours(updatedRow) : null
+  if (newHours !== null) {
+    await supabaseAdmin
       .from('attendance')
-      .select('clock_in, clock_out')
+      .update({ total_hours: newHours })
       .eq('id', record.id)
-      .maybeSingle()
-    if (updatedRow?.clock_in && updatedRow?.clock_out) {
-      const inMs = new Date(updatedRow.clock_in).getTime()
-      const outMs = new Date(updatedRow.clock_out).getTime()
-      if (Number.isFinite(inMs) && Number.isFinite(outMs) && outMs >= inMs) {
-        const newHours = roundDays((outMs - inMs) / 3_600_000)
-        await supabaseAdmin
-          .from('attendance')
-          .update({ total_hours: newHours })
-          .eq('id', record.id)
-      }
-    }
   }
 
   await writeAuditLog({
@@ -272,7 +272,7 @@ export async function directCorrection(params: {
       target_user_id: params.targetUserId,
       field: params.field,
       work_date: params.workDate,
-      applied_value: params.proposedValue,
+      applied_value: proposedISO,
       reason: params.reason,
       reviewer_level: ctx.access.accessLevel,
     },
@@ -340,13 +340,10 @@ export async function reviewCorrection(params: {
       .maybeSingle()
 
     // Normalise legacy "HH:MM" values
-    let proposedISO = correction.proposed_value
-    if (!proposedISO.includes('T') && attendanceRow?.work_date) {
-      const [h, m] = proposedISO.split(':').map(Number)
-      const dt = new Date(`${attendanceRow.work_date}T00:00:00.000Z`)
-      dt.setUTCHours(h, m, 0, 0)
-      proposedISO = dt.toISOString()
-    }
+    const proposedISO = normalizeAttendanceTimestamp(
+      correction.proposed_value,
+      attendanceRow?.work_date
+    )
 
     // Mark applied atomically first to prevent concurrent double application
     const { data: updatedCorr, error: corrErr } = await supabaseAdmin
@@ -386,24 +383,18 @@ export async function reviewCorrection(params: {
       return { success: false, error: attendanceError.message }
     }
 
-    // Recalculate total_hours if clock_in or clock_out changed
-    if (safeField === 'clock_in' || safeField === 'clock_out') {
-      const { data: updatedRow } = await supabaseAdmin
+    // Recalculate net total_hours (subtracting any valid break interval) whenever any time field changes
+    const { data: updatedRow } = await supabaseAdmin
+      .from('attendance')
+      .select('clock_in, clock_out, break_start, break_end')
+      .eq('id', correction.attendance_id)
+      .maybeSingle()
+    const newHours = updatedRow ? computeAttendanceTotalHours(updatedRow) : null
+    if (newHours !== null) {
+      await supabaseAdmin
         .from('attendance')
-        .select('clock_in, clock_out')
+        .update({ total_hours: newHours })
         .eq('id', correction.attendance_id)
-        .maybeSingle()
-      if (updatedRow?.clock_in && updatedRow?.clock_out) {
-        const inMs = new Date(updatedRow.clock_in).getTime()
-        const outMs = new Date(updatedRow.clock_out).getTime()
-        if (Number.isFinite(inMs) && Number.isFinite(outMs) && outMs >= inMs) {
-          const newHours = roundDays((outMs - inMs) / 3_600_000)
-          await supabaseAdmin
-            .from('attendance')
-            .update({ total_hours: newHours })
-            .eq('id', correction.attendance_id)
-        }
-      }
     }
 
     await writeAuditLog({

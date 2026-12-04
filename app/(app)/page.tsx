@@ -39,14 +39,15 @@ export default async function DashboardPage() {
     .from("user_approvers")
     .select("user_id")
     .eq("approver_id", userId)
-  const approvedUserIds = (myApproverRows ?? []).map((r: any) => r.user_id as string)
-  const isLeaveApprover = approvedUserIds.length > 0
+  const approvedUserIds = (myApproverRows ?? [])
+    .map((r: any) => String(r.user_id))
+    .filter((id: string) => Boolean(id) && id !== userId)
 
   const [
     { data: todayAttArr },
     { data: weekAtt },
     leaveBalancesResult,
-    { count: pendingLeave },
+    pendingLeave,
     { count: myPendingLeave },
     { data: ownLeave },
     { count: visitorsCount },
@@ -72,14 +73,28 @@ export default async function DashboardPage() {
           .select("*", { count: "exact", head: true })
           .eq("status", "pending")
           .neq("user_id", userId)
-      : isLeaveApprover
-      ? supabaseAdmin
-          .from("leave_requests")
-          .select("*", { count: "exact", head: true })
-          .eq("status", "pending")
-          .neq("user_id", userId)
-          .in("user_id", approvedUserIds)
-      : Promise.resolve({ count: 0, data: null, error: null }),
+          .then(res => res.count ?? 0)
+      : Promise.all([
+          supabaseAdmin
+            .from("leave_requests")
+            .select("id")
+            .eq("status", "pending")
+            .eq("approver_id", userId)
+            .neq("user_id", userId),
+          approvedUserIds.length > 0
+            ? supabaseAdmin
+                .from("leave_requests")
+                .select("id")
+                .eq("status", "pending")
+                .in("user_id", approvedUserIds)
+                .neq("user_id", userId)
+            : Promise.resolve({ data: [] as Array<{ id: string }> }),
+        ]).then(([directRes, reporteeRes]) => {
+          const ids = new Set<string>()
+          for (const r of directRes.data ?? []) if (r.id) ids.add(r.id)
+          for (const r of reporteeRes.data ?? []) if (r.id) ids.add(r.id)
+          return ids.size
+        }),
     supabaseAdmin
       .from("leave_requests")
       .select("*", { count: "exact", head: true })
