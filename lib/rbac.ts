@@ -786,12 +786,72 @@ export function canManageLeaveAllowances(level: AccessLevel): boolean {
   return ['founder', 'admin', 'director', 'accounts', 'hr_admin'].includes(level)
 }
 
+export function canViewLeaveRecords(level: AccessLevel): boolean {
+  return ['founder', 'admin', 'director', 'hr_admin', 'hr_executive', 'accounts'].includes(level)
+}
+
 export function canViewStaffSummary(level: AccessLevel): boolean {
   return ['founder', 'admin', 'director', 'accounts', 'hr_admin'].includes(level)
 }
 
 export function canEditAttendance(level: AccessLevel): boolean {
   return ['founder', 'admin', 'director', 'hr_admin', 'reception'].includes(level)
+}
+
+export function canLogSickLeaveOnBehalf(level: AccessLevel): boolean {
+  return ['founder', 'admin', 'director', 'hr_admin', 'reception'].includes(level)
+}
+
+export function canResendLeaveNotifications(level: AccessLevel): boolean {
+  return ['founder', 'admin', 'director', 'hr_admin'].includes(level)
+}
+
+/**
+ * Enforces leave approval/rejection authorization with strict anti-self-approval (actor !== target).
+ * Designated approvers may review requests assigned to them; HR Admin / Director / Admin / Founder
+ * may review any other staff member's request.
+ */
+export function canReviewLeaveRequest(params: {
+  actorLevel: AccessLevel
+  actorId: string
+  targetUserId: string
+  designatedApproverId?: string | null
+}): { allowed: boolean; reason?: string } {
+  const { actorLevel, actorId, targetUserId, designatedApproverId } = params
+  if (!actorId || !targetUserId) {
+    return { allowed: false, reason: 'Invalid actor or target user.' }
+  }
+  if (actorId === targetUserId) {
+    return { allowed: false, reason: 'You cannot approve or reject your own leave request.' }
+  }
+  if (designatedApproverId && designatedApproverId === actorId) {
+    return { allowed: true }
+  }
+  if (['founder', 'admin', 'director', 'hr_admin'].includes(actorLevel)) {
+    return { allowed: true }
+  }
+  return { allowed: false, reason: 'Not authorised to review this leave request.' }
+}
+
+/**
+ * Enforces attendance correction approval/rejection authorization with strict anti-self-approval (actor !== target).
+ */
+export function canReviewAttendanceCorrection(params: {
+  actorLevel: AccessLevel
+  actorId: string
+  targetUserId: string
+}): { allowed: boolean; reason?: string } {
+  const { actorLevel, actorId, targetUserId } = params
+  if (!actorId || !targetUserId) {
+    return { allowed: false, reason: 'Invalid actor or target user.' }
+  }
+  if (actorId === targetUserId) {
+    return { allowed: false, reason: 'You cannot approve or reject your own attendance correction.' }
+  }
+  if (canEditAttendance(actorLevel)) {
+    return { allowed: true }
+  }
+  return { allowed: false, reason: 'Not authorised to review attendance corrections.' }
 }
 
 export function canManageItTickets(level: AccessLevel): boolean {

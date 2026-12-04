@@ -22,6 +22,11 @@ import {
   canViewAuditLogs,
   canManageSso,
   canManageItTickets,
+  canReviewLeaveRequest,
+  canReviewAttendanceCorrection,
+  canResendLeaveNotifications,
+  canLogSickLeaveOnBehalf,
+  canViewLeaveRecords,
   resolveInitialAccessFromLark,
 } from '../lib/rbac.ts'
 
@@ -274,5 +279,116 @@ test('granular permission grant ceilings prevent privilege escalation by HR Admi
       targetEmail: 'random@team.zivicnexus.com',
     }).allowed,
     true
+  )
+})
+
+test('leave and correction approval RBAC enforces hr_admin/director/admin/founder access and strict anti-self-approval', () => {
+  // Anti-self-approval: NEVER allowed, even for Founder, Admin, HR Admin, or self-designated approver
+  for (const level of ['founder', 'admin', 'director', 'hr_admin', 'manager', 'reception', 'employee']) {
+    assert.equal(
+      canReviewLeaveRequest({
+        actorLevel: level,
+        actorId: 'user-1',
+        targetUserId: 'user-1',
+        designatedApproverId: 'user-1',
+      }).allowed,
+      false,
+      `${level} must NEVER self-approve leave`
+    )
+    assert.equal(
+      canReviewAttendanceCorrection({
+        actorLevel: level,
+        actorId: 'user-1',
+        targetUserId: 'user-1',
+      }).allowed,
+      false,
+      `${level} must NEVER self-approve attendance correction`
+    )
+  }
+
+  // Founder / Admin / Director / HR Admin can review any other employee's leave request even if not designatedApproverId
+  for (const level of ['founder', 'admin', 'director', 'hr_admin']) {
+    assert.equal(
+      canReviewLeaveRequest({
+        actorLevel: level,
+        actorId: 'actor-1',
+        targetUserId: 'emp-1',
+        designatedApproverId: 'mgr-9',
+      }).allowed,
+      true,
+      `${level} must be able to review another staff member's leave request`
+    )
+    assert.equal(canResendLeaveNotifications(level), true)
+    assert.equal(canLogSickLeaveOnBehalf(level), true)
+    assert.equal(canViewLeaveRecords(level), true)
+  }
+
+  // Manager can review ONLY if designatedApproverId matches actorId
+  assert.equal(
+    canReviewLeaveRequest({
+      actorLevel: 'manager',
+      actorId: 'mgr-1',
+      targetUserId: 'emp-1',
+      designatedApproverId: 'mgr-1',
+    }).allowed,
+    true
+  )
+  assert.equal(
+    canReviewLeaveRequest({
+      actorLevel: 'manager',
+      actorId: 'mgr-1',
+      targetUserId: 'emp-1',
+      designatedApproverId: 'mgr-2',
+    }).allowed,
+    false
+  )
+
+  // Unprivileged tiers cannot review others' leave requests (unless explicitly designated approver)
+  for (const level of ['hr_executive', 'accounts', 'it_admin', 'reception', 'employee', 'intern']) {
+    assert.equal(
+      canReviewLeaveRequest({
+        actorLevel: level,
+        actorId: 'actor-2',
+        targetUserId: 'emp-1',
+        designatedApproverId: 'mgr-1',
+      }).allowed,
+      false,
+      `${level} must not review unassigned leave requests`
+    )
+    assert.equal(canResendLeaveNotifications(level), false)
+  }
+
+  // Attendance corrections & sick leave on behalf: Founder / Admin / Director / HR Admin / Reception
+  for (const level of ['founder', 'admin', 'director', 'hr_admin', 'reception']) {
+    assert.equal(
+      canReviewAttendanceCorrection({
+        actorLevel: level,
+        actorId: 'actor-1',
+        targetUserId: 'emp-1',
+      }).allowed,
+      true
+    )
+    assert.equal(canLogSickLeaveOnBehalf(level), true)
+  }
+  for (const level of ['hr_executive', 'accounts', 'it_admin', 'manager', 'employee', 'intern']) {
+    assert.equal(
+      canReviewAttendanceCorrection({
+        actorLevel: level,
+        actorId: 'actor-1',
+        targetUserId: 'emp-1',
+      }).allowed,
+      false
+    )
+    assert.equal(canLogSickLeaveOnBehalf(level), false)
+  }
+
+  // Empty actor/target IDs rejected
+  assert.equal(
+    canReviewLeaveRequest({ actorLevel: 'founder', actorId: '', targetUserId: 'emp-1' }).allowed,
+    false
+  )
+  assert.equal(
+    canReviewAttendanceCorrection({ actorLevel: 'founder', actorId: 'a', targetUserId: '' }).allowed,
+    false
   )
 })

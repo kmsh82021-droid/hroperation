@@ -18,23 +18,28 @@ export async function GET() {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const { data: profile } = await supabaseAdmin
-    .from('user_profiles')
-    .select('id, email, avatar_url')
-    .eq('id', user.id)
-    .maybeSingle()
+  // Live SB1 schema: avatar_url is stored in auth.users.user_metadata (user_profiles has no avatar_url column)
+  const [{ data: profile }, authUserRes] = await Promise.all([
+    supabaseAdmin.from('user_profiles').select('id, email').eq('id', user.id).maybeSingle(),
+    supabaseAdmin.auth.admin.getUserById(user.id).catch(() => ({ data: { user: null } })),
+  ])
 
-  let avatarUrl = profile?.avatar_url || null
+  const prevMeta = (authUserRes?.data?.user?.user_metadata ?? user.user_metadata ?? {}) as Record<string, unknown>
+  let avatarUrl = typeof prevMeta.avatar_url === 'string' && prevMeta.avatar_url.trim()
+    ? prevMeta.avatar_url
+    : null
 
   // If user has no profile picture yet, auto-sync their passport photo uploaded during /careers application!
-  if (!avatarUrl && (profile?.email || user.email)) {
-    const passportUrl = await findSanityPassportPhotoByEmail(profile?.email || user.email || '')
+  const lookupEmail = profile?.email || user.email || ''
+  if (!avatarUrl && lookupEmail) {
+    const passportUrl = await findSanityPassportPhotoByEmail(lookupEmail)
     if (passportUrl) {
       avatarUrl = passportUrl
-      await supabaseAdmin
-        .from('user_profiles')
-        .update({ avatar_url: passportUrl })
-        .eq('id', user.id)
+      await supabaseAdmin.auth.admin
+        .updateUserById(user.id, {
+          user_metadata: { ...prevMeta, avatar_url: passportUrl },
+        })
+        .catch(() => {})
     }
   }
 
@@ -79,10 +84,14 @@ export async function POST(request: Request) {
       email: user.email || user.id,
     })
 
-    const { error: updErr } = await supabaseAdmin
-      .from('user_profiles')
-      .update({ avatar_url: url })
-      .eq('id', user.id)
+    const { data: existingAuth } = await supabaseAdmin.auth.admin
+      .getUserById(user.id)
+      .catch(() => ({ data: { user: null } }))
+    const prevMeta = (existingAuth?.user?.user_metadata ?? user.user_metadata ?? {}) as Record<string, unknown>
+
+    const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(user.id, {
+      user_metadata: { ...prevMeta, avatar_url: url },
+    })
 
     if (updErr) {
       return NextResponse.json({ error: updErr.message }, { status: 500 })

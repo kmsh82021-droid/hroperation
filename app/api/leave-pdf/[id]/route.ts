@@ -1,6 +1,8 @@
 ﻿import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
+import { getServerAccessContext } from '@/lib/rbac-server'
+import { canViewLeaveRecords } from '@/lib/rbac'
+import { computeAnnualCarryForward, extractCarryConfig, sumPendingDays } from '@/lib/leave-balance'
 import path from 'path'
 import fs from 'fs'
 
@@ -34,14 +36,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 async function handleRequest(id: string) {
+  const caller = await getServerAccessContext()
+  if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
-  const { data: rolesData } = await supabaseAdmin.from('user_roles').select('role').eq('user_id', user.id)
-  const roles = (rolesData ?? []).map((r: any) => r.role)
-  const isPrivileged = roles.some((r: string) => ['admin', 'director', 'accounts'].includes(r))
+  const isPrivileged = canViewLeaveRecords(caller.access.accessLevel)
 
   const { data: leave, error: leaveErr } = await supabaseAdmin
     .from('leave_requests')
@@ -50,23 +48,36 @@ async function handleRequest(id: string) {
     .single()
 
   if (leaveErr || !leave) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  if (leave.user_id !== user.id && !isPrivileged) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
+  if (leave.user_id !== caller.userId && !isPrivileged) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
   if (leave.status !== 'approved' && leave.status !== 'withdrawn') return NextResponse.json({ error: 'Only approved or withdrawn leave can be downloaded' }, { status: 400 })
 
   const year = new Date().getFullYear()
-  const [{ data: balances }, { data: lastYearBal }, { data: userCarryProfile }] = await Promise.all([
-    supabaseAdmin.from('leave_balances').select('leave_type, total, used, pending').eq('user_id', leave.user_id).eq('year', year).order('leave_type'),
-    supabaseAdmin.from('leave_balances').select('total, used, pending').eq('user_id', leave.user_id).eq('leave_type', 'annual').eq('year', year - 1).single(),
-    (supabaseAdmin as any).from('user_profiles').select('max_carry_forward, carry_forward_days').eq('id', leave.user_id).single(),
+  const lastYear = year - 1
+  const [{ data: rawBalances }, { data: lastYearBal }, { data: pendingRows }, authUserRes] = await Promise.all([
+    supabaseAdmin.from('leave_balances').select('leave_type, total, used').eq('user_id', leave.user_id).eq('year', year).order('leave_type'),
+    supabaseAdmin.from('leave_balances').select('total, used').eq('user_id', leave.user_id).eq('leave_type', 'annual').eq('year', lastYear).maybeSingle(),
+    supabaseAdmin
+      .from('leave_requests')
+      .select('leave_type, days_count, start_date, status')
+      .eq('user_id', leave.user_id)
+      .eq('status', 'pending')
+      .gte('start_date', `${lastYear}-01-01`)
+      .lte('start_date', `${year}-12-31`),
+    supabaseAdmin.auth.admin.getUserById(leave.user_id).catch(() => ({ data: { user: null } })),
   ])
-  const maxCarry = userCarryProfile?.max_carry_forward ?? 5
-  let annualCarry = 0
-  if (lastYearBal) {
-    const lastRem = Math.max(0, Number(lastYearBal.total) - Number(lastYearBal.used) - Number(lastYearBal.pending))
-    annualCarry = Math.min(lastRem, maxCarry)
-  } else {
-    annualCarry = userCarryProfile?.carry_forward_days ?? 0
-  }
+
+  const carryCfg = extractCarryConfig((authUserRes?.data?.user?.user_metadata ?? null) as Record<string, unknown> | null)
+  const lastYearPending = sumPendingDays(pendingRows, { leaveType: 'annual', year: lastYear })
+  const annualCarry = computeAnnualCarryForward({
+    lastYearBalance: lastYearBal,
+    lastYearPendingDays: lastYearPending,
+    maxCarryForward: carryCfg.maxCarryForward,
+    manualCarryForwardDays: carryCfg.carryForwardDays,
+  })
+  const balances = (rawBalances ?? []).map((b: any) => ({
+    ...b,
+    pending: sumPendingDays(pendingRows, { leaveType: b.leave_type, year }),
+  }))
 
   const PDFDocument = (await import('pdfkit')).default
   const emp = leave.employee as any

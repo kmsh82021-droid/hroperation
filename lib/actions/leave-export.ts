@@ -1,7 +1,9 @@
 'use server'
 
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
+import { getServerAccessContext } from '@/lib/rbac-server'
+import { canViewLeaveRecords } from '@/lib/rbac'
+import { sumPendingDays } from '@/lib/leave-balance'
 import path from 'path'
 import fs from 'fs'
 
@@ -22,13 +24,10 @@ function cap(s: string) {
 export async function generateLeaveFormPDF(
   leaveRequestId: string,
 ): Promise<{ base64?: string; filename?: string; error?: string }> {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'Unauthorized' }
+  const caller = await getServerAccessContext()
+  if (!caller) return { error: 'Unauthorized' }
 
-  const { data: rolesData } = await supabase.from('user_roles').select('role').eq('user_id', user.id)
-  const roles = (rolesData ?? []).map((r: any) => r.role)
-  const isPrivileged = roles.includes('admin') || roles.includes('accounts')
+  const isPrivileged = canViewLeaveRecords(caller.access.accessLevel)
 
   const { data: req, error: reqErr } = await supabaseAdmin
     .from('leave_requests')
@@ -37,16 +36,29 @@ export async function generateLeaveFormPDF(
     .single()
 
   if (reqErr || !req) return { error: 'Leave request not found' }
-  if (req.user_id !== user.id && !isPrivileged) return { error: 'Unauthorized' }
+  if (req.user_id !== caller.userId && !isPrivileged) return { error: 'Unauthorized' }
   if (req.status !== 'approved') return { error: 'Only approved leave can be downloaded' }
 
   const year = new Date().getFullYear()
-  const { data: balances } = await supabaseAdmin
-    .from('leave_balances')
-    .select('leave_type, total, used, pending')
-    .eq('user_id', req.user_id)
-    .eq('year', year)
-    .order('leave_type')
+  const [{ data: rawBalances }, { data: pendingRows }] = await Promise.all([
+    supabaseAdmin
+      .from('leave_balances')
+      .select('leave_type, total, used')
+      .eq('user_id', req.user_id)
+      .eq('year', year)
+      .order('leave_type'),
+    supabaseAdmin
+      .from('leave_requests')
+      .select('leave_type, days_count, start_date, status')
+      .eq('user_id', req.user_id)
+      .eq('status', 'pending')
+      .gte('start_date', `${year}-01-01`)
+      .lte('start_date', `${year}-12-31`),
+  ])
+  const balances = (rawBalances ?? []).map((b: any) => ({
+    ...b,
+    pending: sumPendingDays(pendingRows, { leaveType: b.leave_type, year }),
+  }))
 
   const PDFDocument = (await import('pdfkit')).default
 

@@ -1,72 +1,88 @@
 ﻿'use server'
 
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
-import { redirect } from 'next/navigation'
+import { getServerAccessContext } from '@/lib/rbac-server'
+import { canManageLeaveAllowances } from '@/lib/rbac'
+import { computeAnnualCarryForward, extractCarryConfig, extractLeaveYear } from '@/lib/leave-balance'
 import ExcelJS from 'exceljs'
 
 export async function exportLeaveAllowances(): Promise<{ base64?: string; filename?: string; error?: string }> {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return { error: 'Not authenticated' }
-
-    const { data: rolesData } = await supabase.from('user_roles').select('role').eq('user_id', user.id)
-    const roles = (rolesData ?? []).map((r: any) => r.role)
-    if (!roles.includes('admin') && !roles.includes('director') && !roles.includes('accounts')) {
+    const ctx = await getServerAccessContext()
+    if (!ctx) return { error: 'Not authenticated' }
+    if (!canManageLeaveAllowances(ctx.access.accessLevel)) {
         return { error: 'Unauthorized' }
     }
 
     const currentYear = new Date().getFullYear()
     const lastYear = currentYear - 1
 
-    const { data: profiles } = await supabaseAdmin
-        .from('user_profiles')
-        .select('id, full_name, display_name, email, leave_balances(leave_type, total, used, pending, year)')
-        .order('full_name')
+    const [{ data: profiles }, { data: balancesAll }, { data: pendingReqs }, authUsersRes] = await Promise.all([
+        supabaseAdmin
+            .from('user_profiles')
+            .select('id, full_name, display_name, email')
+            .order('full_name'),
+        supabaseAdmin
+            .from('leave_balances')
+            .select('user_id, leave_type, total, used, year')
+            .in('year', [currentYear, lastYear]),
+        supabaseAdmin
+            .from('leave_requests')
+            .select('user_id, leave_type, days_count, start_date')
+            .eq('status', 'pending')
+            .gte('start_date', `${lastYear}-01-01`)
+            .lte('start_date', `${currentYear}-12-31`),
+        supabaseAdmin.auth.admin.listUsers({ perPage: 1000 }).catch(() => ({ data: { users: [] } })),
+    ])
 
-    const { data: carryData } = await (supabaseAdmin as any)
-        .from('user_profiles')
-        .select('id, max_carry_forward, carry_forward_days')
+    const carryMap = new Map<string, { maxCarry: number; carryForwardDays: number }>()
+    for (const u of authUsersRes.data?.users ?? []) {
+        const cfg = extractCarryConfig((u.user_metadata ?? null) as Record<string, unknown> | null)
+        carryMap.set(u.id, {
+            maxCarry: cfg.maxCarryForward,
+            carryForwardDays: cfg.carryForwardDays,
+        })
+    }
 
-    const carryMap = new Map<string, { maxCarry: number; carryForwardDays: number }>(
-        (carryData ?? []).map((r: any) => [r.id, {
-            maxCarry: r.max_carry_forward ?? 5,
-            carryForwardDays: r.carry_forward_days ?? 0,
-        }])
-    )
+    const pendingMap = new Map<string, number>()
+    const lastYearAnnualPendingMap = new Map<string, number>()
+    for (const r of pendingReqs ?? []) {
+        const reqYear = extractLeaveYear(r.start_date)
+        const days = Number(r.days_count ?? 0)
+        if (!Number.isFinite(days) || days <= 0) continue
+        if (reqYear === currentYear) {
+            const k = `${r.user_id}|${r.leave_type}`
+            pendingMap.set(k, (pendingMap.get(k) ?? 0) + days)
+        } else if (reqYear === lastYear && r.leave_type === 'annual') {
+            lastYearAnnualPendingMap.set(r.user_id, (lastYearAnnualPendingMap.get(r.user_id) ?? 0) + days)
+        }
+    }
 
-    const { data: lastYearData } = await supabaseAdmin
-        .from('leave_balances')
-        .select('user_id, total, used, pending')
-        .eq('leave_type', 'annual' as any)
-        .eq('year', lastYear)
-
-    const lastYearMap = new Map<string, { total: number; used: number; pending: number }>(
-        (lastYearData ?? []).map((b: any) => [b.user_id, {
-            total: Number(b.total),
-            used: Number(b.used),
-            pending: Number(b.pending),
-        }])
-    )
+    const balMap = new Map<string, { total: number; used: number }>()
+    const lastYearMap = new Map<string, { total: number; used: number }>()
+    for (const b of balancesAll ?? []) {
+        if (b.year === currentYear) {
+            balMap.set(`${b.user_id}|${b.leave_type}`, { total: Number(b.total), used: Number(b.used) })
+        } else if (b.year === lastYear && b.leave_type === 'annual') {
+            lastYearMap.set(b.user_id, { total: Number(b.total), used: Number(b.used) })
+        }
+    }
 
     function getCarry(userId: string): number {
-        const maxCarry = carryMap.get(userId)?.maxCarry ?? 5
-        const ly = lastYearMap.get(userId)
-        if (ly) {
-            const remaining = Math.max(0, ly.total - ly.used - ly.pending)
-            return Math.min(remaining, maxCarry)
-        }
-        return carryMap.get(userId)?.carryForwardDays ?? 0
+        const cfg = carryMap.get(userId)
+        return computeAnnualCarryForward({
+            lastYearBalance: lastYearMap.get(userId) ?? null,
+            lastYearPendingDays: lastYearAnnualPendingMap.get(userId) ?? 0,
+            maxCarryForward: cfg?.maxCarry ?? 5,
+            manualCarryForwardDays: cfg?.carryForwardDays ?? 0,
+        })
     }
 
     function getBalance(p: any, type: string) {
-        const b = ((p.leave_balances as any[]) ?? []).find(
-            (b: any) => b.leave_type === type && b.year === currentYear
-        )
+        const b = balMap.get(`${p.id}|${type}`)
         return {
             total: Number(b?.total ?? 0),
             used: Number(b?.used ?? 0),
-            pending: Number(b?.pending ?? 0),
+            pending: pendingMap.get(`${p.id}|${type}`) ?? 0,
         }
     }
 
