@@ -61,14 +61,40 @@ export async function GET() {
       managerDeptName = deptRow?.name?.trim().toLowerCase() ?? null
     }
 
-    const [res, sb2FilesRes, passportPhotoMap] = await Promise.all([
-      fetch(
-        `${LARK_API_BASE}/bitable/v1/apps/${BASE_TOKEN}/tables/${TABLE_ID}/records?page_size=100`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store',
+    const fetchAllLarkApplicants = async () => {
+      const items: Array<{ record_id: string; fields?: Record<string, unknown> }> = []
+      let pageToken: string | undefined
+      for (let page = 0; page < 3; page++) {
+        const qs = new URLSearchParams({ page_size: '500' })
+        if (pageToken) qs.set('page_token', pageToken)
+        const r = await fetch(
+          `${LARK_API_BASE}/bitable/v1/apps/${BASE_TOKEN}/tables/${TABLE_ID}/records?${qs.toString()}`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          }
+        )
+        const j = (await r.json()) as {
+          code: number
+          msg?: string
+          data?: {
+            items?: Array<{ record_id: string; fields?: Record<string, unknown> }>
+            has_more?: boolean
+            page_token?: string
+          }
         }
-      ),
+        if (!r.ok || j.code !== 0) {
+          return { ok: false as const, code: j.code, msg: j.msg || r.statusText, items }
+        }
+        if (Array.isArray(j.data?.items)) items.push(...j.data.items)
+        if (!j.data?.has_more || !j.data?.page_token) break
+        pageToken = j.data.page_token
+      }
+      return { ok: true as const, code: 0, msg: '', items }
+    }
+
+    const [larkList, sb2FilesRes, passportPhotoMap] = await Promise.all([
+      fetchAllLarkApplicants(),
       sb2
         ? sb2.storage.from('resumes').list('', { limit: 500, sortBy: { column: 'created_at', order: 'desc' } })
         : Promise.resolve({ data: [], error: null }),
@@ -90,25 +116,14 @@ export async function GET() {
       sb2ResumesByEmail.set(emailKey, list)
     }
 
-    const data = (await res.json()) as {
-      code: number
-      msg?: string
-      data?: {
-        items?: Array<{
-          record_id: string
-          fields?: Record<string, unknown>
-        }>
-      }
-    }
-
-    if (!res.ok || data.code !== 0) {
+    if (!larkList.ok) {
       return NextResponse.json(
-        { error: `Lark Bitable error (${data.code}): ${data.msg || res.statusText}` },
+        { error: `Lark Bitable error (${larkList.code}): ${larkList.msg}` },
         { status: 502 }
       )
     }
 
-    let items = (data.data?.items || [])
+    let items = larkList.items
       .map(rec => {
         const f = rec.fields || {}
         const candidateName = readTextField(f['Candidate Name'])

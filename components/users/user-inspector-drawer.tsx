@@ -152,6 +152,7 @@ interface InspectPayload {
     isSelf: boolean
     canManageAccess: boolean
     grantableTiers: AccessLevel[]
+    grantablePermissions?: GranularPermission[]
     canToggleActive: boolean
     toggleActiveReason?: string | null
     canEditOrg: boolean
@@ -249,7 +250,11 @@ export function UserInspectorDrawer({
 
   const handleSelectTier = (lvl: AccessLevel) => {
     setSelectedLevel(lvl)
-    setSelectedPerms([...ACCESS_TIER_DEFINITIONS[lvl].defaultPermissions])
+    const allowedPerms = data?.capabilities.grantablePermissions
+    const defaults = [...ACCESS_TIER_DEFINITIONS[lvl].defaultPermissions]
+    setSelectedPerms(
+      allowedPerms ? defaults.filter(p => allowedPerms.includes(p)) : defaults
+    )
   }
 
   const togglePerm = (perm: GranularPermission) => {
@@ -269,7 +274,10 @@ export function UserInspectorDrawer({
       }
       if (data.capabilities.canManageAccess) {
         payload.accessLevel = selectedLevel
-        payload.permissions = selectedPerms
+        const grantablePerms = data.capabilities.grantablePermissions
+        payload.permissions = grantablePerms
+          ? selectedPerms.filter(p => grantablePerms.includes(p))
+          : selectedPerms
       }
       if (data.capabilities.canEditOrg) {
         payload.departmentId = selectedDeptId || null
@@ -1076,14 +1084,24 @@ export function UserInspectorDrawer({
                       {GRANULAR_PERMISSIONS.map(permKey => {
                         const def = PERMISSION_DEFINITIONS[permKey]
                         const checked = selectedLevel === "founder" || selectedPerms.includes(permKey)
-                        const disabled = selectedLevel === "founder"
+                        const canGrantThisPerm =
+                          !data.capabilities.grantablePermissions ||
+                          data.capabilities.grantablePermissions.includes(permKey)
+                        const disabled = selectedLevel === "founder" || !canGrantThisPerm
                         return (
                           <div
                             key={permKey}
-                            className="flex items-start justify-between gap-3 rounded-xl border border-border bg-background px-3.5 py-2.5"
+                            className={`flex items-start justify-between gap-3 rounded-xl border border-border bg-background px-3.5 py-2.5 ${
+                              !canGrantThisPerm && selectedLevel !== "founder" ? "opacity-55" : ""
+                            }`}
                           >
                             <div className="min-w-0">
-                              <p className="text-xs font-semibold text-foreground">{def.label}</p>
+                              <div className="flex items-center gap-1.5">
+                                <p className="text-xs font-semibold text-foreground">{def.label}</p>
+                                {!canGrantThisPerm && selectedLevel !== "founder" && (
+                                  <Lock className="h-3 w-3 text-muted-foreground shrink-0" />
+                                )}
+                              </div>
                               <p className="text-[11px] text-muted-foreground">{def.description}</p>
                               {def.legalNote && (
                                 <p className="text-[10px] text-amber-500/90 mt-0.5">{def.legalNote}</p>
@@ -1093,6 +1111,7 @@ export function UserInspectorDrawer({
                               type="button"
                               disabled={disabled}
                               onClick={() => togglePerm(permKey)}
+                              title={!canGrantThisPerm ? "Your access tier cannot grant this permission" : def.label}
                               className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors mt-0.5 ${
                                 checked ? "bg-primary" : "bg-muted-foreground/30"
                               } ${disabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}

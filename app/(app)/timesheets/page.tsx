@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/lib/supabase/admin"
 import { redirect } from "next/navigation"
 import { getCurrentUser } from "@/lib/actions/auth"
+import { getWorkSchedule } from "@/lib/actions/schedule"
 import { UserSelector } from "./user-selector"
 import { TimesheetsClient } from "./timesheets-client"
 import { DateRangeSelector } from "./date-range-selector"
@@ -22,9 +23,10 @@ export default async function TimesheetsPage({
   const currentUser = _authCtx
 
   const isAdmin = currentUser.isAdmin || currentUser.isDirector
+  const isHrAdmin = currentUser.isHrAdmin
   const isAccounts = currentUser.isAccounts
-  // Accounts can browse all staff timesheets (read-only) but cannot edit times
-  const canViewAll = isAdmin || isAccounts
+  // Accounts & HR Admin can browse all staff timesheets (read-only for Accounts)
+  const canViewAll = isAdmin || isHrAdmin || isAccounts
 
   const params = await searchParams
   const { from: defaultFrom, to: defaultTo } = defaultRange()
@@ -55,10 +57,10 @@ export default async function TimesheetsPage({
   const targetUser = canViewAll ? (allUsers.find(u => u.id === targetUserId) ?? { id: targetUserId, name: "Unknown" }) : null
   const viewingName = targetUser?.name ?? "Me"
 
-  const [{ data: records }, { data: wfhRecords }, { data: scheduleData }] = await Promise.all([
+  const [{ data: records }, { data: wfhRecords }, scheduleData] = await Promise.all([
     supabaseAdmin
       .from("attendance")
-      .select("id, work_date, clock_in, clock_out, total_hours, status, running_late, late_reason, expected_arrival_time, late_logged_by, clock_in_distance_m")
+      .select("id, work_date, clock_in, clock_out, total_hours, status, early_leave, early_leave_reason, notes")
       .eq("user_id", targetUserId)
       .gte("work_date", from)
       .lte("work_date", to) as any,
@@ -68,18 +70,14 @@ export default async function TimesheetsPage({
       .eq("user_id", targetUserId)
       .gte("wfh_date", from)
       .lte("wfh_date", to),
-    (supabaseAdmin as any)
-      .from("work_schedules")
-      .select("hours_by_day, daily_hours")
-      .eq("user_id", targetUserId)
-      .single(),
+    getWorkSchedule(targetUserId),
   ])
 
-  const DOW_CODES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+  const DOW_CODES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const
   function contractedHours(dateStr: string, wfhType: string): number {
     const dow = new Date(dateStr + "T00:00:00Z").getUTCDay()
     const dayCode = DOW_CODES[dow]
-    const full = scheduleData?.hours_by_day?.[dayCode] ?? scheduleData?.daily_hours ?? 7.5
+    const full = (scheduleData?.hours_by_day as Record<string, number> | undefined)?.[dayCode] ?? scheduleData?.daily_hours ?? 7.5
     return (wfhType === "half_am" || wfhType === "half_pm") ? full / 2 : full
   }
 

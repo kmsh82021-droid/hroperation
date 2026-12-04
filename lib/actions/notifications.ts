@@ -27,7 +27,7 @@ async function fetchPendingApplicantNotifications(): Promise<NotificationItem[]>
   if (!isLarkConfigured()) return []
 
   const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), 3500)
+  const timeoutId = setTimeout(() => controller.abort(), 4500)
 
   try {
     const token = await Promise.race<string>([
@@ -37,24 +37,37 @@ async function fetchPendingApplicantNotifications(): Promise<NotificationItem[]>
       ),
     ])
 
-    const res = await fetch(
-      `${LARK_API_BASE}/bitable/v1/apps/${LARK_HIRING_BASE_TOKEN}/tables/${LARK_HIRING_TABLE_ID}/records?page_size=100&automatic_fields=true`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: "no-store",
-        signal: controller.signal,
+    const allItems: LarkBitableRecord[] = []
+    let pageToken: string | undefined
+    for (let page = 0; page < 3; page++) {
+      const qs = new URLSearchParams({ page_size: "500", automatic_fields: "true" })
+      if (pageToken) qs.set("page_token", pageToken)
+
+      const res = await fetch(
+        `${LARK_API_BASE}/bitable/v1/apps/${LARK_HIRING_BASE_TOKEN}/tables/${LARK_HIRING_TABLE_ID}/records?${qs.toString()}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+          signal: controller.signal,
+        }
+      )
+
+      if (!res.ok) break
+
+      const data = (await res.json()) as {
+        code?: number
+        data?: { items?: LarkBitableRecord[]; has_more?: boolean; page_token?: string }
       }
-    )
 
-    if (!res.ok) return []
-
-    const data = (await res.json()) as {
-      code?: number
-      data?: { items?: LarkBitableRecord[] }
+      if (data.code !== 0) break
+      if (Array.isArray(data.data?.items)) {
+        allItems.push(...data.data.items)
+      }
+      if (!data.data?.has_more || !data.data?.page_token) break
+      pageToken = data.data.page_token
     }
 
-    if (data.code !== 0) return []
-    return parseUnreviewedApplicantNotifications(data.data?.items, new Date().toISOString(), 8)
+    return parseUnreviewedApplicantNotifications(allItems, new Date().toISOString(), 8)
   } catch {
     // Non-blocking: never break or slow down notifications if Lark is unreachable
     return []
@@ -335,15 +348,27 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
         }
       }
 
-      if (canApproveExpenses) {
-        const { data: pendingTasks } = await sb2
+      if (isAdmin || isDirector || isHrAdmin || accessLevel === "manager") {
+        let taskQuery = sb2
           .from("employee_tasks")
-          .select("id, title, assigned_to_name, due_date, submitted_at, updated_at")
+          .select("id, title, assigned_to, assigned_to_name, due_date, submitted_at, updated_at")
           .eq("status", "submitted")
           .order("updated_at", { ascending: false })
-          .limit(8)
+          .limit(12)
+
+        let allowedAssigneeIds: Set<string> | null = null
+        if (!(isAdmin || isDirector || isHrAdmin)) {
+          const { data: mgrReports } = await supabaseAdmin
+            .from("user_approvers")
+            .select("user_id")
+            .eq("approver_id", user.id)
+          allowedAssigneeIds = new Set((mgrReports ?? []).map((r: { user_id: string }) => r.user_id))
+        }
+
+        const { data: pendingTasks } = await taskQuery
 
         for (const t of pendingTasks ?? []) {
+          if (allowedAssigneeIds && !allowedAssigneeIds.has(t.assigned_to)) continue
           notifications.push({
             id: `tp-${t.id}`,
             kind: "task_pending_approval",

@@ -87,15 +87,23 @@ export async function checkinVisitor(visitorId: string): Promise<{ success: bool
 export async function getStaffForKiosk(): Promise<{ id: string; full_name: string; is_clocked_in: boolean; is_wfh: boolean }[]> {
     const todayStr = new Date().toISOString().split('T')[0]
 
-    // 1. Get all staff enabled for kiosk
-    const { data: staff } = await supabaseAdmin
-        .from('user_profiles')
-        .select('id, full_name')
-        .eq('is_active', true)
-        .eq('show_on_kiosk', true)
-        .order('full_name')
+    // 1. Get all active staff (show_on_kiosk is stored in auth.user_metadata, default true)
+    const [{ data: staff }, authListRes] = await Promise.all([
+        supabaseAdmin
+            .from('user_profiles')
+            .select('id, full_name')
+            .eq('is_active', true)
+            .order('full_name'),
+        supabaseAdmin.auth.admin.listUsers({ perPage: 1000 }).catch(() => ({ data: { users: [] } })),
+    ])
 
     if (!staff) return []
+
+    const kioskHiddenSet = new Set<string>()
+    for (const u of authListRes.data?.users ?? []) {
+        if (u.user_metadata?.show_on_kiosk === false) kioskHiddenSet.add(u.id)
+    }
+    const visibleStaff = staff.filter(s => !kioskHiddenSet.has(s.id))
 
     // 2. Get today's attendance and WFH records in parallel
     const [{ data: attendance }, { data: wfhRecords }] = await Promise.all([
@@ -106,7 +114,7 @@ export async function getStaffForKiosk(): Promise<{ id: string; full_name: strin
     const attendanceMap = new Map(attendance?.map(a => [a.user_id, a]) || [])
     const wfhSet = new Set(wfhRecords?.map((w: any) => w.user_id) || [])
 
-    return staff.map(s => {
+    return visibleStaff.map(s => {
         const todayRecord = attendanceMap.get(s.id)
         const is_clocked_in = !!(todayRecord && todayRecord.clock_in && !todayRecord.clock_out)
         return {
@@ -119,44 +127,55 @@ export async function getStaffForKiosk(): Promise<{ id: string; full_name: strin
 }
 
 export async function getAllStaffForKioskSettings(): Promise<{ id: string; full_name: string; show_on_kiosk: boolean; kiosk_pin: string | null }[]> {
-    const { data } = await (supabaseAdmin as any)
-        .from('user_profiles')
-        .select('id, full_name, show_on_kiosk, kiosk_pin')
-        .eq('is_active', true)
-        .order('full_name')
-    return data ?? []
+    const [{ data }, authListRes] = await Promise.all([
+        supabaseAdmin
+            .from('user_profiles')
+            .select('id, full_name')
+            .eq('is_active', true)
+            .order('full_name'),
+        supabaseAdmin.auth.admin.listUsers({ perPage: 1000 }).catch(() => ({ data: { users: [] } })),
+    ])
+    const metaById = new Map<string, Record<string, unknown>>(
+        (authListRes.data?.users ?? []).map(u => [u.id, (u.user_metadata ?? {}) as Record<string, unknown>])
+    )
+    return (data ?? []).map(s => {
+        const meta = metaById.get(s.id) ?? {}
+        return {
+            id: s.id,
+            full_name: s.full_name,
+            show_on_kiosk: meta.show_on_kiosk !== false,
+            kiosk_pin: typeof meta.kiosk_pin === 'string' ? meta.kiosk_pin : null,
+        }
+    })
 }
 
 export async function setKioskPinForUser(userId: string, pin: string): Promise<{ success: boolean; error?: string }> {
-    const { createClient } = await import('@/lib/supabase/server')
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return { success: false, error: 'Unauthorised' }
-    const { data: rolesData } = await supabase.from('user_roles').select('role').eq('user_id', user.id)
-    const roles = (rolesData ?? []).map((r: any) => r.role)
-    if (!roles.includes('admin') && !roles.includes('reception')) return { success: false, error: 'Unauthorised' }
+    const { getServerAccessContext } = await import('@/lib/rbac-server')
+    const ctx = await getServerAccessContext()
+    if (!ctx || !['founder', 'admin', 'reception'].includes(ctx.access.accessLevel)) {
+        return { success: false, error: 'Unauthorised' }
+    }
     if (pin && !/^\d{4,6}$/.test(pin)) return { success: false, error: 'PIN must be 4-6 digits' }
-    const { error } = await (supabaseAdmin as any)
-        .from('user_profiles')
-        .update({ kiosk_pin: pin || null })
-        .eq('id', userId)
+    const { data: existingAuth } = await supabaseAdmin.auth.admin.getUserById(userId)
+    const prevMeta = (existingAuth?.user?.user_metadata ?? {}) as Record<string, unknown>
+    const { error } = await supabaseAdmin.auth.admin.updateUserById(userId, {
+        user_metadata: { ...prevMeta, kiosk_pin: pin || null },
+    })
     if (error) return { success: false, error: error.message }
     return { success: true }
 }
 
 export async function toggleKioskVisibility(userId: string, show: boolean): Promise<{ success: boolean; error?: string }> {
-    const { createClient } = await import('@/lib/supabase/server')
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return { success: false, error: 'Unauthorised' }
-    const { data: rolesData } = await supabase.from('user_roles').select('role').eq('user_id', user.id)
-    const roles = (rolesData ?? []).map((r: any) => r.role)
-    if (!roles.includes('admin') && !roles.includes('reception')) return { success: false, error: 'Unauthorised' }
-
-    const { error } = await (supabaseAdmin as any)
-        .from('user_profiles')
-        .update({ show_on_kiosk: show })
-        .eq('id', userId)
+    const { getServerAccessContext } = await import('@/lib/rbac-server')
+    const ctx = await getServerAccessContext()
+    if (!ctx || !['founder', 'admin', 'reception'].includes(ctx.access.accessLevel)) {
+        return { success: false, error: 'Unauthorised' }
+    }
+    const { data: existingAuth } = await supabaseAdmin.auth.admin.getUserById(userId)
+    const prevMeta = (existingAuth?.user?.user_metadata ?? {}) as Record<string, unknown>
+    const { error } = await supabaseAdmin.auth.admin.updateUserById(userId, {
+        user_metadata: { ...prevMeta, show_on_kiosk: show },
+    })
     if (error) return { success: false, error: error.message }
     return { success: true }
 }

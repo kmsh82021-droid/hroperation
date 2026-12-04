@@ -620,6 +620,16 @@ export async function updateAttendanceEntry(
   const ctx = await getServerAccessContext()
   if (!ctx || !canEditAttendance(ctx.access.accessLevel)) return { error: 'Unauthorized' }
 
+  const { data: existing } = await supabaseAdmin
+    .from('attendance')
+    .select('user_id')
+    .eq('id', id)
+    .maybeSingle()
+
+  if (existing?.user_id === ctx.userId && ctx.access.accessLevel !== 'founder') {
+    return { error: 'Separation of duties: you cannot directly edit your own attendance record.' }
+  }
+
   let totalHours: number | null = null
   if (clockIn && clockOut) {
     const diff = (new Date(clockOut).getTime() - new Date(clockIn).getTime()) / 3600000
@@ -640,6 +650,16 @@ export async function updateAttendanceEntry(
 export async function deleteAttendanceEntry(id: string): Promise<{ error?: string }> {
   const ctx = await getServerAccessContext()
   if (!ctx || !canEditAttendance(ctx.access.accessLevel)) return { error: 'Unauthorized' }
+
+  const { data: existing } = await supabaseAdmin
+    .from('attendance')
+    .select('user_id')
+    .eq('id', id)
+    .maybeSingle()
+
+  if (existing?.user_id === ctx.userId && ctx.access.accessLevel !== 'founder') {
+    return { error: 'Separation of duties: you cannot delete your own attendance record.' }
+  }
 
   const { error } = await supabaseAdmin.from('attendance').delete().eq('id', id)
   if (error) return { error: error.message }

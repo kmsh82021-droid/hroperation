@@ -76,21 +76,47 @@ export async function GET(request: NextRequest) {
     ])
     const byId = new Map((rows ?? []).map((r: any) => [r.user_id, r]))
     allProfiles = (users ?? [])
-      .filter((u: any) => {
+      .map((u: any) => {
         const targetLevel = staffAccess.accessByUserId.get(u.id)?.accessLevel ?? 'employee'
         const vis = canViewTargetKyc({
           actor: caller.access,
           targetLevel,
           isSelf: u.id === caller.userId,
         })
-        return vis !== 'none'
+        if (vis === 'none') return null
+        const rawOb = byId.get(u.id) ?? null
+        let safeOnboarding = rawOb
+        if (rawOb && vis === 'status_only') {
+          const maskedDocs: Record<string, any> = {}
+          if (rawOb.documents && typeof rawOb.documents === 'object') {
+            for (const [docType, val] of Object.entries(rawOb.documents as Record<string, any>)) {
+              if (!val || typeof val !== 'object') continue
+              maskedDocs[docType] = {
+                verified: Boolean(val.verified),
+                purged_at: val.purged_at ?? null,
+                masked_id: docType === 'pan' || docType === 'aadhaar' ? (val.masked_id ?? null) : null,
+                url: null,
+                name: val.verified ? 'Verified' : val.purged_at ? 'Purged' : 'Uploaded (Restricted)',
+              }
+            }
+          }
+          safeOnboarding = {
+            ...rawOb,
+            face_photo_data_url: null,
+            work_address: null,
+            work_lat: null,
+            work_lng: null,
+            documents: maskedDocs,
+          }
+        }
+        return {
+          user_id: u.id,
+          name: u.display_name || u.full_name || u.email,
+          email: u.email,
+          onboarding: safeOnboarding,
+        }
       })
-      .map((u: any) => ({
-        user_id: u.id,
-        name: u.display_name || u.full_name || u.email,
-        email: u.email,
-        onboarding: byId.get(u.id) ?? null,
-      }))
+      .filter(Boolean)
   }
 
   const emailLower = caller.email

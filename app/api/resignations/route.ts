@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getIstDateString } from '@/lib/payroll'
+import { getServerAccessContext, resolveTargetUserAccess } from '@/lib/rbac-server'
+import { canManageOrg, canToggleTargetActive } from '@/lib/rbac'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,35 +14,27 @@ function addDaysToIsoDate(isoDate: string, days: number): string {
 }
 
 async function getCallerContext() {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (!user) return null
+  const caller = await getServerAccessContext()
+  if (!caller) return null
 
-  const [{ data: profile }, { data: roleRows }, approverRowsRes] = await Promise.all([
-    supabaseAdmin
-      .from('user_profiles')
-      .select('id, email, full_name, display_name')
-      .eq('id', user.id)
-      .maybeSingle(),
-    supabaseAdmin.from('user_roles').select('role').eq('user_id', user.id),
-    supabaseAdmin.from('user_approvers').select('user_id').eq('approver_id', user.id),
-  ])
+  const approverRowsRes = await supabaseAdmin
+    .from('user_approvers')
+    .select('user_id')
+    .eq('approver_id', caller.userId)
 
-  const roles = (roleRows ?? []).map((r: { role: string }) => String(r.role).toLowerCase())
-  const isAdmin = roles.includes('admin') || roles.includes('director')
+  const isAdmin = canManageOrg(caller.access.accessLevel)
   const directReportIds = new Set(
     (!approverRowsRes.error && approverRowsRes.data ? approverRowsRes.data : []).map(
       (r: { user_id: string }) => r.user_id
     )
   )
-  const canReview = isAdmin || directReportIds.size > 0 || roles.includes('manager')
+  const canReview = isAdmin || directReportIds.size > 0 || caller.access.accessLevel === 'manager'
 
   return {
-    userId: user.id,
-    email: (profile?.email || user.email || '').trim().toLowerCase(),
-    name: profile?.display_name || profile?.full_name || user.email?.split('@')[0] || 'User',
+    userId: caller.userId,
+    email: caller.email,
+    name: caller.displayName,
+    accessLevel: caller.access.accessLevel,
     isAdmin,
     directReportIds,
     canReview,
@@ -239,11 +232,18 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ success: true, status: 'withdrawn' })
   }
 
+  if (row.user_id === ctx.userId && ctx.accessLevel !== 'founder') {
+    return NextResponse.json(
+      { error: 'You cannot approve or complete your own resignation.' },
+      { status: 403 }
+    )
+  }
+
   const isAuthorizedManager =
     ctx.isAdmin || row.manager_id === ctx.userId || ctx.directReportIds.has(row.user_id)
   if (!isAuthorizedManager) {
     return NextResponse.json(
-      { error: 'Only the Direct Manager or Founder/Admin can review resignations.' },
+      { error: 'Only the Direct Manager, HR Admin, or Founder/Admin can review resignations.' },
       { status: 403 }
     )
   }
@@ -269,7 +269,17 @@ export async function PATCH(request: NextRequest) {
 
   if (body.action === 'complete_offboarding') {
     if (!ctx.isAdmin) {
-      return NextResponse.json({ error: 'Only Founder / Admin can complete offboarding.' }, { status: 403 })
+      return NextResponse.json({ error: 'Only Founder, Admin, Director, or HR Admin can complete offboarding.' }, { status: 403 })
+    }
+    const targetAccess = await resolveTargetUserAccess(row.user_id, row.employee_email)
+    const activeCheck = canToggleTargetActive({
+      actorLevel: ctx.accessLevel,
+      targetCurrentLevel: targetAccess.access.accessLevel,
+      isSelf: row.user_id === ctx.userId,
+      targetEmail: row.employee_email,
+    })
+    if (!activeCheck.allowed) {
+      return NextResponse.json({ error: activeCheck.reason ?? 'Forbidden.' }, { status: 403 })
     }
     await sb2
       .from('employee_resignations')

@@ -82,11 +82,11 @@ export default async function CalendarPage(
     }
   })
 
-  // Running late entries (including pre-logged future dates)
+  // Running late entries (live SB1 uses status='late' + notes, no running_late/late_reason columns)
   const { data: runningLateRecords } = await supabaseAdmin
     .from("attendance")
-    .select("user_id, work_date, late_reason, user_profiles:user_id(full_name, display_name)")
-    .eq("running_late", true)
+    .select("user_id, work_date, notes, user_profiles:user_id(full_name, display_name)")
+    .eq("status", "late")
     .gte("work_date", calStartStr)
     .lte("work_date", calEndStr)
     .returns<any[]>()
@@ -99,7 +99,7 @@ export default async function CalendarPage(
       title: `${name} (Running Late)`,
       event_date: r.work_date,
       event_type: "running_late",
-      description: r.late_reason ? `Running late — ${r.late_reason}` : "Running late",
+      description: r.notes ? `Running late — ${r.notes}` : "Running late",
       user_id: r.user_id as string | null,
     }
   })

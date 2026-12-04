@@ -15,6 +15,7 @@ import {
   canVerifyAndPurgeKyc,
   canViewTargetCompensation,
   canViewTargetKyc,
+  getGrantablePermissions,
   getGrantableTiers,
   isPrivilegedDirectoryViewer,
   resolveUserAccess,
@@ -164,6 +165,7 @@ export async function GET(request: NextRequest) {
         isSelf: false,
         canManageAccess: grantableTiers.length > 0,
         grantableTiers,
+        grantablePermissions: grantableTiers.length > 0 ? getGrantablePermissions(caller.access) : [],
         canToggleActive: false,
         canEditOrg: grantableTiers.length > 0,
         canViewCompensation: false,
@@ -303,13 +305,24 @@ export async function GET(request: NextRequest) {
       : Promise.resolve({ data: [] }),
     canViewOperationalDetails && !founderShielded ? getWorkSchedule(targetUserId) : Promise.resolve(null),
     sb2 && !founderShielded
-      ? sb2
-          .from('employee_job_assignments')
-          .select('*')
-          .or(`user_id.eq.${targetUserId},employee_email.eq.${targetEmail}`)
-          .eq('status', 'active')
-          .limit(1)
-          .maybeSingle()
+      ? (async () => {
+          const byId = await sb2
+            .from('employee_job_assignments')
+            .select('*')
+            .eq('user_id', targetUserId)
+            .eq('status', 'active')
+            .limit(1)
+            .maybeSingle()
+          if (byId.data) return byId
+          if (!targetEmail) return { data: null }
+          return sb2
+            .from('employee_job_assignments')
+            .select('*')
+            .eq('employee_email', targetEmail)
+            .eq('status', 'active')
+            .limit(1)
+            .maybeSingle()
+        })()
       : Promise.resolve({ data: null }),
     sb2 && canViewOperationalDetails && !founderShielded
       ? sb2
@@ -425,6 +438,7 @@ export async function GET(request: NextRequest) {
       isSelf,
       canManageAccess: grantableTiers.length > 0,
       grantableTiers,
+      grantablePermissions: grantableTiers.length > 0 ? getGrantablePermissions(caller.access) : [],
       canToggleActive: toggleActiveCheck.allowed,
       toggleActiveReason: toggleActiveCheck.reason ?? null,
       canEditOrg,

@@ -8,6 +8,8 @@ import {
   resolveUserAccess,
   canGrantAccessLevel,
   getGrantableTiers,
+  getGrantablePermissions,
+  validateGrantedPermissions,
   canToggleTargetActive,
   canViewTargetCompensation,
   canViewTargetKyc,
@@ -201,9 +203,16 @@ test('KYC, Face ID, Career Roles, Offers, Audit Logs & IT Admin boundaries', () 
   assert.equal(canManageItTickets('hr_admin'), false)
 })
 
-test('Lark SSO initial role mapping maps HR to hr_admin/hr_executive, NEVER admin', () => {
+test('Lark SSO initial role mapping maps HR to hr_admin/hr_executive, NEVER admin, and interns ALWAYS to intern', () => {
   assert.equal(resolveInitialAccessFromLark('contact@zivicnexus.com', ''), 'founder')
   assert.equal(resolveInitialAccessFromLark('founder@team.zivicnexus.com', 'Founder'), 'founder')
+  // Non-founder emails MUST NEVER become founder via free-text Lark job titles
+  assert.equal(resolveInitialAccessFromLark('ea@team.zivicnexus.com', 'Executive Assistant to CEO'), 'employee')
+  assert.equal(resolveInitialAccessFromLark('intern1@team.zivicnexus.com', "Founder's Office Intern"), 'intern')
+  // Intern/Trainee roles with HRBP/HR/Lead/Manager keywords MUST map to intern (not hr_admin/manager!)
+  assert.equal(resolveInitialAccessFromLark('intern2@team.zivicnexus.com', 'HRBP & Talent Operations Intern'), 'intern')
+  assert.equal(resolveInitialAccessFromLark('intern3@team.zivicnexus.com', 'HR Intern'), 'intern')
+  assert.equal(resolveInitialAccessFromLark('intern4@team.zivicnexus.com', 'Lead Generation Trainee'), 'intern')
   assert.equal(resolveInitialAccessFromLark('hr@team.zivicnexus.com', 'HR Head'), 'hr_admin')
   assert.equal(resolveInitialAccessFromLark('priya@team.zivicnexus.com', 'HRBP'), 'hr_admin')
   assert.equal(resolveInitialAccessFromLark('riya@team.zivicnexus.com', 'Talent Acquisition Recruiter'), 'hr_executive')
@@ -212,4 +221,58 @@ test('Lark SSO initial role mapping maps HR to hr_admin/hr_executive, NEVER admi
   assert.equal(resolveInitialAccessFromLark('neha@team.zivicnexus.com', 'Engineering Manager'), 'manager')
   assert.equal(resolveInitialAccessFromLark('rohit@team.zivicnexus.com', 'Marketing Intern'), 'intern')
   assert.equal(resolveInitialAccessFromLark('alex@team.zivicnexus.com', 'Software Engineer'), 'employee')
+})
+
+test('granular permission grant ceilings prevent privilege escalation by HR Admin and Admin/Director', () => {
+  const founder = resolveUserAccess({ email: 'contact@zivicnexus.com' })
+  const admin = resolveUserAccess({ email: 'ops@team.zivicnexus.com', appMetadata: { hr_access_level: 'admin' } })
+  const director = resolveUserAccess({ email: 'dir@team.zivicnexus.com', appMetadata: { hr_access_level: 'director' } })
+  const hrAdmin = resolveUserAccess({ email: 'hr@team.zivicnexus.com', appMetadata: { hr_access_level: 'hr_admin' } })
+
+  // Founder can grant all 7 permissions
+  assert.deepEqual(getGrantablePermissions(founder), [...GRANULAR_PERMISSIONS])
+
+  // Admin can grant permissions they hold, NEVER override_offer_salary or posh_icc
+  const adminGrantable = getGrantablePermissions(admin)
+  assert.ok(adminGrantable.includes('view_compensation'))
+  assert.ok(!adminGrantable.includes('override_offer_salary'))
+  assert.ok(!adminGrantable.includes('posh_icc'))
+  assert.equal(
+    validateGrantedPermissions({ actor: admin, requested: ['posh_icc'] }).allowed,
+    false
+  )
+
+  // Director (does not hold manage_career_roles by default) cannot grant manage_career_roles
+  assert.equal(
+    validateGrantedPermissions({ actor: director, requested: ['manage_career_roles'] }).allowed,
+    false
+  )
+
+  // HR Admin cannot grant ANY elevated granular permissions to employees/interns
+  assert.deepEqual(getGrantablePermissions(hrAdmin), [])
+  assert.equal(
+    validateGrantedPermissions({ actor: hrAdmin, requested: ['view_compensation'] }).allowed,
+    false
+  )
+  assert.equal(
+    validateGrantedPermissions({ actor: hrAdmin, requested: ['send_offers'] }).allowed,
+    false
+  )
+  assert.equal(
+    validateGrantedPermissions({ actor: hrAdmin, requested: [] }).allowed,
+    true
+  )
+
+  // Founder CAN recover/demote a non-founder email erroneously marked founder,
+  // while canonical founder emails remain strictly immutable
+  assert.equal(
+    canGrantAccessLevel({
+      actorLevel: 'founder',
+      targetCurrentLevel: 'founder',
+      desiredLevel: 'employee',
+      isSelf: false,
+      targetEmail: 'random@team.zivicnexus.com',
+    }).allowed,
+    true
+  )
 })

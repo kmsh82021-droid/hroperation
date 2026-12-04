@@ -512,14 +512,17 @@ export function canGrantAccessLevel(params: {
 }): { allowed: boolean; reason?: string } {
   const { actorLevel, targetCurrentLevel, desiredLevel, isSelf, targetEmail } = params
 
-  // 1. Founder immutability — nobody can modify a Founder's tier
-  if (targetCurrentLevel === 'founder' || isFounderEmail(targetEmail)) {
+  // 1. Founder immutability — canonical founder emails can NEVER be demoted;
+  //    non-founders can NEVER modify any Founder account.
+  if (isFounderEmail(targetEmail)) {
     if (desiredLevel !== 'founder') {
       return { allowed: false, reason: 'Founder access level is immutable and cannot be demoted.' }
     }
     if (actorLevel !== 'founder') {
       return { allowed: false, reason: 'Only the Founder can manage Founder account metadata.' }
     }
+  } else if (targetCurrentLevel === 'founder' && actorLevel !== 'founder') {
+    return { allowed: false, reason: 'Only the Founder can modify Founder accounts.' }
   }
 
   // 2. No self-escalation / self-modification of access level
@@ -574,6 +577,53 @@ export function getGrantableTiers(params: {
         targetEmail: params.targetEmail,
       }).allowed
   )
+}
+
+export const FOUNDER_ONLY_PERMISSIONS: ReadonlySet<GranularPermission> = new Set([
+  'override_offer_salary',
+  'posh_icc',
+])
+
+/**
+ * Returns the subset of GranularPermissions an actor is legally permitted to grant.
+ * Separation-of-duties invariant:
+ * - Founder can grant all 7 permissions.
+ * - Admin / Director can only grant permissions they themselves hold, excluding Founder-only perms.
+ * - HR Admin can only provision baseline Employee/Intern accounts (no elevated granular perms).
+ */
+export function getGrantablePermissions(
+  actor: Pick<ResolvedAccess, 'accessLevel' | 'permissions'>
+): GranularPermission[] {
+  if (actor.accessLevel === 'founder') {
+    return [...GRANULAR_PERMISSIONS]
+  }
+  if (actor.accessLevel === 'admin' || actor.accessLevel === 'director') {
+    return GRANULAR_PERMISSIONS.filter(
+      p => !FOUNDER_ONLY_PERMISSIONS.has(p) && actor.permissions.includes(p)
+    )
+  }
+  return []
+}
+
+export function validateGrantedPermissions(params: {
+  actor: Pick<ResolvedAccess, 'accessLevel' | 'permissions'>
+  requested: GranularPermission[]
+}): { allowed: boolean; disallowed: GranularPermission[]; reason?: string } {
+  const grantable = new Set(getGrantablePermissions(params.actor))
+  const disallowed = params.requested.filter(p => !grantable.has(p))
+  if (disallowed.length === 0) return { allowed: true, disallowed: [] }
+  if (disallowed.some(p => FOUNDER_ONLY_PERMISSIONS.has(p))) {
+    return {
+      allowed: false,
+      disallowed,
+      reason: 'Only the Founder can grant Offer Salary Override or POSH ICC permissions.',
+    }
+  }
+  return {
+    allowed: false,
+    disallowed,
+    reason: `Your access tier does not permit granting: ${disallowed.join(', ')}.`,
+  }
 }
 
 export function canToggleTargetActive(params: {
@@ -773,8 +823,14 @@ export function resolveInitialAccessFromLark(email: string, jobTitle?: string | 
   const e = email.trim().toLowerCase()
   const title = (jobTitle || '').trim().toLowerCase()
 
-  if (isFounderEmail(e) || /\b(founder|co-founder|ceo|proprietor)\b/.test(title)) {
+  // SECURITY: Only canonical Founder emails auto-receive Founder tier; NEVER grant Founder from free-text job titles.
+  if (isFounderEmail(e)) {
     return 'founder'
+  }
+  // SECURITY: Match interns/trainees BEFORE leadership/HR/manager keywords so roles like
+  // "HRBP & Talent Operations Intern" or "Founder's Office Intern" always receive 'intern'.
+  if (/\b(intern|trainee|apprentice)\b/.test(title)) {
+    return 'intern'
   }
   if (/\b(director|cto|coo|cfo|vp|vice president)\b/.test(title)) {
     return 'director'
@@ -799,9 +855,6 @@ export function resolveInitialAccessFromLark(email: string, jobTitle?: string | 
   }
   if (/\b(manager|lead|head|supervisor|team lead)\b/.test(title)) {
     return 'manager'
-  }
-  if (/\b(intern|trainee|apprentice)\b/.test(title)) {
-    return 'intern'
   }
   return 'employee'
 }

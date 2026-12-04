@@ -78,7 +78,13 @@ export default async function DashboardPage() {
       .eq("leave_type", "annual" as any)
       .eq("year", currentYear - 1)
       .maybeSingle(),
-    isLeaveApprover
+    isAdmin
+      ? supabaseAdmin
+          .from("leave_requests")
+          .select("*", { count: "exact", head: true })
+          .eq("status", "pending")
+          .neq("user_id", userId)
+      : isLeaveApprover
       ? supabaseAdmin
           .from("leave_requests")
           .select("*", { count: "exact", head: true })

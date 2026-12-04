@@ -1,31 +1,17 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
-import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getLarkTenantAccessToken } from '@/lib/lark'
+import { getServerAccessContext } from '@/lib/rbac-server'
+import { canViewApplicants } from '@/lib/rbac'
 
 const LARK_API_BASE = 'https://open.larksuite.com/open-apis'
-const ALLOWED_ROLES = new Set(['admin', 'director', 'manager'])
 
 export async function GET(request: NextRequest) {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
+  const caller = await getServerAccessContext()
+  if (!caller) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
-
-  const { data: roleRows } = await supabaseAdmin
-    .from('user_roles')
-    .select('role')
-    .eq('user_id', user.id)
-
-  const allowed = (roleRows || []).some((r: { role: string }) =>
-    ALLOWED_ROLES.has(String(r.role).toLowerCase())
-  )
-  if (!allowed) {
+  if (!canViewApplicants(caller.access.accessLevel)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 

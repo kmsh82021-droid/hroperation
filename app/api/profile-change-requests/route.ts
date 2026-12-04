@@ -1,40 +1,33 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
+import { getServerAccessContext } from '@/lib/rbac-server'
+import { canManageOrg } from '@/lib/rbac'
 
 export const dynamic = 'force-dynamic'
 
 async function getCallerContext() {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (!user) return null
+  const caller = await getServerAccessContext()
+  if (!caller) return null
 
-  const [{ data: profile }, { data: roleRows }, approverRowsRes] = await Promise.all([
-    supabaseAdmin
-      .from('user_profiles')
-      .select('id, email, full_name, display_name')
-      .eq('id', user.id)
-      .maybeSingle(),
-    supabaseAdmin.from('user_roles').select('role').eq('user_id', user.id),
-    supabaseAdmin.from('user_approvers').select('user_id').eq('approver_id', user.id),
-  ])
+  const approverRowsRes = await supabaseAdmin
+    .from('user_approvers')
+    .select('user_id')
+    .eq('approver_id', caller.userId)
 
-  const roles = (roleRows ?? []).map((r: { role: string }) => String(r.role).toLowerCase())
-  const isAdmin = roles.includes('admin') || roles.includes('director')
+  const isAdmin = canManageOrg(caller.access.accessLevel)
   const directReportIds = new Set(
     (!approverRowsRes.error && approverRowsRes.data ? approverRowsRes.data : []).map(
       (r: { user_id: string }) => r.user_id
     )
   )
-  const canApprove = isAdmin || directReportIds.size > 0 || roles.includes('manager')
+  const canApprove = isAdmin || directReportIds.size > 0 || caller.access.accessLevel === 'manager'
 
   return {
-    userId: user.id,
-    email: profile?.email || user.email || '',
-    name: profile?.display_name || profile?.full_name || user.email?.split('@')[0] || 'User',
+    userId: caller.userId,
+    email: caller.email,
+    name: caller.displayName,
+    accessLevel: caller.access.accessLevel,
     isAdmin,
     directReportIds,
     canApprove,
@@ -220,6 +213,13 @@ export async function PATCH(request: NextRequest) {
 
   if (reqRow.status !== 'pending') {
     return NextResponse.json({ error: 'This request has already been reviewed.' }, { status: 400 })
+  }
+
+  if (reqRow.user_id === ctx.userId && ctx.accessLevel !== 'founder') {
+    return NextResponse.json(
+      { error: 'You cannot approve or reject your own profile update request.' },
+      { status: 403 }
+    )
   }
 
   const isAuthorizedManager =

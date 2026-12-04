@@ -36,10 +36,10 @@ export default async function ReceptionPage() {
         .single()
     const receptionistName = (profile as any)?.display_name || (profile as any)?.full_name || 'Reception'
 
-    // Today's attendance
+    // Today's attendance (strictly live SB1 columns — no running_late column)
     const { data: todayAttendance } = await supabaseAdmin
         .from("attendance")
-        .select("user_id, clock_in, clock_out, status, running_late")
+        .select("user_id, clock_in, clock_out, status")
         .eq("work_date", todayStr)
 
     // Today's WFH
@@ -56,10 +56,10 @@ export default async function ReceptionPage() {
         .lte("start_date", todayStr)
         .gte("end_date", todayStr)
 
-    // All active staff with department
+    // All active staff with department (live column: designation, not job_title)
     const { data: allStaff } = await supabaseAdmin
         .from("user_profiles")
-        .select("id, full_name, display_name, job_title, department_id, departments!user_profiles_department_id_fkey(name)")
+        .select("id, full_name, display_name, designation, department_id, departments!user_profiles_department_id_fkey(name)")
         .eq("is_active", true)
         .order("full_name")
 
@@ -75,12 +75,12 @@ export default async function ReceptionPage() {
         else if (wfhSet.has(s.id)) statusType = 'wfh'
         else if (att?.clock_in && att?.clock_out) statusType = 'clocked_out'
         else if (att?.clock_in) statusType = 'in_office'
-        else if (att?.running_late) statusType = 'running_late'
+        else if (att?.status === 'late') statusType = 'running_late'
         else statusType = 'not_in'
         return {
             id: s.id,
             name: s.display_name || s.full_name,
-            job_title: s.job_title ?? null,
+            job_title: s.designation ?? null,
             department: dept,
             status: statusType,
             clock_in: att?.clock_in ?? null,

@@ -266,11 +266,16 @@ export async function GET(request: NextRequest) {
     const mergedByKey = new Map<string, OrgPerson>()
     const openIdToKey = new Map<string, string>()
 
+    // First pass: build complete open_id -> canonical key map so managerId always resolves
+    for (const lu of larkResult.users) {
+      const portalMatch = lu.email ? portalByEmail.get(lu.email) : undefined
+      openIdToKey.set(lu.open_id, portalMatch ? portalMatch.id : `lark:${lu.open_id}`)
+    }
+
     for (const lu of larkResult.users) {
       const email = lu.email
       const portalMatch = email ? portalByEmail.get(email) : undefined
-      const key = portalMatch ? portalMatch.id : `lark:${lu.open_id}`
-      openIdToKey.set(lu.open_id, key)
+      const key = openIdToKey.get(lu.open_id)!
 
       if (portalMatch) {
         mergedByKey.set(key, {
@@ -366,6 +371,11 @@ export async function GET(request: NextRequest) {
       else if (!assignedKeys.has(key)) unassigned.push(p)
     }
 
+    let filteredTotal = 0
+    for (const p of mergedByKey.values()) {
+      if (passesStatusFilter(p)) filteredTotal++
+    }
+
     return NextResponse.json({
       source: 'lark_merged',
       rootName: 'Zivic Nexus',
@@ -376,7 +386,7 @@ export async function GET(request: NextRequest) {
       departments: topDepartments,
       unassigned,
       stats: {
-        totalPeople: leaders.length + unassigned.length + assignedKeys.size,
+        totalPeople: filteredTotal,
         activeCount,
         inactiveCount,
         totalDepartments: topDepartments.length,

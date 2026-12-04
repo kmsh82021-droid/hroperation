@@ -19,6 +19,7 @@ import {
   isFounderEmail,
   isValidAccessLevel,
   sanitizePermissions,
+  validateGrantedPermissions,
 } from '@/lib/rbac'
 
 export const dynamic = 'force-dynamic'
@@ -171,7 +172,8 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: grantCheck.reason ?? 'Forbidden.' }, { status: 403 })
     }
 
-    // Non-founders cannot grant Founder-only sensitive permissions to themselves or escalate
+    // Separation of duties: non-founders can never grant Founder-only permissions
+    // or permissions they do not themselves hold; HR Admin can only assign baseline Employee/Intern perms.
     const requestedPerms =
       body.permissions !== undefined
         ? sanitizePermissions(body.permissions)
@@ -179,15 +181,17 @@ export async function PATCH(request: NextRequest) {
           ? undefined // reset to new tier's defaults unless explicitly provided
           : targetCurrent.access.permissions
 
-    if (
-      caller.access.accessLevel !== 'founder' &&
-      requestedPerms &&
-      (requestedPerms.includes('override_offer_salary') || requestedPerms.includes('posh_icc'))
-    ) {
-      return NextResponse.json(
-        { error: 'Only the Founder can grant Offer Salary Override or POSH ICC permissions.' },
-        { status: 403 }
-      )
+    if (requestedPerms && requestedPerms.length > 0 && caller.access.accessLevel !== 'founder') {
+      const permCheck = validateGrantedPermissions({
+        actor: caller.access,
+        requested: requestedPerms,
+      })
+      if (!permCheck.allowed) {
+        return NextResponse.json(
+          { error: permCheck.reason ?? 'Not permitted to grant one or more requested permissions.' },
+          { status: 403 }
+        )
+      }
     }
 
     const persistRes = await persistUserAccessControl({
