@@ -202,6 +202,7 @@ export function UserInspectorDrawer({
   const [designation, setDesignation] = useState<string>("")
   const [isActive, setIsActive] = useState<boolean>(true)
   const [assignDob, setAssignDob] = useState<string>("")
+  const [syncingLarkDepts, setSyncingLarkDepts] = useState<boolean>(false)
   const [maskedInputs, setMaskedInputs] = useState<Record<string, string>>({})
 
   async function fetchInspect(t: InspectorTarget) {
@@ -363,6 +364,38 @@ export function UserInspectorDrawer({
       toast.error(err?.message || "Assignment failed")
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleSyncLarkDepartments = async () => {
+    setSyncingLarkDepts(true)
+    try {
+      const res = await fetch("/api/admin/org/sync-lark", { method: "POST" })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error || "Could not sync departments from Lark")
+      toast.success(
+        json.addedCount > 0
+          ? `Synced ${json.addedCount} new department(s) from Lark`
+          : `Departments are up to date (${(json.departments ?? []).length} total)`
+      )
+      if (Array.isArray(json.departments)) {
+        setData(prev =>
+          prev
+            ? {
+                ...prev,
+                references: {
+                  ...prev.references,
+                  departments: json.departments,
+                },
+              }
+            : prev
+        )
+      }
+      onUpdated?.()
+    } catch (err: any) {
+      toast.error(err?.message || "Lark department sync failed")
+    } finally {
+      setSyncingLarkDepts(false)
     }
   }
 
@@ -1223,7 +1256,19 @@ export function UserInspectorDrawer({
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-foreground">Department</label>
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-[11px] font-semibold text-foreground">Department</label>
+                        <button
+                          type="button"
+                          disabled={syncingLarkDepts}
+                          onClick={handleSyncLarkDepartments}
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-orange-400 hover:text-orange-300 disabled:opacity-50 cursor-pointer"
+                          title="Sync departments from Lark Admin Console"
+                        >
+                          <RefreshCw className={`h-2.5 w-2.5 ${syncingLarkDepts ? "animate-spin" : ""}`} />
+                          {syncingLarkDepts ? "Syncing..." : "Sync from Lark"}
+                        </button>
+                      </div>
                       <select
                         value={selectedDeptId}
                         onChange={e => setSelectedDeptId(e.target.value)}

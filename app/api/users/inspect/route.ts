@@ -22,6 +22,7 @@ import {
 } from '@/lib/rbac'
 import { getWorkSchedule } from '@/lib/actions/schedule'
 import { getEmployeeIdForUserInD1 } from '@/lib/offers-d1'
+import { syncLarkDepartmentsToSupabase1 } from '@/lib/lark-sync'
 
 export const dynamic = 'force-dynamic'
 
@@ -98,13 +99,21 @@ export async function GET(request: NextRequest) {
   }
 
   // Load reference lists (departments + active staff for manager picker)
-  const [{ data: departments }, { data: allStaffRows }] = await Promise.all([
+  const [{ data: initialDepartments }, { data: allStaffRows }] = await Promise.all([
     supabaseAdmin.from('departments').select('id, name, description').order('name'),
     supabaseAdmin
       .from('user_profiles')
       .select('id, full_name, display_name, email, designation, department_id, is_active')
       .order('full_name'),
   ])
+
+  let departments = initialDepartments ?? []
+  if (departments.length === 0) {
+    const syncRes = await syncLarkDepartmentsToSupabase1().catch(() => null)
+    if (syncRes?.success && syncRes.departments.length > 0) {
+      departments = syncRes.departments as any
+    }
+  }
 
   const deptMap = new Map<string, string>((departments ?? []).map((d: any) => [d.id, d.name]))
   const staffById = new Map<string, any>((allStaffRows ?? []).map((s: any) => [s.id, s]))

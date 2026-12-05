@@ -187,3 +187,85 @@ export async function listLarkOrgUsers(): Promise<{
     }
   }
 }
+
+export interface LarkDepartment {
+  open_department_id: string
+  department_id?: string
+  name: string
+  parent_department_id?: string
+  leader_user_id?: string
+  member_count?: number
+  status?: { is_deleted?: boolean }
+}
+
+/**
+ * Lists all active departments in the Lark organization (recursively from root 0).
+ */
+export async function listLarkDepartments(): Promise<{
+  success: boolean
+  departments: LarkDepartment[]
+  error?: string
+}> {
+  if (!isLarkConfigured()) {
+    return { success: false, departments: [], error: 'Lark not configured' }
+  }
+
+  try {
+    const token = await getLarkTenantAccessToken()
+    const departments: LarkDepartment[] = []
+    let pageToken: string | undefined
+
+    for (let page = 0; page < 10; page++) {
+      const qs = new URLSearchParams({
+        department_id_type: 'open_department_id',
+        fetch_child: 'true',
+        page_size: '50',
+      })
+      if (pageToken) qs.set('page_token', pageToken)
+
+      const res = await fetch(
+        `${LARK_API_BASE}/contact/v3/departments/0/children?${qs.toString()}`,
+        {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        }
+      )
+
+      const data = (await res.json()) as {
+        code: number
+        msg: string
+        data?: {
+          items?: LarkDepartment[]
+          has_more?: boolean
+          page_token?: string
+        }
+      }
+
+      if (!res.ok || data.code !== 0) {
+        return {
+          success: false,
+          departments: [],
+          error: `Lark Departments error (${data.code}): ${data.msg}`,
+        }
+      }
+
+      for (const item of data.data?.items ?? []) {
+        if (item.name && !item.status?.is_deleted) {
+          departments.push(item)
+        }
+      }
+
+      if (!data.data?.has_more || !data.data?.page_token) break
+      pageToken = data.data.page_token
+    }
+
+    return { success: true, departments }
+  } catch (err) {
+    return {
+      success: false,
+      departments: [],
+      error: err instanceof Error ? err.message : 'Unknown Lark error',
+    }
+  }
+}
