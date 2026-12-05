@@ -480,7 +480,16 @@ export default function SettingsClient({ profile, roles, accessLabel, employeeId
                         </div>
                     ) : (
                         <div>
-                            {employeeId && <FieldRow label="Employee ID" value={<span className="font-mono font-bold text-indigo-400">{employeeId}</span>} />}
+                            <FieldRow
+                                label="Employee ID"
+                                value={
+                                    employeeId ? (
+                                        <span className="font-mono font-bold text-indigo-400">{employeeId}</span>
+                                    ) : (
+                                        <span className="text-muted-foreground">Not assigned yet</span>
+                                    )
+                                }
+                            />
                             <FieldRow label="Email" value={profile?.email ?? "—"} />
                             <FieldRow label="Phone" value={profile?.phone || <span className="text-muted-foreground">Not set</span>} />
                             <FieldRow label="Roles" value={<span className="capitalize">{roles.join(", ") || "Employee"}</span>} />

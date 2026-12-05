@@ -518,11 +518,15 @@ export async function getMyProfileAndRoles(_ignoredUserId?: string) {
 
     const { readD1StaffAccess } = await import('@/lib/rbac-server')
     const { resolveUserAccess } = await import('@/lib/rbac')
+    const { getEmployeeIdForUserInD1 } = await import('@/lib/offers-d1')
 
     const email = (user.email ?? profile?.email ?? '').trim().toLowerCase()
     const dbRoles = (roles ?? []).map((r: any) => String(r.role).toLowerCase())
     const adminUser = authAdminRes?.data?.user
-    const d1Record = await readD1StaffAccess(user.id, email)
+    const [d1Record, employeeId] = await Promise.all([
+        readD1StaffAccess(user.id, email),
+        getEmployeeIdForUserInD1({ userId: user.id, email }).catch(() => null),
+    ])
     const access = resolveUserAccess({
         email,
         dbRoles: dbRoles.length > 0 ? dbRoles : ['employee'],
@@ -540,6 +544,7 @@ export async function getMyProfileAndRoles(_ignoredUserId?: string) {
                   location_id: null,
                   desk_extension: null,
                   avatar_url: avatarUrl,
+                  employee_id: employeeId,
               }
             : null,
         roles: roles && roles.length > 0 ? roles : access.dbRoles.map(role => ({ role })),

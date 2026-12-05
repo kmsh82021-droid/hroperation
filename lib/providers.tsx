@@ -22,6 +22,7 @@ interface UserProfile {
   location_id: string | null
   desk_extension: string | null
   avatar_url: string | null
+  employee_id?: string | null
   is_active: boolean
 }
 

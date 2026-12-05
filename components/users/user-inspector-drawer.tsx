@@ -492,10 +492,16 @@ export function UserInspectorDrawer({
                     {data.access.shortLabel}
                   </span>
                 )}
-                {data?.user.employeeId && (
-                  <span className="inline-flex items-center rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-mono font-bold text-indigo-300">
-                    {data.user.employeeId}
-                  </span>
+                {data && (
+                  data.user.employeeId ? (
+                    <span className="inline-flex items-center rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-mono font-bold text-indigo-300">
+                      ID: {data.user.employeeId}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-400">
+                      ID: Not Assigned
+                    </span>
+                  )
                 )}
                 {data && !data.isPortalRegistered && (
                   <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-500">

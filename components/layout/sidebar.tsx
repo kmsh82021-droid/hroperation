@@ -191,7 +191,7 @@ function getGovernanceLabel(level: AccessLevel): string {
 
 export function AppSidebar() {
   const pathname = usePathname()
-  const { accessLevel } = useAuth()
+  const { accessLevel, profile } = useAuth()
   const [collapsed, setCollapsed] = useState(false)
   const [govOpen, setGovOpen] = useState(true)
 
@@ -229,6 +229,11 @@ export function AppSidebar() {
               <span className="text-[10px] font-semibold text-muted-foreground block leading-tight truncate">
                 {tierDef.shortLabel} View
               </span>
+              {profile?.employee_id && (
+                <span className="text-[10px] font-mono font-bold text-indigo-400 block leading-tight truncate mt-0.5">
+                  ID: {profile.employee_id}
+                </span>
+              )}
             </div>
           </Link>
         )}
