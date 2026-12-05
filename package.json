@@ -85,7 +85,7 @@
     "pdfkit": "^0.17.2",
     "qrcode.react": "^4.2.0",
     "react": "^19.2.6",
-    "react-day-picker": "9.13.2",
+    "react-day-picker": "10.0.2",
     "react-dom": "^19.2.6",
     "react-hook-form": "^7.54.1",
     "react-resizable-panels": "^2.1.7",
