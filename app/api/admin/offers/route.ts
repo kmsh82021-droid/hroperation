@@ -8,6 +8,7 @@ import { getIstDateString } from '@/lib/payroll'
 import { getServerAccessContext } from '@/lib/rbac-server'
 import { escapeHtml } from '@/lib/security-utils'
 import {
+  canManageOfficialAccounts,
   canOverrideOfferSalary,
   canReadCareerRoles,
   canSendOffers,
@@ -48,6 +49,7 @@ export async function GET() {
       offers: maskedOffers,
       canSendOffers: canSendOffers(caller.access),
       canOverrideSalary: canOverrideOfferSalary(caller.access),
+      canManageOfficialAccounts: canManageOfficialAccounts(caller.access.accessLevel),
     })
   } catch (err: any) {
     return NextResponse.json(

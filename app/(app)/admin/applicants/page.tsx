@@ -3,6 +3,14 @@
 import { useEffect, useMemo, useState } from "react"
 import { useAuth } from "@/lib/providers"
 import { getIstDateString } from "@/lib/payroll"
+import { canManageOfficialAccounts } from "@/lib/rbac"
+import {
+  OFFICIAL_EMAIL_DOMAIN,
+  generateTempPassword,
+  isAcceptableTempPassword,
+  isOfficialTeamEmail,
+  suggestOfficialEmail,
+} from "@/lib/official-account"
 import { toast } from "sonner"
 import {
   Briefcase,
@@ -25,6 +33,11 @@ import {
   X,
   IndianRupee,
   BadgeCheck,
+  KeyRound,
+  Send,
+  Copy,
+  Eye,
+  EyeOff,
 } from "lucide-react"
 
 interface ResumeItem {
@@ -115,6 +128,18 @@ interface JobAssignment {
   joined_date: string
 }
 
+interface OfferLogItem {
+  id?: string
+  status: string
+  token?: string
+  offer_ref?: string | null
+  accepted_at?: string | null
+  role_title?: string
+  official_email?: string | null
+  credentials_sent_at?: string | null
+  credentials_sent_by?: string | null
+}
+
 const EVAL_OPTIONS = ["To be evaluated", "Passed", "Rejected"]
 const INTERVIEW_OPTIONS = [
   "",
@@ -130,6 +155,7 @@ const HIRING_OPTIONS = ["", "Hired", "Not hired"]
 export default function AdminApplicantsPage() {
   const { accessLevel, can } = useAuth()
   const isStrictAdmin = ["founder", "admin", "director"].includes(accessLevel) || can("manage_career_roles")
+  const canManageOfficial = canManageOfficialAccounts(accessLevel)
 
   const [activeTab, setActiveTab] = useState<"applicants" | "roles">("applicants")
   const [applicants, setApplicants] = useState<Applicant[]>([])
@@ -169,9 +195,7 @@ export default function AdminApplicantsPage() {
   // Job Assignment modal state (Apply job role, salary & leave terms when hired)
   const [assignableRoles, setAssignableRoles] = useState<AssignableRole[]>([])
   const [assignmentsByEmail, setAssignmentsByEmail] = useState<Record<string, JobAssignment>>({})
-  const [offersByEmail, setOffersByEmail] = useState<
-    Record<string, { status: string; token?: string; offer_ref?: string | null; accepted_at?: string | null; role_title?: string }>
-  >({})
+  const [offersByEmail, setOffersByEmail] = useState<Record<string, OfferLogItem>>({})
   const [assignModalApplicant, setAssignModalApplicant] = useState<Applicant | null>(null)
   const [sendOfferOnSave, setSendOfferOnSave] = useState(false)
   const [selectedRoleId, setSelectedRoleId] = useState("")
@@ -183,6 +207,14 @@ export default function AdminApplicantsPage() {
   )
   const [offerValidDays, setOfferValidDays] = useState("10")
   const [savingAssignment, setSavingAssignment] = useState(false)
+
+  // Official @team.zivicnexus.com ID + Temporary Credentials delivery modal
+  const [credModalApplicant, setCredModalApplicant] = useState<Applicant | null>(null)
+  const [credModalOffer, setCredModalOffer] = useState<OfferLogItem | null>(null)
+  const [officialEmailInput, setOfficialEmailInput] = useState("")
+  const [tempPasswordInput, setTempPasswordInput] = useState("")
+  const [showCredPassword, setShowCredPassword] = useState(true)
+  const [sendingCredentials, setSendingCredentials] = useState(false)
 
   async function fetchApplicants() {
     setLoading(true)
@@ -242,10 +274,7 @@ export default function AdminApplicantsPage() {
       }
       if (offersRes.ok) {
         const oData = await offersRes.json()
-        const oMap: Record<
-          string,
-          { status: string; token?: string; offer_ref?: string | null; accepted_at?: string | null; role_title?: string }
-        > = {}
+        const oMap: Record<string, OfferLogItem> = {}
         for (const o of oData.offers || []) {
           const em = String(o.candidate_email || "").toLowerCase()
           if (em && !oMap[em]) {
@@ -362,6 +391,12 @@ export default function AdminApplicantsPage() {
         if (!offerRes.ok) {
           toast.error(offerData.error || "Job assigned, but could not send Offer Email.")
         } else {
+          if (offerData.offer) {
+            const em = String(assignModalApplicant.email || "").trim().toLowerCase()
+            if (em) {
+              setOffersByEmail((prev) => ({ ...prev, [em]: offerData.offer }))
+            }
+          }
           toast.success(
             `Candidate accepted! Official Offer Letter emailed to ${assignModalApplicant.email} & logged in Cloudflare D1.`
           )
@@ -384,6 +419,54 @@ export default function AdminApplicantsPage() {
       setAssignModalApplicant(null)
     } finally {
       setSavingAssignment(false)
+    }
+  }
+
+  function openCredentialsModal(applicant: Applicant, offerLog: OfferLogItem) {
+    setCredModalApplicant(applicant)
+    setCredModalOffer(offerLog)
+    setOfficialEmailInput(offerLog.official_email || suggestOfficialEmail(applicant.candidateName))
+    setTempPasswordInput(generateTempPassword(14))
+    setShowCredPassword(true)
+  }
+
+  async function handleSendOfficialCredentials(e: React.FormEvent) {
+    e.preventDefault()
+    if (!credModalApplicant || !credModalOffer?.id) return
+    const normalizedEmail = officialEmailInput.trim().toLowerCase()
+    if (!isOfficialTeamEmail(normalizedEmail)) {
+      toast.error(`Official email must be a valid @${OFFICIAL_EMAIL_DOMAIN} address.`)
+      return
+    }
+    if (!isAcceptableTempPassword(tempPasswordInput)) {
+      toast.error("Temporary password must be 8–128 characters with no spaces.")
+      return
+    }
+    setSendingCredentials(true)
+    try {
+      const res = await fetch("/api/admin/offers/credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          offer_id: credModalOffer.id,
+          official_email: normalizedEmail,
+          temp_password: tempPasswordInput,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(data.error || "Could not send credentials email.")
+        return
+      }
+      toast.success(
+        `Official login credentials emailed to ${credModalApplicant.email} for ${normalizedEmail}!`
+      )
+      setTempPasswordInput("")
+      setCredModalApplicant(null)
+      setCredModalOffer(null)
+      await fetchJobAssignments()
+    } finally {
+      setSendingCredentials(false)
     }
   }
 
@@ -878,79 +961,167 @@ export default function AdminApplicantsPage() {
                         </td>
 
                         <td className="px-4 py-3.5 align-top space-y-2">
-                          {/* Primary 2-Button Accept (Send Offer) & Reject (Purge) */}
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={updatingId === a.recordId || !a.email}
-                              onClick={() => openAssignModal(a, true)}
-                              className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Accept
-                            </button>
-                            <button
-                              type="button"
-                              disabled={updatingId === a.recordId}
-                              onClick={() => updateField(a.recordId, { resumeEvaluation: "Rejected" })}
-                              className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 px-2.5 py-1.5 text-xs font-bold text-red-400 cursor-pointer disabled:opacity-50"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                              Reject
-                            </button>
-                          </div>
+                          {(() => {
+                            const emailLower = a.email ? a.email.trim().toLowerCase() : ""
+                            const offerLog = emailLower ? offersByEmail[emailLower] : undefined
+                            const assigned =
+                              (emailLower ? assignmentsByEmail[emailLower] : undefined) ||
+                              (offerLog?.official_email
+                                ? assignmentsByEmail[offerLog.official_email.toLowerCase()]
+                                : undefined)
+                            const isRejected =
+                              a.resumeEvaluation === "Rejected" || a.hiringStatus === "Not hired"
+                            const hasDecision =
+                              Boolean(offerLog) || a.hiringStatus === "Hired" || isRejected
 
-                          {a.email && (() => {
-                            const emailLower = a.email.trim().toLowerCase()
-                            const assigned = assignmentsByEmail[emailLower]
-                            const offerLog = offersByEmail[emailLower]
                             return (
-                              <div className="space-y-1">
-                                {offerLog && (
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <div
-                                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                                        offerLog.status === "accepted"
-                                          ? "bg-emerald-500/20 text-emerald-400"
-                                          : offerLog.status === "declined"
-                                          ? "bg-red-500/20 text-red-400"
-                                          : "bg-blue-500/20 text-blue-400"
-                                      }`}
+                              <div className="space-y-1.5">
+                                {!hasDecision ? (
+                                  /* Show Accept / Reject ONLY while candidate decision is pending */
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={updatingId === a.recordId || !a.email}
+                                      onClick={() => openAssignModal(a, true)}
+                                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
                                     >
-                                      {offerLog.status === "accepted"
-                                        ? "Offer Accepted ✓ (D1 Logged)"
-                                        : offerLog.status === "declined"
-                                        ? "Offer Declined"
-                                        : "Offer Emailed (Awaiting Sign)"}
-                                    </div>
-                                    {offerLog.token && (
-                                      <a
-                                        href={`/api/offers/${encodeURIComponent(offerLog.token)}/pdf`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 rounded-md border border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/20 px-2 py-0.5 text-[10px] font-bold text-blue-400"
-                                        title={offerLog.offer_ref || "Open official Offer Letter PDF"}
-                                      >
-                                        <FileText className="h-3 w-3" />
-                                        {offerLog.status === "accepted" ? "Signed PDF" : "Offer PDF"}
-                                      </a>
+                                      <CheckCircle2 className="h-3.5 w-3.5" />
+                                      Accept
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={updatingId === a.recordId}
+                                      onClick={() =>
+                                        updateField(a.recordId, { resumeEvaluation: "Rejected" })
+                                      }
+                                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 px-2.5 py-1.5 text-xs font-bold text-red-400 cursor-pointer disabled:opacity-50"
+                                    >
+                                      <X className="h-3.5 w-3.5" />
+                                      Reject
+                                    </button>
+                                  </div>
+                                ) : (
+                                  /* Clear post-decision status & next action */
+                                  <div className="space-y-1.5">
+                                    {offerLog ? (
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span
+                                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                            offerLog.status === "accepted"
+                                              ? "bg-emerald-500/20 text-emerald-400"
+                                              : offerLog.status === "declined"
+                                              ? "bg-red-500/20 text-red-400"
+                                              : "bg-blue-500/20 text-blue-400"
+                                          }`}
+                                        >
+                                          {offerLog.status === "accepted"
+                                            ? "Offer Accepted ✓"
+                                            : offerLog.status === "declined"
+                                            ? "Offer Declined"
+                                            : "Offer Sent — Awaiting Signature"}
+                                        </span>
+                                        {offerLog.token && (
+                                          <a
+                                            href={`/api/offers/${encodeURIComponent(offerLog.token)}/pdf`}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 rounded-md border border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/20 px-2 py-0.5 text-[10px] font-bold text-blue-400"
+                                            title={offerLog.offer_ref || "Open official Offer Letter PDF"}
+                                          >
+                                            <FileText className="h-3 w-3" />
+                                            {offerLog.status === "accepted" ? "Signed PDF" : "Offer PDF"}
+                                          </a>
+                                        )}
+                                        {(offerLog.status === "sent" || offerLog.status === "declined") &&
+                                          a.email && (
+                                            <button
+                                              type="button"
+                                              onClick={() => openAssignModal(a, true)}
+                                              className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-400 cursor-pointer"
+                                            >
+                                              <RefreshCw className="h-3 w-3" />
+                                              Resend Offer
+                                            </button>
+                                          )}
+                                      </div>
+                                    ) : isRejected ? (
+                                      <span className="inline-flex items-center gap-1 rounded-md bg-red-500/20 px-2 py-0.5 text-[10px] font-bold text-red-400">
+                                        Rejected
+                                      </span>
+                                    ) : (
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-400">
+                                          Hired ✓
+                                        </span>
+                                        {a.email && (
+                                          <button
+                                            type="button"
+                                            onClick={() => openAssignModal(a, true)}
+                                            className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-400 cursor-pointer"
+                                          >
+                                            <Send className="h-3 w-3" />
+                                            Send Offer
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {/* Official @team.zivicnexus.com Credentials Step after Offer Accepted */}
+                                    {offerLog?.status === "accepted" && offerLog.id && (
+                                      offerLog.credentials_sent_at ? (
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span
+                                            className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-400"
+                                            title={`Credentials sent by ${offerLog.credentials_sent_by || "Admin"}`}
+                                          >
+                                            <KeyRound className="h-3 w-3 shrink-0" />
+                                            Official ID sent ✓ ({offerLog.official_email})
+                                          </span>
+                                          {canManageOfficial && (
+                                            <button
+                                              type="button"
+                                              onClick={() => openCredentialsModal(a, offerLog)}
+                                              className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 hover:bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground cursor-pointer"
+                                            >
+                                              Resend Credentials
+                                            </button>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        canManageOfficial && (
+                                          <button
+                                            type="button"
+                                            onClick={() => openCredentialsModal(a, offerLog)}
+                                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:opacity-95 px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer shadow-sm"
+                                          >
+                                            <KeyRound className="h-3.5 w-3.5" />
+                                            Create Official ID &amp; Send Credentials
+                                          </button>
+                                        )
+                                      )
                                     )}
                                   </div>
                                 )}
+
                                 {assigned && (
-                                  <div className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-500 max-w-[180px] truncate" title={`${assigned.role_title} · ₹${Number(assigned.monthly_salary || 0).toLocaleString("en-IN")}/mo`}>
+                                  <div
+                                    className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-500 max-w-[180px] truncate"
+                                    title={`${assigned.role_title} · ₹${Number(assigned.monthly_salary || 0).toLocaleString("en-IN")}/mo`}
+                                  >
                                     <BadgeCheck className="h-3 w-3 shrink-0" />
                                     <span className="truncate">{assigned.role_title}</span>
                                   </div>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() => openAssignModal(a, false)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-orange-500/30 bg-orange-500/10 px-2 py-1 text-[11px] font-semibold text-orange-500 hover:bg-orange-500/20 cursor-pointer"
-                                >
-                                  <IndianRupee className="h-3 w-3" />
-                                  {assigned ? "Edit Job & Pay" : "Assign Job & Pay"}
-                                </button>
+                                {a.email && !isRejected && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openAssignModal(a, false)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-orange-500/30 bg-orange-500/10 px-2 py-1 text-[11px] font-semibold text-orange-500 hover:bg-orange-500/20 cursor-pointer"
+                                  >
+                                    <IndianRupee className="h-3 w-3" />
+                                    {assigned ? "Edit Job & Pay" : "Assign Job & Pay"}
+                                  </button>
+                                )}
                               </div>
                             )
                           })()}
@@ -1534,6 +1705,166 @@ export default function AdminApplicantsPage() {
                     : sendOfferOnSave
                       ? "Accept & Send Offer Email"
                       : "Apply Job Terms to Employee"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── Official @team.zivicnexus.com ID & Credentials Modal ── */}
+      {credModalApplicant && credModalOffer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl border border-border bg-card shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border px-5 py-4">
+              <div>
+                <h2 className="text-base font-bold flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-indigo-400" />
+                  Create Official ID &amp; Send Credentials
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Personal Email: {credModalApplicant.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setTempPasswordInput("")
+                  setCredModalApplicant(null)
+                  setCredModalOffer(null)
+                }}
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSendOfficialCredentials} className="p-5 space-y-4">
+              {/* Step-by-step instructions for creating the mailbox in Lark Admin Console */}
+              <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-3.5 text-xs space-y-1.5">
+                <p className="font-bold text-indigo-300">
+                  Step 1 — Create this mailbox in Lark Admin Console first:
+                </p>
+                <ol className="list-decimal pl-4 space-y-1 text-muted-foreground leading-relaxed">
+                  <li>
+                    Open{" "}
+                    <a
+                      href="https://admin.larksuite.com/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-indigo-400 underline font-semibold inline-flex items-center gap-1"
+                    >
+                      Lark Admin Console
+                      <ExternalLink className="h-3 w-3" />
+                    </a>{" "}
+                    → <strong>Organization → Member and Department (Contacts) → Add Member</strong>.
+                  </li>
+                  <li>
+                    Use the official email below and copy the generated temporary password into Lark.
+                  </li>
+                  <li>
+                    Return here and click <strong>Send Credentials Email</strong> to email them their login details and Lark instructions.
+                  </li>
+                </ol>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-muted-foreground">
+                  Official Email ID (@{OFFICIAL_EMAIL_DOMAIN})
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="email"
+                    required
+                    value={officialEmailInput}
+                    onChange={(e) => setOfficialEmailInput(e.target.value)}
+                    placeholder={`firstname.lastname@${OFFICIAL_EMAIL_DOMAIN}`}
+                    className="h-10 flex-1 rounded-xl border border-border bg-background px-3 text-sm font-mono focus:border-indigo-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(officialEmailInput.trim().toLowerCase())
+                      toast.success("Official email copied")
+                    }}
+                    className="h-10 rounded-xl border border-border bg-background hover:bg-accent px-3 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    Copy
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-muted-foreground">
+                    Temporary Password Set in Lark
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setTempPasswordInput(generateTempPassword(14))}
+                    className="text-[11px] font-bold text-indigo-400 hover:text-indigo-300 cursor-pointer"
+                  >
+                    Generate Strong Password
+                  </button>
+                </div>
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      type={showCredPassword ? "text" : "password"}
+                      required
+                      minLength={8}
+                      value={tempPasswordInput}
+                      onChange={(e) => setTempPasswordInput(e.target.value)}
+                      placeholder="Set or generate 14+ char temporary password"
+                      className="h-10 w-full rounded-xl border border-border bg-background pl-3 pr-9 text-sm font-mono focus:border-indigo-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCredPassword((v) => !v)}
+                      className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                      aria-label={showCredPassword ? "Hide password" : "Show password"}
+                    >
+                      {showCredPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!tempPasswordInput) return
+                      navigator.clipboard?.writeText(tempPasswordInput)
+                      toast.success("Temporary password copied")
+                    }}
+                    className="h-10 rounded-xl border border-border bg-background hover:bg-accent px-3 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    Copy
+                  </button>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Security guarantee: the password is sent directly in the email and is <strong>never saved or logged</strong> in any database or audit log.
+                </p>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTempPasswordInput("")
+                    setCredModalApplicant(null)
+                    setCredModalOffer(null)
+                  }}
+                  className="h-9 rounded-xl border border-border px-4 text-xs font-semibold hover:bg-accent cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={sendingCredentials}
+                  className="h-9 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 text-xs font-bold text-white hover:opacity-95 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {sendingCredentials ? "Sending Credentials..." : "Send Credentials Email"}
                 </button>
               </div>
             </form>

@@ -78,7 +78,7 @@ export type AuditAction =
     | 'expense_submitted' | 'expense_approved' | 'expense_rejected' | 'expense_paid'
     | 'purchase_request_submitted' | 'purchase_request_approved' | 'purchase_request_rejected'
     | 'sso_login' | 'leave_accrued' | 'gdpr_export'
-    | 'user_deleted' | 'access_updated' | 'kyc_verified_purged' | 'face_id_reset'
+    | 'user_deleted' | 'access_updated' | 'kyc_verified_purged' | 'face_id_reset' | 'official_credentials_sent'
 
 export type ExpenseStatus = 'draft' | 'submitted' | 'approved' | 'rejected' | 'paid'
 export type PrStatus = 'submitted' | 'approved' | 'rejected' | 'ordered' | 'cancelled'

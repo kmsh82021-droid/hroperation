@@ -69,6 +69,8 @@ const NOTIF_CONFIG: Record<NotificationItem["kind"], { icon: React.ElementType; 
   task_pending_approval:    { icon: AlertCircle,   iconClass: "text-amber-400",   bgClass: "bg-amber-500/10 border-amber-500/20"     },
   task_approved:            { icon: CheckCircle,   iconClass: "text-emerald-400", bgClass: "bg-emerald-500/10 border-emerald-500/20" },
   new_applicant:            { icon: Briefcase,     iconClass: "text-orange-400",  bgClass: "bg-orange-500/10 border-orange-500/20"   },
+  offer_accepted:           { icon: UserPlus,      iconClass: "text-emerald-400", bgClass: "bg-emerald-500/10 border-emerald-500/20" },
+  offer_declined:           { icon: XCircle,       iconClass: "text-rose-400",    bgClass: "bg-rose-500/10 border-rose-500/20"       },
 }
 
 export function Topbar() {

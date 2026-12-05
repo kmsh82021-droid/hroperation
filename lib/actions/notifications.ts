@@ -4,6 +4,8 @@ import { createClient } from "@/lib/supabase/server"
 import { supabaseAdmin } from "@/lib/supabase/admin"
 import { getSupabase2Admin } from "@/lib/supabase/admin2"
 import { getServerAccessContext } from "@/lib/rbac-server"
+import { canManageOfficialAccounts } from "@/lib/rbac"
+import { listPendingOfficialAccounts } from "@/lib/offers-d1"
 import { getLarkTenantAccessToken, isLarkConfigured } from "@/lib/lark"
 import {
   type NotificationItem,

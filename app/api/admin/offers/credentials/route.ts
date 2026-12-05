@@ -1,11 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { sendEmail } from '@/lib/email'
 import { getOfferById, markCredentialsSentInD1 } from '@/lib/offers-d1'
-import { getServerAccessContext } from '@/lib/rbac-server'
-import { canManageOfficialAccounts } from '@/lib/rbac'
+import { getServerAccessContext, persistUserAccessControl } from '@/lib/rbac-server'
+import { canManageOfficialAccounts, isFounderEmail, type AccessLevel } from '@/lib/rbac'
 import { writeAuditLog } from '@/lib/audit'
 import { escapeHtml } from '@/lib/security-utils'
+import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
+import { syncJobAssignmentToSupabase1 } from '@/lib/sync-job-assignment'
 import { isAcceptableTempPassword, isOfficialTeamEmail } from '@/lib/official-account'
 
 export const dynamic = 'force-dynamic'
@@ -110,14 +112,97 @@ export async function POST(request: NextRequest) {
     sentBy: caller.displayName || caller.email,
   })
 
-  // Bind the job terms to the official email so they apply when the new hire signs in via Lark.
+  // Pre-provision the portal profile & access tier under their official @team.zivicnexus.com email
+  // (customised=true so Lark SSO never accidentally overwrites or escalates them on first login).
+  let provisionedUserId: string | null = null
+  try {
+    const cleanName =
+      offer.candidate_name
+        .replace(/\[[^\]]*\]/g, ' ')
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() || offer.candidate_name
+
+    const { data: existingProf } = await supabaseAdmin
+      .from('user_profiles')
+      .select('id')
+      .ilike('email', officialEmail)
+      .maybeSingle()
+
+    if (existingProf?.id) {
+      provisionedUserId = existingProf.id
+    } else {
+      const { data: usersList } = await supabaseAdmin.auth.admin.listUsers({ perPage: 1000 })
+      const foundAuth = usersList?.users?.find((u) => u.email?.toLowerCase() === officialEmail)
+      if (foundAuth) {
+        provisionedUserId = foundAuth.id
+      } else {
+        const { data: created } = await supabaseAdmin.auth.admin.createUser({
+          email: officialEmail,
+          email_confirm: true,
+          user_metadata: { full_name: cleanName, provisioned_by: caller.email },
+        })
+        provisionedUserId = created?.user?.id ?? null
+      }
+    }
+
+    if (provisionedUserId) {
+      await (supabaseAdmin as any).from('user_profiles').upsert(
+        {
+          id: provisionedUserId,
+          email: officialEmail,
+          full_name: cleanName,
+          display_name: cleanName,
+          designation: offer.role_title || null,
+          phone: offer.candidate_phone || null,
+          joining_date: offer.joined_date || null,
+          is_active: true,
+        },
+        { onConflict: 'id' }
+      )
+
+      const initialLevel: AccessLevel = isFounderEmail(officialEmail)
+        ? 'founder'
+        : offer.track.toLowerCase().includes('intern')
+        ? 'intern'
+        : 'employee'
+
+      await persistUserAccessControl({
+        targetUserId: provisionedUserId,
+        targetEmail: officialEmail,
+        accessLevel: initialLevel,
+        isCustomized: true,
+        actorId: caller.userId,
+        actorEmail: caller.email,
+      })
+    }
+  } catch (err) {
+    console.warn('[Official Account] Pre-provision warning:', err)
+  }
+
+  // Bind the job terms to the official email & provisioned user so payroll/leaves work right on first login.
   try {
     const sb2 = getSupabase2Admin()
     if (sb2) {
-      await sb2
+      const personalEmail = offer.candidate_email.trim().toLowerCase()
+      const { data: updatedRows } = await sb2
         .from('employee_job_assignments')
-        .update({ employee_email: officialEmail })
-        .eq('employee_email', offer.candidate_email.trim().toLowerCase())
+        .update({
+          employee_email: officialEmail,
+          ...(provisionedUserId ? { user_id: provisionedUserId } : {}),
+        })
+        .eq('employee_email', personalEmail)
+        .select('*')
+
+      const assignment = updatedRows?.[0]
+      if (provisionedUserId) {
+        await syncJobAssignmentToSupabase1(provisionedUserId, {
+          role_title: assignment?.role_title || offer.role_title,
+          casual_leaves: assignment?.casual_leaves ?? offer.casual_leaves,
+          holiday_leaves: assignment?.holiday_leaves ?? offer.holiday_leaves,
+          medical_leaves: assignment?.medical_leaves ?? offer.medical_leaves,
+        })
+      }
     }
   } catch (err) {
     console.warn('[Official Account] Could not re-bind job assignment to official email:', err)

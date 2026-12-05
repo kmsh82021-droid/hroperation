@@ -18,6 +18,8 @@ export type NotificationKind =
   | "task_pending_approval"
   | "task_approved"
   | "new_applicant"
+  | "offer_accepted"
+  | "offer_declined"
 
 export type NotificationItem = {
   id: string
@@ -65,6 +67,8 @@ const ACTIONABLE_NOTIFICATION_KINDS: ReadonlySet<NotificationKind> = new Set([
   "task_pending_approval",
   "task_approved",
   "new_applicant",
+  "offer_accepted",
+  "offer_declined",
 ])
 
 export function isActionableNotificationKind(kind: NotificationKind): boolean {
