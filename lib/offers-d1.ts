@@ -34,6 +34,7 @@ export interface OfferAcceptanceRecord {
   leave_clauses: string
   terms_conditions: string
   joined_date: string
+  last_working_date?: string | null
   onboarding_date?: string | null
   onboarding_time?: string | null
   onboarding_meet_link?: string | null
@@ -145,6 +146,7 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
     `ALTER TABLE offer_acceptances ADD COLUMN candidate_dob TEXT`,
     `ALTER TABLE offer_acceptances ADD COLUMN employee_id TEXT`,
     `ALTER TABLE offer_acceptances ADD COLUMN acceptance_email_verified_at TEXT`,
+    `ALTER TABLE offer_acceptances ADD COLUMN last_working_date TEXT`,
   ]) {
     try {
       await d1Query(colSql)
@@ -167,20 +169,27 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
   await d1Query(`CREATE INDEX IF NOT EXISTS idx_employee_identities_offer ON employee_identities(offer_id)`)
   await d1Query(`
     CREATE TABLE IF NOT EXISTS career_role_schedules (
-      role_id              TEXT PRIMARY KEY,
-      default_joining_date TEXT,
-      onboarding_date      TEXT,
-      onboarding_time      TEXT,
-      onboarding_meet_link TEXT,
-      updated_at           TEXT NOT NULL
+      role_id                   TEXT PRIMARY KEY,
+      default_joining_date      TEXT,
+      default_last_working_date TEXT,
+      onboarding_date           TEXT,
+      onboarding_time           TEXT,
+      onboarding_meet_link      TEXT,
+      updated_at                TEXT NOT NULL
     )
   `)
+  try {
+    await d1Query(`ALTER TABLE career_role_schedules ADD COLUMN default_last_working_date TEXT`)
+  } catch {
+    // Column already exists
+  }
   tableReady = true
 }
 
 export interface RoleScheduleRecord {
   role_id: string
   default_joining_date: string
+  default_last_working_date?: string
   onboarding_date: string
   onboarding_time: string
   onboarding_meet_link: string
@@ -190,6 +199,7 @@ export interface RoleScheduleRecord {
 export async function upsertRoleScheduleInD1(params: {
   roleId: string
   defaultJoiningDate?: string | null
+  defaultLastWorkingDate?: string | null
   onboardingDate?: string | null
   onboardingTime?: string | null
   onboardingMeetLink?: string | null
@@ -197,11 +207,12 @@ export async function upsertRoleScheduleInD1(params: {
   await ensureOfferAcceptancesTable()
   await d1Query(
     `INSERT OR REPLACE INTO career_role_schedules
-      (role_id, default_joining_date, onboarding_date, onboarding_time, onboarding_meet_link, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+      (role_id, default_joining_date, default_last_working_date, onboarding_date, onboarding_time, onboarding_meet_link, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     [
       params.roleId,
       (params.defaultJoiningDate || '').trim(),
+      (params.defaultLastWorkingDate || '').trim(),
       (params.onboardingDate || '').trim(),
       (params.onboardingTime || '').trim(),
       (params.onboardingMeetLink || '').trim(),
@@ -258,8 +269,8 @@ export async function createOfferInD1(
       career_role_id, role_title, track, department, location, duration,
       compensation_label, monthly_salary, daily_target_hours, working_days_per_month,
       work_timings, notice_period_days, casual_leaves, holiday_leaves, medical_leaves,
-      leave_clauses, terms_conditions, joined_date, onboarding_date, onboarding_time, onboarding_meet_link, status, sent_by_name, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?)`,
+      leave_clauses, terms_conditions, joined_date, last_working_date, onboarding_date, onboarding_time, onboarding_meet_link, status, sent_by_name, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?)`,
     [
       id,
       token,
@@ -287,6 +298,7 @@ export async function createOfferInD1(
       input.leave_clauses,
       input.terms_conditions,
       input.joined_date,
+      input.last_working_date ?? null,
       input.onboarding_date ?? null,
       input.onboarding_time ?? null,
       input.onboarding_meet_link ?? null,

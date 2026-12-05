@@ -89,6 +89,7 @@ interface OpenRole {
   medical_leaves?: number | null
   leave_clauses?: string
   default_joining_date?: string
+  default_last_working_date?: string
   onboarding_date?: string
   onboarding_time?: string
   onboarding_meet_link?: string
@@ -113,6 +114,7 @@ interface AssignableRole {
   medical_leaves?: number
   leave_clauses?: string
   default_joining_date?: string
+  default_last_working_date?: string
   onboarding_date?: string
   onboarding_time?: string
   onboarding_meet_link?: string
@@ -205,6 +207,7 @@ export default function AdminApplicantsPage() {
   const [newMedicalLeaves, setNewMedicalLeaves] = useState("6")
   const [newLeaveClauses, setNewLeaveClauses] = useState("")
   const [newDefaultJoiningDate, setNewDefaultJoiningDate] = useState("")
+  const [newDefaultLastWorkingDate, setNewDefaultLastWorkingDate] = useState("")
   const [newOnboardingDate, setNewOnboardingDate] = useState("")
   const [newOnboardingTime, setNewOnboardingTime] = useState("")
   const [newOnboardingMeetLink, setNewOnboardingMeetLink] = useState("")
@@ -223,6 +226,7 @@ export default function AdminApplicantsPage() {
   const [overrideJoinedDate, setOverrideJoinedDate] = useState(
     () => getIstDateString()
   )
+  const [overrideLastWorkingDate, setOverrideLastWorkingDate] = useState("")
   const [overrideOnboardingDate, setOverrideOnboardingDate] = useState("")
   const [overrideOnboardingTime, setOverrideOnboardingTime] = useState("")
   const [overrideOnboardingMeetLink, setOverrideOnboardingMeetLink] = useState("")
@@ -353,6 +357,7 @@ export default function AdminApplicantsPage() {
     setOverrideJoinedDate(
       existing?.joined_date || matchedRole?.default_joining_date || getIstDateString()
     )
+    setOverrideLastWorkingDate(matchedRole?.default_last_working_date || "")
     setOverrideOnboardingDate(matchedRole?.onboarding_date || "")
     setOverrideOnboardingTime(matchedRole?.onboarding_time || "")
     setOverrideOnboardingMeetLink(matchedRole?.onboarding_meet_link || "")
@@ -366,6 +371,7 @@ export default function AdminApplicantsPage() {
       setOverrideHours(String(r.daily_target_hours || 9))
       setOverrideWorkDays(String(r.working_days_per_month || 26))
       if (r.default_joining_date) setOverrideJoinedDate(r.default_joining_date)
+      setOverrideLastWorkingDate(r.default_last_working_date || "")
       setOverrideOnboardingDate(r.onboarding_date || "")
       setOverrideOnboardingTime(r.onboarding_time || "")
       setOverrideOnboardingMeetLink(r.onboarding_meet_link || "")
@@ -411,6 +417,7 @@ export default function AdminApplicantsPage() {
             candidate_phone: assignModalApplicant.phone || "",
             career_role_id: selectedRoleId,
             joined_date: overrideJoinedDate,
+            last_working_date: overrideLastWorkingDate.trim(),
             onboarding_date: overrideOnboardingDate.trim(),
             onboarding_time: overrideOnboardingTime.trim(),
             onboarding_meet_link: overrideOnboardingMeetLink.trim(),
@@ -602,6 +609,7 @@ export default function AdminApplicantsPage() {
     setNewMedicalLeaves(String(role.medical_leaves ?? 6))
     setNewLeaveClauses(role.leave_clauses || "")
     setNewDefaultJoiningDate(role.default_joining_date || "")
+    setNewDefaultLastWorkingDate(role.default_last_working_date || "")
     setNewOnboardingDate(role.onboarding_date || "")
     setNewOnboardingTime(role.onboarding_time || "")
     setNewOnboardingMeetLink(role.onboarding_meet_link || "")
@@ -628,6 +636,7 @@ export default function AdminApplicantsPage() {
     setNewMedicalLeaves("6")
     setNewLeaveClauses("")
     setNewDefaultJoiningDate("")
+    setNewDefaultLastWorkingDate("")
     setNewOnboardingDate("")
     setNewOnboardingTime("")
     setNewOnboardingMeetLink("")
@@ -665,6 +674,7 @@ export default function AdminApplicantsPage() {
         leaves_total: totalLeavesNum,
         leave_clauses: newLeaveClauses.trim(),
         default_joining_date: newDefaultJoiningDate.trim(),
+        default_last_working_date: newDefaultLastWorkingDate.trim(),
         onboarding_date: newOnboardingDate.trim(),
         onboarding_time: newOnboardingTime.trim(),
         onboarding_meet_link: newOnboardingMeetLink.trim(),
@@ -1388,13 +1398,23 @@ export default function AdminApplicantsPage() {
                 <Calendar className="h-3.5 w-3.5" />
                 Joining &amp; Onboarding Session Schedule (Included in Offer &amp; Acceptance Emails)
               </p>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
                   Default Joining Date
                   <input
                     type="date"
                     value={newDefaultJoiningDate}
                     onChange={(e) => setNewDefaultJoiningDate(e.target.value)}
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Last Date of Work (Internships)
+                  <input
+                    type="date"
+                    value={newDefaultLastWorkingDate}
+                    onChange={(e) => setNewDefaultLastWorkingDate(e.target.value)}
+                    min={newDefaultJoiningDate || undefined}
                     className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
                   />
                 </label>
@@ -1605,13 +1625,14 @@ export default function AdminApplicantsPage() {
                           <strong>T&amp;C:</strong> {r.terms_conditions}
                         </p>
                       )}
-                      {(r.default_joining_date || r.onboarding_date || r.onboarding_time || r.onboarding_meet_link) && (
+                      {(r.default_joining_date || r.default_last_working_date || r.onboarding_date || r.onboarding_time || r.onboarding_meet_link) && (
                         <p className="text-[11px] text-orange-400/90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span className="inline-flex items-center gap-1 font-semibold">
                             <Video className="h-3 w-3" />
                             Schedule:
                           </span>
                           {r.default_joining_date && <span>Joining {r.default_joining_date}</span>}
+                          {r.default_last_working_date && <span>· Last Date {r.default_last_working_date}</span>}
                           {r.onboarding_date && <span>· Onboarding {r.onboarding_date}</span>}
                           {r.onboarding_time && <span>({r.onboarding_time})</span>}
                           {r.onboarding_meet_link && (
@@ -1784,8 +1805,18 @@ export default function AdminApplicantsPage() {
                 <div className="rounded-xl border border-orange-500/25 bg-orange-500/5 p-3 space-y-2.5">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
                     <Video className="h-3.5 w-3.5" />
-                    Onboarding Session Schedule (Sent on Acceptance)
+                    Tenure &amp; Onboarding Session Schedule (Sent in Offer &amp; Acceptance Emails)
                   </p>
+                  <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                    Last Date of Work (Internships / Fixed-Term)
+                    <input
+                      type="date"
+                      value={overrideLastWorkingDate}
+                      min={overrideJoinedDate || undefined}
+                      onChange={(e) => setOverrideLastWorkingDate(e.target.value)}
+                      className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                    />
+                  </label>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
                       Onboarding Date
@@ -1857,9 +1888,10 @@ export default function AdminApplicantsPage() {
                         <p className="text-amber-400 font-medium">
                           Expires in {validDaysNum} days ({expDate}) · Mandatory email reply required to contact@zivicnexus.com
                         </p>
-                        {(overrideJoinedDate || overrideOnboardingDate || overrideOnboardingTime || overrideOnboardingMeetLink) && (
+                        {(overrideJoinedDate || overrideLastWorkingDate || overrideOnboardingDate || overrideOnboardingTime || overrideOnboardingMeetLink) && (
                           <p className="text-orange-400 font-medium break-all">
                             Schedule: Joining {overrideJoinedDate || "TBD"}
+                            {overrideLastWorkingDate ? ` · Last Date ${overrideLastWorkingDate}` : ""}
                             {overrideOnboardingDate ? ` · Onboarding ${overrideOnboardingDate}` : ""}
                             {overrideOnboardingTime ? ` (${overrideOnboardingTime})` : ""}
                             {overrideOnboardingMeetLink ? ` · Meet: ${overrideOnboardingMeetLink}` : ""}

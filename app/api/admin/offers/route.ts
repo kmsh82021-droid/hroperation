@@ -79,6 +79,7 @@ export async function POST(request: NextRequest) {
     candidate_phone?: string
     career_role_id?: string
     joined_date?: string
+    last_working_date?: string
     onboarding_date?: string
     onboarding_time?: string
     onboarding_meet_link?: string
@@ -117,6 +118,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Joining date must be YYYY-MM-DD.' }, { status: 400 })
   }
   const joinedDate = rawJoinedDate || getIstDateString()
+
+  const rawLastWorkingDate =
+    body.last_working_date !== undefined
+      ? (body.last_working_date || '').trim()
+      : (roleSchedule?.default_last_working_date || '').trim()
+  if (rawLastWorkingDate && !/^\d{4}-\d{2}-\d{2}$/.test(rawLastWorkingDate)) {
+    return NextResponse.json({ error: 'Last date of work must be YYYY-MM-DD.' }, { status: 400 })
+  }
+  if (rawLastWorkingDate && rawLastWorkingDate < joinedDate) {
+    return NextResponse.json(
+      { error: 'Last date of work cannot be earlier than Joining Date.' },
+      { status: 400 }
+    )
+  }
+  const finalLastWorkingDate = rawLastWorkingDate || null
 
   const rawOnboardingDate =
     body.onboarding_date !== undefined
@@ -207,6 +223,7 @@ export async function POST(request: NextRequest) {
     leave_clauses: role.leave_clauses || '',
     terms_conditions: role.terms_conditions || '',
     joined_date: joinedDate,
+    last_working_date: finalLastWorkingDate,
     onboarding_date: finalOnboardingDate,
     onboarding_time: finalOnboardingTime,
     onboarding_meet_link: finalMeetLink,
@@ -249,7 +266,7 @@ export async function POST(request: NextRequest) {
     (offer.candidate_phone || '').trim() || '[Phone number used in application]'
   const mailtoSubject = encodeURIComponent(`Offer Acceptance — ${offer.role_title} (${offerRef})`)
   const mailtoBody = encodeURIComponent(
-    `Dear Zivic Nexus Team,\n\n${mandatoryReplyDeclaration}\n\nFull Name: ${candidateName}\nApplication Email: ${candidateEmail}\nApplication Phone: ${applicationPhone}\nRole: ${offer.role_title}\nTrack: ${offer.track}\nOffer Reference: ${offerRef}\nJoining Date: ${offer.joined_date}\n\nRegards,\n${candidateName}`
+    `Dear Zivic Nexus Team,\n\n${mandatoryReplyDeclaration}\n\nFull Name: ${candidateName}\nApplication Email: ${candidateEmail}\nApplication Phone: ${applicationPhone}\nRole: ${offer.role_title}\nTrack: ${offer.track}\nOffer Reference: ${offerRef}\nJoining Date: ${offer.joined_date}${offer.last_working_date ? `\nLast Date of Work: ${offer.last_working_date}` : ''}\n\nRegards,\n${candidateName}`
   )
   const mandatoryMailtoUrl = `mailto:contact@zivicnexus.com?subject=${mailtoSubject}&body=${mailtoBody}`
 
@@ -264,6 +281,7 @@ export async function POST(request: NextRequest) {
   const safeWorkTimings = escapeHtml(offer.work_timings)
   const safeLocation = escapeHtml(offer.location)
   const safeJoinedDate = escapeHtml(offer.joined_date)
+  const safeLastWorkingDate = offer.last_working_date ? escapeHtml(offer.last_working_date) : ''
   const safeOnboardingDate = offer.onboarding_date ? escapeHtml(offer.onboarding_date) : ''
   const safeOnboardingTime = offer.onboarding_time ? escapeHtml(offer.onboarding_time) : ''
   const sanitizedMeetUrl = offer.onboarding_meet_link
@@ -306,6 +324,7 @@ export async function POST(request: NextRequest) {
           <div><strong>Leave Allowance:</strong> ${totalLeaves} Total (${offer.casual_leaves} Casual · ${offer.holiday_leaves} Holiday · ${offer.medical_leaves} Medical)</div>
           <div><strong>Mandatory Notice Period:</strong> ${offer.notice_period_days} Days</div>
           <div><strong>Tentative Joining Date:</strong> ${safeJoinedDate}</div>
+          ${safeLastWorkingDate ? `<div><strong>Last Date of Work:</strong> ${safeLastWorkingDate}</div>` : ''}
           ${safeOnboardingDate ? `<div><strong>Onboarding Date:</strong> ${safeOnboardingDate}</div>` : ''}
           ${safeOnboardingTime ? `<div><strong>Onboarding Meeting Timings:</strong> ${safeOnboardingTime}</div>` : ''}
           ${safeMeetUrl ? `<div><strong>Onboarding Meet Link:</strong> <a href="${safeMeetUrl}" style="color:#ea580c;font-weight:bold;">${safeMeetUrl}</a></div>` : ''}

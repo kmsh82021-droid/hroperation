@@ -73,6 +73,7 @@ export async function GET() {
       medical_leaves: r.medical_leaves != null ? Number(r.medical_leaves) : 6,
       leave_clauses: r.leave_clauses || '',
       default_joining_date: sched?.default_joining_date || '',
+      default_last_working_date: sched?.default_last_working_date || '',
       onboarding_date: sched?.onboarding_date || '',
       onboarding_time: sched?.onboarding_time || '',
       onboarding_meet_link: sched?.onboarding_meet_link || '',
@@ -161,6 +162,7 @@ export async function POST(request: NextRequest) {
     await upsertRoleScheduleInD1({
       roleId: data.id,
       defaultJoiningDate: body.default_joining_date,
+      defaultLastWorkingDate: body.default_last_working_date,
       onboardingDate: body.onboarding_date,
       onboardingTime: body.onboarding_time,
       onboardingMeetLink: safeMeet,
@@ -236,6 +238,7 @@ export async function PATCH(request: NextRequest) {
 
   if (
     body.default_joining_date !== undefined ||
+    body.default_last_working_date !== undefined ||
     body.onboarding_date !== undefined ||
     body.onboarding_time !== undefined ||
     body.onboarding_meet_link !== undefined
@@ -257,6 +260,10 @@ export async function PATCH(request: NextRequest) {
         body.default_joining_date !== undefined
           ? body.default_joining_date
           : existingSched?.default_joining_date,
+      defaultLastWorkingDate:
+        body.default_last_working_date !== undefined
+          ? body.default_last_working_date
+          : existingSched?.default_last_working_date,
       onboardingDate:
         body.onboarding_date !== undefined ? body.onboarding_date : existingSched?.onboarding_date,
       onboardingTime:

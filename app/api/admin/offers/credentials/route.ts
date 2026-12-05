@@ -119,6 +119,8 @@ export async function POST(request: NextRequest) {
   const safePassword = escapeHtml(tempPassword)
   const safeRole = escapeHtml(offer.role_title)
   const safeRef = escapeHtml(offer.offer_ref || '')
+  const safeJoinedDate = offer.joined_date ? escapeHtml(offer.joined_date) : ''
+  const safeLastWorkingDate = offer.last_working_date ? escapeHtml(offer.last_working_date) : ''
 
   const emailRes = await sendEmail({
     to: offer.candidate_email,
@@ -135,6 +137,8 @@ export async function POST(request: NextRequest) {
           <div><strong>Employee ID:</strong> <code style="background:#ffffff;border:1px solid #fed7aa;border-radius:6px;padding:2px 8px;font-size:14px;font-weight:bold;color:#c2410c;">${safeEmployeeId}</code></div>
           <div><strong>Official Email ID:</strong> ${safeEmail}</div>
           <div><strong>Temporary Password:</strong> <code style="background:#ffffff;border:1px solid #fed7aa;border-radius:6px;padding:2px 8px;font-size:14px;">${safePassword}</code></div>
+          ${safeJoinedDate ? `<div><strong>Joining Date:</strong> ${safeJoinedDate}</div>` : ''}
+          ${safeLastWorkingDate ? `<div><strong>Last Date of Work:</strong> ${safeLastWorkingDate}</div>` : ''}
         </div>
         <ol style="font-size:13.5px;line-height:1.75;color:#334155;padding-left:20px;margin:16px 0;">
           <li>Open <a href="https://www.larksuite.com/" style="color:#ea580c;font-weight:bold;">www.larksuite.com</a> in your browser and log in with the official email ID and temporary password above.</li>

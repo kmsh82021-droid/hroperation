@@ -140,6 +140,7 @@ export async function GET() {
         leave_clauses: r.leave_clauses || '',
         terms_conditions: r.terms_conditions || '',
         default_joining_date: sched?.default_joining_date || '',
+        default_last_working_date: sched?.default_last_working_date || '',
         onboarding_date: sched?.onboarding_date || '',
         onboarding_time: sched?.onboarding_time || '',
         onboarding_meet_link: sched?.onboarding_meet_link || '',

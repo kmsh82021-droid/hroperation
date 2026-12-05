@@ -179,6 +179,9 @@ export async function POST(
     return trimmed
   }
   const safeJoinedDate = escapeHtml(formatDateDisplay(existing.joined_date) || 'As scheduled')
+  const safeLastWorkingDate = existing.last_working_date
+    ? escapeHtml(formatDateDisplay(existing.last_working_date))
+    : ''
   const safeOnboardingDate = existing.onboarding_date
     ? escapeHtml(formatDateDisplay(existing.onboarding_date))
     : ''
@@ -205,6 +208,7 @@ export async function POST(
         <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;padding:12px;font-size:12px;line-height:1.75;">
           <div><strong>Offer Reference:</strong> ${safeOfferRef}</div>
           <div><strong>Joining Date:</strong> ${safeJoinedDate}</div>
+          ${safeLastWorkingDate ? `<div><strong>Last Date of Work:</strong> ${safeLastWorkingDate}</div>` : ''}
           ${safeOnboardingDate ? `<div><strong>Onboarding Date:</strong> ${safeOnboardingDate}</div>` : ''}
           ${safeOnboardingTime ? `<div><strong>Onboarding Meeting Timings:</strong> ${safeOnboardingTime}</div>` : ''}
           ${safeOnboardingMeetUrl ? `<div><strong>Onboarding Meet Link:</strong> <a href="${safeOnboardingMeetUrl}" style="color:#ea580c;font-weight:bold;">${safeOnboardingMeetUrl}</a></div>` : ''}
@@ -221,6 +225,7 @@ export async function POST(
                   Joining &amp; Onboarding Session Schedule
                 </div>
                 <div><strong>Joining Date:</strong> ${safeJoinedDate}</div>
+                ${safeLastWorkingDate ? `<div><strong>Last Date of Work:</strong> ${safeLastWorkingDate}</div>` : ''}
                 ${safeOnboardingDate ? `<div><strong>Onboarding Date:</strong> ${safeOnboardingDate}</div>` : ''}
                 ${safeOnboardingTime ? `<div><strong>Onboarding Meeting Timings:</strong> ${safeOnboardingTime}</div>` : ''}
                 ${

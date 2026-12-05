@@ -30,6 +30,7 @@ interface OfferData {
   leave_clauses: string
   terms_conditions: string
   joined_date: string
+  last_working_date?: string | null
   onboarding_date?: string | null
   onboarding_time?: string | null
   onboarding_meet_link?: string | null
@@ -181,7 +182,9 @@ export default function PublicOfferAcceptancePage() {
   )}&body=${encodeURIComponent(
     `Dear Zivic Nexus Team,\n\n${mandatoryDeclaration}\n\nFull Name: ${offer.candidate_name}\nApplication Email: ${offer.candidate_email}\nApplication Phone: ${applicationPhone}\nRole: ${offer.role_title}\nTrack: ${offer.track}${
       offer.offer_ref ? `\nOffer Reference: ${offer.offer_ref}` : ""
-    }\nJoining Date: ${offer.joined_date}\n\nRegards,\n${offer.candidate_name}`
+    }\nJoining Date: ${offer.joined_date}${
+      offer.last_working_date ? `\nLast Date of Work: ${offer.last_working_date}` : ""
+    }\n\nRegards,\n${offer.candidate_name}`
   )}`
 
   return (
@@ -258,7 +261,8 @@ export default function PublicOfferAcceptancePage() {
                 <Calendar className="h-3.5 w-3.5 text-orange-400" /> Joining &amp; Mandatory Notice
               </p>
               <p className="font-semibold mt-0.5">
-                Joining: {offer.joined_date} · Notice: {offer.notice_period_days} Days
+                Joining: {offer.joined_date}
+                {offer.last_working_date ? ` · Last Date: ${offer.last_working_date}` : ""} · Notice: {offer.notice_period_days} Days
               </p>
             </div>
             {(offer.onboarding_date || offer.onboarding_time || safeMeetLink) && (
@@ -363,6 +367,11 @@ export default function PublicOfferAcceptancePage() {
                 <p>
                   <strong>Joining Date:</strong> {offer.joined_date}
                 </p>
+                {offer.last_working_date && (
+                  <p>
+                    <strong>Last Date of Work:</strong> {offer.last_working_date}
+                  </p>
+                )}
                 {offer.onboarding_date && (
                   <p>
                     <strong>Onboarding Date:</strong> {offer.onboarding_date}

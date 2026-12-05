@@ -245,6 +245,7 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
   const expiryIso = getOfferExpiryIso(offer)
   const expiryDateLong = formatDateLong(expiryIso)
   const joiningDateLong = formatDateLong(offer.joined_date)
+  const lastWorkingDateLong = offer.last_working_date ? formatDateLong(offer.last_working_date) : ''
   const onboardingDateLong = offer.onboarding_date ? formatDateLong(offer.onboarding_date) : ''
   const onboardingTime = sanitizePdfText(offer.onboarding_time || '')
   const onboardingMeetLink = sanitizePdfText(sanitizePdfMeetUrl(offer.onboarding_meet_link) || '')
@@ -968,6 +969,7 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
       ['Date of Issue', issueDateLong],
       ['Offer Valid Until', `${expiryDateLong} (${validDays} Calendar Days)`],
       ['Tentative Joining Date', joiningDateLong],
+      ...(lastWorkingDateLong ? [['Last Date of Work', lastWorkingDateLong] as [string, string]] : []),
       ['Document Status', offer.status === 'accepted' ? 'EXECUTED - DIGITALLY ACCEPTED' : 'ISSUED FOR CANDIDATE ACCEPTANCE'],
     ]
     for (const [k, v] of metaRows) {
@@ -1024,9 +1026,16 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
       .font('Helvetica-Bold')
       .fontSize(9.1)
       .fillColor(NAVY)
-      .text(`Expected Joining Date: You are requested to join on or before ${joiningDateLong}.`, M_L, y, {
-        width: CONTENT_W,
-      })
+      .text(
+        `Expected Joining Date: You are requested to join on or before ${joiningDateLong}.${
+          lastWorkingDateLong ? ` Scheduled Last Date of Work: ${lastWorkingDateLong}.` : ''
+        }`,
+        M_L,
+        y,
+        {
+          width: CONTENT_W,
+        }
+      )
     y = doc.y + 10
 
     // 02. COMPENSATION / STIPEND

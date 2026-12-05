@@ -215,6 +215,7 @@ test('generateOfferLetterPdf keeps Page 2 and Page 5 strictly above footer line 
       department: 'Engineering, Product & AI Growth Operations',
       location: 'Lucknow / Hybrid (Headquarters & Remote Client Sites)',
       duration: '6 Months Probation + Full-Time Conversion',
+      last_working_date: '2027-06-10',
       monthly_salary: 125450,
       work_timings: 'Monday to Saturday, 10:00 AM to 6:30 PM IST with Alternate Saturday Half-Day',
       notice_period_days: 60,
@@ -237,6 +238,7 @@ test('generateOfferLetterPdf keeps Page 2 and Page 5 strictly above footer line 
       department: 'Engineering, Product & AI Growth Operations',
       location: 'Lucknow / Hybrid (Headquarters & Remote Client Sites)',
       duration: '6 Months Probation + Full-Time Conversion',
+      last_working_date: '2027-06-10',
       monthly_salary: 125450,
       work_timings: 'Monday to Saturday, 10:00 AM to 6:30 PM IST with Alternate Saturday Half-Day',
       status: 'sent',
@@ -300,4 +302,29 @@ test('onboarding date, timings, and meet link are included in offer acceptance e
   }
   assert.ok(rolesRoute.includes('upsertRoleScheduleInD1'), 'roles route must persist onboarding schedules in D1')
   assert.ok(offerPage.includes('Join Onboarding Meeting'), 'public offer page must show onboarding meeting CTA')
+})
+
+test('last_working_date is included in Offer PDF, emails, credentials email, and offer portal', async () => {
+  const pdfWithEnd = await generateOfferLetterPdf(
+    makeSampleOffer({
+      joined_date: '2026-12-10',
+      last_working_date: '2027-06-10',
+      status: 'accepted',
+      signed_name: 'Aarav Sharma',
+    })
+  )
+  const { pages } = extractPdfPagesText(pdfWithEnd)
+  const allText = pages.join(' ')
+  assert.ok(allText.includes('10 June 2027'), 'Offer PDF must render formatted Last Date of Work')
+
+  const root = path.resolve(import.meta.dirname, '..')
+  for (const rel of [
+    'app/api/admin/offers/route.ts',
+    'app/api/offers/[token]/route.ts',
+    'app/api/admin/offers/credentials/route.ts',
+    'app/offer/[token]/page.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(root, rel), 'utf8')
+    assert.ok(src.includes('Last Date of Work'), `${rel} must include Last Date of Work`)
+  }
 })
