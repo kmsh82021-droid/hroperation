@@ -806,13 +806,15 @@ export default function OnboardingPage() {
           {/* Step 5: Terms & Conditions (Displays exact Terms & Conditions from the employee's assigned job) */}
           <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
             {jobTerms?.terms_conditions && (
-              <div className="rounded-xl border border-orange-500/30 bg-orange-500/5 p-3.5 space-y-1.5 text-xs">
+              <div className="rounded-xl border border-orange-500/30 bg-orange-500/5 p-3.5 space-y-2 text-xs">
                 <p className="font-bold text-orange-400 uppercase tracking-wider">
                   Role Terms &amp; Conditions — {jobTerms.role_title}
                 </p>
-                <p className="whitespace-pre-line text-foreground/90 leading-relaxed">
-                  {jobTerms.terms_conditions}
-                </p>
+                <div className="max-h-64 overflow-y-auto pr-2 rounded-lg border border-orange-500/20 bg-background/60 p-3 [scrollbar-width:thin]">
+                  <p className="whitespace-pre-line text-foreground/90 leading-relaxed">
+                    {jobTerms.terms_conditions}
+                  </p>
+                </div>
                 {jobTerms.leave_clauses && (
                   <p className="whitespace-pre-line text-muted-foreground pt-1">
                     <strong>Leave Clauses:</strong> {jobTerms.leave_clauses}

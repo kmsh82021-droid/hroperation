@@ -49,6 +49,9 @@ interface Props {
         website_url?: string | null
     } | null
     roles: string[]
+    accessLabel?: string | null
+    employeeId?: string | null
+    canEditOrgFields?: boolean
     departments: { id: string; name: string }[]
     locations: { id: string; name: string }[]
     currentApprovers: Approver[]
@@ -101,7 +104,7 @@ function FieldRow({ label, value }: { label: string; value: React.ReactNode }) {
     )
 }
 
-export default function SettingsClient({ profile, roles, departments, locations, currentApprovers, allUsers, schedule }: Props) {
+export default function SettingsClient({ profile, roles, accessLabel, employeeId, canEditOrgFields = false, departments, locations, currentApprovers, allUsers, schedule }: Props) {
     const { theme, setTheme } = useTheme()
     const { refreshProfile } = useAuth()
     const [editing, setEditing] = useState(false)
@@ -209,11 +212,12 @@ export default function SettingsClient({ profile, roles, departments, locations,
 
     const displayLabel = profile?.display_name || profile?.full_name || "—"
     const initials = displayLabel.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2)
-    const primaryRole = roles.includes("admin") ? "Admin"
+    const primaryRole = accessLabel
+        || (roles.includes("admin") ? "Admin"
         : roles.includes("director") ? "Director"
         : roles.includes("accounts") ? "Accounts"
         : roles.includes("reception") ? "Reception"
-        : "Employee"
+        : "Employee")
     const deptName = departments.find(d => d.id === profile?.department_id)?.name ?? "—"
     const locName = locations.find(l => l.id === profile?.location_id)?.name ?? "—"
 
@@ -332,8 +336,13 @@ export default function SettingsClient({ profile, roles, departments, locations,
                         <div>
                             <p className="text-base font-bold text-foreground leading-tight">{displayLabel}</p>
                             <p className="text-sm text-muted-foreground">{profile?.job_title ?? "—"}</p>
-                            <div className="flex items-center gap-2 mt-1.5">
+                            <div className="flex flex-wrap items-center gap-2 mt-1.5">
                                 <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-muted text-muted-foreground">{primaryRole}</span>
+                                {employeeId && (
+                                    <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full border border-indigo-500/35 bg-indigo-500/10 text-indigo-400">
+                                        {employeeId}
+                                    </span>
+                                )}
                                 <span className="text-[11px] text-muted-foreground">{deptName} · {locName}</span>
                             </div>
                         </div>
@@ -365,7 +374,7 @@ export default function SettingsClient({ profile, roles, departments, locations,
                             </div>
                             <div className="space-y-1.5">
                                 <Label className="text-xs">Job Title</Label>
-                                <Input value={jobTitle} onChange={e => setJobTitle(e.target.value)} className="rounded-xl h-9" />
+                                <Input value={jobTitle} onChange={e => setJobTitle(e.target.value)} disabled={!canEditOrgFields} className="rounded-xl h-9" />
                             </div>
                             <div className="space-y-1.5">
                                 <Label className="text-xs">Phone</Label>
@@ -373,7 +382,7 @@ export default function SettingsClient({ profile, roles, departments, locations,
                             </div>
                             <div className="space-y-1.5">
                                 <Label className="text-xs">Department</Label>
-                                <Select value={departmentId || "none"} onValueChange={v => setDepartmentId(v === "none" ? "" : v)}>
+                                <Select value={departmentId || "none"} onValueChange={v => setDepartmentId(v === "none" ? "" : v)} disabled={!canEditOrgFields}>
                                     <SelectTrigger className="rounded-xl h-9"><SelectValue placeholder="Select department" /></SelectTrigger>
                                     <SelectContent>
                                         <SelectItem value="none">None</SelectItem>
@@ -431,26 +440,32 @@ export default function SettingsClient({ profile, roles, departments, locations,
                             <div className="space-y-1.5 sm:col-span-2">
                                 <Label className="text-xs">Joined company</Label>
                                 <div className="flex items-center gap-2">
-                                    <Input type="date" value={joinedAt} onChange={e => setJoinedAt(e.target.value)} className="rounded-xl h-9 flex-1" />
-                                    <Button size="sm" variant="outline" className="rounded-xl h-9 shrink-0" onClick={async () => {
-                                        if (!joinedAt) return
-                                        setSavingJoined(true)
-                                        const result = await updateJoinedAt(joinedAt)
-                                        setSavingJoined(false)
-                                        if (result.success) toast.success("Joined date updated")
-                                        else toast.error(result.error ?? "Failed to save")
-                                    }} disabled={savingJoined || !joinedAt}>
-                                        {savingJoined ? "Saving…" : "Save"}
-                                    </Button>
+                                    <Input type="date" value={joinedAt} onChange={e => setJoinedAt(e.target.value)} disabled={!canEditOrgFields} className="rounded-xl h-9 flex-1" />
+                                    {canEditOrgFields && (
+                                        <Button size="sm" variant="outline" className="rounded-xl h-9 shrink-0" onClick={async () => {
+                                            if (!joinedAt) return
+                                            setSavingJoined(true)
+                                            const result = await updateJoinedAt(joinedAt)
+                                            setSavingJoined(false)
+                                            if (result.success) toast.success("Joined date updated")
+                                            else toast.error(result.error ?? "Failed to save")
+                                        }} disabled={savingJoined || !joinedAt}>
+                                            {savingJoined ? "Saving…" : "Save"}
+                                        </Button>
+                                    )}
                                 </div>
                                 <p className="text-[11px] text-muted-foreground">The date you joined the company — shown on your profile</p>
                             </div>
-                            <div className="sm:col-span-2 rounded-xl bg-muted/40 px-3 py-2.5">
+                            <div className="sm:col-span-2 rounded-xl bg-muted/40 px-3 py-2.5 space-y-1">
                                 <p className="text-xs text-muted-foreground">Email: <span className="text-foreground font-medium">{profile?.email ?? "—"}</span> <span className="text-muted-foreground">(contact admin to change)</span></p>
+                                {employeeId && (
+                                    <p className="text-xs text-muted-foreground">Official Employee ID: <span className="font-mono font-bold text-indigo-400">{employeeId}</span></p>
+                                )}
                             </div>
                         </div>
                     ) : (
                         <div>
+                            {employeeId && <FieldRow label="Employee ID" value={<span className="font-mono font-bold text-indigo-400">{employeeId}</span>} />}
                             <FieldRow label="Email" value={profile?.email ?? "—"} />
                             <FieldRow label="Phone" value={profile?.phone || <span className="text-muted-foreground">Not set</span>} />
                             <FieldRow label="Roles" value={<span className="capitalize">{roles.join(", ") || "Employee"}</span>} />

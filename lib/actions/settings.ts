@@ -67,6 +67,7 @@ export async function updateProfile(formData: FormData): Promise<{ success: bool
   const jobTitle = String(formData.get('job_title') ?? '').trim() || null
   let gender = String(formData.get('gender') ?? '').trim() || null
   let departmentId = String(formData.get('department_id') ?? '').trim() || null
+  const rawBirthday = String(formData.get('birthday') ?? '').trim()
 
   if (departmentId === 'none') departmentId = null
   if (gender === 'none') gender = 'prefer_not_to_say'
@@ -86,6 +87,9 @@ export async function updateProfile(formData: FormData): Promise<{ success: bool
     display_name: displayName,
     phone,
     gender,
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(rawBirthday)) {
+    updatePayload.birthday = rawBirthday
   }
   if (canEditOrgFields) {
     if (formData.has('job_title')) updatePayload.designation = jobTitle
