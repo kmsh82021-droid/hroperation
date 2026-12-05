@@ -39,18 +39,46 @@ export async function authenticateKioskPin(pin: string): Promise<{
 }> {
     if (!pin || pin.trim().length !== 4) return { success: false, error: 'Invalid PIN. Must be 4 digits.' }
 
-    // Find user by PIN using Admin client to bypass RLS
-    const { data: profiles } = await supabaseAdmin
-        .from('user_profiles')
-        .select('id, full_name, is_active')
-        .eq('kiosk_pin', pin.trim())
-        .limit(1)
+    const cleanPin = pin.trim()
+    let matchedProfile: { id: string; full_name: string; is_active: boolean } | null = null
 
-    if (!profiles || profiles.length === 0) {
+    // 1. Primary source: auth.users.user_metadata.kiosk_pin (where Settings & Admin Kiosk Settings save it)
+    const { data: authList } = await supabaseAdmin.auth.admin.listUsers({ perPage: 1000 }).catch(() => ({ data: { users: [] as any[] } }))
+    const authMatch = (authList?.users ?? []).find(
+        (u: any) => typeof u.user_metadata?.kiosk_pin === 'string' && u.user_metadata.kiosk_pin.trim() === cleanPin
+    )
+    if (authMatch?.id) {
+        const { data: prof } = await supabaseAdmin
+            .from('user_profiles')
+            .select('id, full_name, is_active')
+            .eq('id', authMatch.id)
+            .maybeSingle()
+        if (prof) {
+            matchedProfile = prof as { id: string; full_name: string; is_active: boolean }
+        }
+    }
+
+    // 2. Legacy fallback: user_profiles.kiosk_pin (if column exists in DB)
+    if (!matchedProfile) {
+        try {
+            const { data: profiles } = await supabaseAdmin
+                .from('user_profiles')
+                .select('id, full_name, is_active')
+                .eq('kiosk_pin', cleanPin)
+                .limit(1)
+            if (profiles && profiles.length > 0) {
+                matchedProfile = profiles[0] as { id: string; full_name: string; is_active: boolean }
+            }
+        } catch {
+            // Non-fatal if column does not exist
+        }
+    }
+
+    if (!matchedProfile) {
         return { success: false, error: 'Incorrect PIN' }
     }
 
-    const user = profiles[0]
+    const user = matchedProfile
     if (!user.is_active) {
         return { success: false, error: 'Account is inactive' }
     }
