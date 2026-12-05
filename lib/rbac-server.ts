@@ -77,6 +77,11 @@ export async function ensureRbacD1Tables(): Promise<boolean> {
       )
     `)
     await d1Query(`CREATE INDEX IF NOT EXISTS idx_staff_access_email ON staff_access_control(email)`)
+    try {
+      await d1Query(`ALTER TABLE staff_access_control ADD COLUMN employee_id TEXT`)
+    } catch {
+      // Column already exists
+    }
 
     await d1Query(`
       CREATE TABLE IF NOT EXISTS org_department_heads (

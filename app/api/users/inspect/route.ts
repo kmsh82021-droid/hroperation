@@ -21,6 +21,7 @@ import {
   resolveUserAccess,
 } from '@/lib/rbac'
 import { getWorkSchedule } from '@/lib/actions/schedule'
+import { getEmployeeIdForUserInD1 } from '@/lib/offers-d1'
 
 export const dynamic = 'force-dynamic'
 
@@ -131,6 +132,7 @@ export async function GET(request: NextRequest) {
       isPortalRegistered: false,
       user: {
         id: null,
+        employeeId: await getEmployeeIdForUserInD1({ email: requestedEmail }).catch(() => null),
         email: requestedEmail,
         fullName: requestedEmail.split('@')[0],
         displayName: requestedEmail.split('@')[0],
@@ -391,10 +393,16 @@ export async function GET(request: NextRequest) {
       : null) ||
     (kycVisibility === 'full' && rawOnboard?.face_photo_data_url ? rawOnboard.face_photo_data_url : null)
 
+  const employeeId = await getEmployeeIdForUserInD1({
+    userId: targetUserId,
+    email: targetEmail,
+  }).catch(() => null)
+
   return NextResponse.json({
     isPortalRegistered: true,
     user: {
       id: targetUserId,
+      employeeId,
       email: targetEmail,
       fullName: profile.full_name,
       displayName: profile.display_name || profile.full_name,

@@ -11,6 +11,7 @@ import {
   isOfficialTeamEmail,
   suggestOfficialEmail,
 } from "@/lib/official-account"
+import { computeCandidateEmployeeId, normalizeDobToDdmmyyyy } from "@/lib/employee-id"
 import { toast } from "sonner"
 import {
   Briefcase,
@@ -148,6 +149,9 @@ interface OfferLogItem {
   official_email?: string | null
   credentials_sent_at?: string | null
   credentials_sent_by?: string | null
+  candidate_dob?: string | null
+  employee_id?: string | null
+  acceptance_email_verified_at?: string | null
 }
 
 const EVAL_OPTIONS = ["To be evaluated", "Passed", "Rejected"]
@@ -230,6 +234,8 @@ export default function AdminApplicantsPage() {
   const [credModalOffer, setCredModalOffer] = useState<OfferLogItem | null>(null)
   const [officialEmailInput, setOfficialEmailInput] = useState("")
   const [tempPasswordInput, setTempPasswordInput] = useState("")
+  const [candidateDobInput, setCandidateDobInput] = useState("")
+  const [acceptanceEmailVerified, setAcceptanceEmailVerified] = useState(false)
   const [showCredPassword, setShowCredPassword] = useState(true)
   const [sendingCredentials, setSendingCredentials] = useState(false)
 
@@ -454,6 +460,10 @@ export default function AdminApplicantsPage() {
     setCredModalOffer(offerLog)
     setOfficialEmailInput(offerLog.official_email || suggestOfficialEmail(applicant.candidateName))
     setTempPasswordInput(generateTempPassword(14))
+    setCandidateDobInput(offerLog.candidate_dob || "")
+    setAcceptanceEmailVerified(
+      Boolean(offerLog.acceptance_email_verified_at || offerLog.credentials_sent_at)
+    )
     setShowCredPassword(true)
   }
 
@@ -469,6 +479,17 @@ export default function AdminApplicantsPage() {
       toast.error("Temporary password must be 8–128 characters with no spaces.")
       return
     }
+    if (!acceptanceEmailVerified) {
+      toast.error(
+        "Please confirm that the candidate forwarded 'I accept...' to contact@zivicnexus.com."
+      )
+      return
+    }
+    const parsedDob = candidateDobInput.trim() ? normalizeDobToDdmmyyyy(candidateDobInput.trim()) : null
+    if (!credModalOffer.employee_id && !parsedDob) {
+      toast.error("Candidate Date of Birth is required to generate their unique Employee ID.")
+      return
+    }
     setSendingCredentials(true)
     try {
       const res = await fetch("/api/admin/offers/credentials", {
@@ -478,6 +499,8 @@ export default function AdminApplicantsPage() {
           offer_id: credModalOffer.id,
           official_email: normalizedEmail,
           temp_password: tempPasswordInput,
+          candidate_dob: parsedDob?.isoDate || candidateDobInput.trim() || undefined,
+          acceptance_email_verified: acceptanceEmailVerified,
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -485,10 +508,26 @@ export default function AdminApplicantsPage() {
         toast.error(data.error || "Could not send credentials email.")
         return
       }
+      const emKey = String(credModalApplicant.email || "").trim().toLowerCase()
+      if (emKey) {
+        setOffersByEmail((prev) => ({
+          ...prev,
+          [emKey]: {
+            ...(prev[emKey] || credModalOffer),
+            official_email: normalizedEmail,
+            employee_id: data.employee_id || prev[emKey]?.employee_id || credModalOffer.employee_id,
+            candidate_dob: data.candidate_dob || parsedDob?.isoDate || credModalOffer.candidate_dob,
+            credentials_sent_at: new Date().toISOString(),
+            acceptance_email_verified_at: new Date().toISOString(),
+          },
+        }))
+      }
       toast.success(
-        `Official login credentials emailed to ${credModalApplicant.email} for ${normalizedEmail}!`
+        `Credentials${data.employee_id ? ` & Employee ID (${data.employee_id})` : ""} emailed to ${credModalApplicant.email}!`
       )
       setTempPasswordInput("")
+      setCandidateDobInput("")
+      setAcceptanceEmailVerified(false)
       setCredModalApplicant(null)
       setCredModalOffer(null)
       await fetchJobAssignments()
@@ -1116,6 +1155,14 @@ export default function AdminApplicantsPage() {
                                             <KeyRound className="h-3 w-3 shrink-0" />
                                             Official ID sent ✓ ({offerLog.official_email})
                                           </span>
+                                          {offerLog.employee_id && (
+                                            <span
+                                              className="inline-flex items-center gap-1 rounded-md bg-indigo-500/15 border border-indigo-500/30 px-2 py-0.5 text-[10px] font-mono font-bold text-indigo-300"
+                                              title="Unique Zivic Nexus Employee ID"
+                                            >
+                                              Emp ID: {offerLog.employee_id}
+                                            </span>
+                                          )}
                                           {canManageOfficial && (
                                             <button
                                               type="button"
@@ -1866,7 +1913,7 @@ export default function AdminApplicantsPage() {
       {/* ── Official @team.zivicnexus.com ID & Credentials Modal ── */}
       {credModalApplicant && credModalOffer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl border border-border bg-card shadow-xl overflow-hidden">
+          <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl border border-border bg-card shadow-xl">
             <div className="flex items-center justify-between border-b border-border px-5 py-4">
               <div>
                 <h2 className="text-base font-bold flex items-center gap-2">
@@ -1918,6 +1965,57 @@ export default function AdminApplicantsPage() {
                   </li>
                 </ol>
               </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-muted-foreground">
+                  Candidate Date of Birth (Generates Unique Employee ID) {credModalOffer.employee_id ? "(Optional)" : "*"}
+                </label>
+                <input
+                  type="date"
+                  required={!credModalOffer.employee_id}
+                  max="2020-12-31"
+                  min="1930-01-01"
+                  value={candidateDobInput}
+                  onChange={(e) => setCandidateDobInput(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm focus:border-indigo-500 focus:outline-none"
+                />
+                {(() => {
+                  if (credModalOffer.employee_id) {
+                    return (
+                      <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300 flex items-center justify-between">
+                        <span>Assigned Employee ID (Locked):</span>
+                        <code className="font-mono font-bold text-sm text-white">{credModalOffer.employee_id}</code>
+                      </div>
+                    )
+                  }
+                  const preview = candidateDobInput ? computeCandidateEmployeeId({ dob: candidateDobInput }) : null
+                  if (!preview) return null
+                  return (
+                    <div className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-[11px] text-indigo-200 space-y-0.5">
+                      <div className="flex items-center justify-between">
+                        <span>Employee ID Format Preview:</span>
+                        <code className="font-mono font-bold text-xs text-white">{preview.employeeId}</code>
+                      </div>
+                      <p className="text-[10px] text-indigo-300/80">
+                        DOB {preview.ddmmyyyy} (D2={preview.d2}) · D1={preview.d1} · F1={preview.f1} · N={preview.n} → {preview.twoDigits} + ASCII {preview.asciiCode} ({preview.letter}). Uniqueness verified on send.
+                      </p>
+                    </div>
+                  )
+                })()}
+              </div>
+
+              <label className="flex items-start gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  required
+                  checked={acceptanceEmailVerified}
+                  onChange={(e) => setAcceptanceEmailVerified(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded accent-indigo-500"
+                />
+                <span className="text-amber-200 leading-relaxed">
+                  <strong>Confirmed:</strong> Candidate digitally accepted the offer AND forwarded their mandatory &ldquo;I accept...&rdquo; confirmation email to <strong>contact@zivicnexus.com</strong>.
+                </span>
+              </label>
 
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-muted-foreground">

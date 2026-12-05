@@ -1,6 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { sendEmail } from '@/lib/email'
-import { getOfferById, markCredentialsSentInD1 } from '@/lib/offers-d1'
+import {
+  assignUniqueEmployeeIdInD1,
+  getOfferById,
+  markCredentialsSentInD1,
+} from '@/lib/offers-d1'
+import { normalizeDobToDdmmyyyy } from '@/lib/employee-id'
 import { getServerAccessContext, persistUserAccessControl } from '@/lib/rbac-server'
 import { canManageOfficialAccounts, isFounderEmail, type AccessLevel } from '@/lib/rbac'
 import { writeAuditLog } from '@/lib/audit'
@@ -27,7 +32,13 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  let body: { offer_id?: string; official_email?: string; temp_password?: string }
+  let body: {
+    offer_id?: string
+    official_email?: string
+    temp_password?: string
+    candidate_dob?: string
+    acceptance_email_verified?: boolean
+  }
   try {
     body = await request.json()
   } catch {
@@ -36,6 +47,7 @@ export async function POST(request: NextRequest) {
 
   const officialEmail = String(body.official_email || '').trim().toLowerCase()
   const tempPassword = String(body.temp_password || '')
+  const rawDob = String(body.candidate_dob || '').trim()
 
   if (!body.offer_id) {
     return NextResponse.json({ error: 'offer_id is required.' }, { status: 400 })
@@ -62,7 +74,47 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  const emailAcceptanceVerified =
+    body.acceptance_email_verified === true ||
+    Boolean(offer.acceptance_email_verified_at || offer.credentials_sent_at)
+
+  if (!emailAcceptanceVerified) {
+    return NextResponse.json(
+      {
+        error:
+          "Please confirm that the candidate forwarded their mandatory 'I accept...' confirmation email to contact@zivicnexus.com before assigning their Employee ID and credentials.",
+      },
+      { status: 400 }
+    )
+  }
+
+  const dobToUse = rawDob || (offer.candidate_dob || '').trim()
+  const parsedDob = dobToUse ? normalizeDobToDdmmyyyy(dobToUse) : null
+  if (dobToUse && !parsedDob) {
+    return NextResponse.json(
+      { error: 'Please enter a valid Date of Birth (YYYY-MM-DD).' },
+      { status: 400 }
+    )
+  }
+  if (!offer.employee_id && !parsedDob) {
+    return NextResponse.json(
+      { error: 'Candidate Date of Birth is required to generate their unique Employee ID.' },
+      { status: 400 }
+    )
+  }
+
+  // Allocate (or reuse existing immutable) globally unique Employee ID in D1
+  const assignedIdRes = await assignUniqueEmployeeIdInD1({
+    offerId: offer.id,
+    email: officialEmail,
+    personalEmail: offer.candidate_email,
+    dob: parsedDob?.isoDate ?? null,
+    markAcceptanceVerified: true,
+  })
+  const employeeId = assignedIdRes.employeeId
+
   const safeName = escapeHtml(offer.candidate_name)
+  const safeEmployeeId = escapeHtml(employeeId)
   const safeEmail = escapeHtml(officialEmail)
   const safePassword = escapeHtml(tempPassword)
   const safeRole = escapeHtml(offer.role_title)
@@ -77,9 +129,10 @@ export async function POST(request: NextRequest) {
         <p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:1.4px;color:#ea580c;text-transform:uppercase;">Zivic Nexus · Welcome Aboard</p>
         <h2 style="margin:8px 0 6px;font-size:20px;color:#0f172a;">Hi ${safeName}, your official account is ready</h2>
         <p style="font-size:14px;line-height:1.65;color:#1e293b;margin:0 0 14px;">
-          Thank you for accepting the offer for <strong>${safeRole}</strong>${safeRef ? ` (Ref: ${safeRef})` : ''}. Here are your official login details:
+          Thank you for accepting the offer for <strong>${safeRole}</strong>${safeRef ? ` (Ref: ${safeRef})` : ''}. Here are your official Employee ID and login details:
         </p>
         <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:14px 16px;font-size:14px;line-height:1.9;">
+          <div><strong>Employee ID:</strong> <code style="background:#ffffff;border:1px solid #fed7aa;border-radius:6px;padding:2px 8px;font-size:14px;font-weight:bold;color:#c2410c;">${safeEmployeeId}</code></div>
           <div><strong>Official Email ID:</strong> ${safeEmail}</div>
           <div><strong>Temporary Password:</strong> <code style="background:#ffffff;border:1px solid #fed7aa;border-radius:6px;padding:2px 8px;font-size:14px;">${safePassword}</code></div>
         </div>
@@ -105,11 +158,14 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  // Persist ONLY non-secret facts (official email + who/when). Never the password.
+  // Persist ONLY non-secret facts (official email, Employee ID + who/when). Never the password.
   await markCredentialsSentInD1({
     offerId: offer.id,
     officialEmail,
     sentBy: caller.displayName || caller.email,
+    employeeId,
+    candidateDob: parsedDob?.isoDate ?? null,
+    acceptanceEmailVerified: true,
   })
 
   // Pre-provision the portal profile & access tier under their official @team.zivicnexus.com email
@@ -156,6 +212,7 @@ export async function POST(request: NextRequest) {
           designation: offer.role_title || null,
           phone: offer.candidate_phone || null,
           joining_date: offer.joined_date || null,
+          ...(parsedDob?.isoDate ? { birthday: parsedDob.isoDate } : {}),
           is_active: true,
         },
         { onConflict: 'id' }
@@ -174,6 +231,14 @@ export async function POST(request: NextRequest) {
         isCustomized: true,
         actorId: caller.userId,
         actorEmail: caller.email,
+      })
+
+      await assignUniqueEmployeeIdInD1({
+        offerId: offer.id,
+        userId: provisionedUserId,
+        email: officialEmail,
+        personalEmail: offer.candidate_email,
+        dob: parsedDob?.isoDate ?? null,
       })
     }
   } catch (err) {
@@ -214,8 +279,17 @@ export async function POST(request: NextRequest) {
     action: 'official_credentials_sent',
     entityTable: 'offer_acceptances',
     entityId: offer.id,
-    afterData: { official_email: officialEmail, candidate_email: offer.candidate_email },
+    afterData: {
+      official_email: officialEmail,
+      employee_id: employeeId,
+      candidate_email: offer.candidate_email,
+    },
   }).catch(() => {})
 
-  return NextResponse.json({ success: true, official_email: officialEmail })
+  return NextResponse.json({
+    success: true,
+    official_email: officialEmail,
+    employee_id: employeeId,
+    candidate_dob: parsedDob?.isoDate ?? offer.candidate_dob ?? null,
+  })
 }

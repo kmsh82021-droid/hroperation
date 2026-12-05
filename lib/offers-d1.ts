@@ -5,6 +5,7 @@
 // ============================================================
 
 import { randomBytes, randomUUID } from 'node:crypto'
+import { computeCandidateEmployeeId, isValidEmployeeId, normalizeDobToDdmmyyyy } from '@/lib/employee-id'
 
 export interface OfferAcceptanceRecord {
   id: string
@@ -45,6 +46,9 @@ export interface OfferAcceptanceRecord {
   official_email?: string | null
   credentials_sent_at?: string | null
   credentials_sent_by?: string | null
+  candidate_dob?: string | null
+  employee_id?: string | null
+  acceptance_email_verified_at?: string | null
   created_at: string
 }
 
@@ -138,6 +142,9 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
     `ALTER TABLE offer_acceptances ADD COLUMN onboarding_date TEXT`,
     `ALTER TABLE offer_acceptances ADD COLUMN onboarding_time TEXT`,
     `ALTER TABLE offer_acceptances ADD COLUMN onboarding_meet_link TEXT`,
+    `ALTER TABLE offer_acceptances ADD COLUMN candidate_dob TEXT`,
+    `ALTER TABLE offer_acceptances ADD COLUMN employee_id TEXT`,
+    `ALTER TABLE offer_acceptances ADD COLUMN acceptance_email_verified_at TEXT`,
   ]) {
     try {
       await d1Query(colSql)
@@ -145,6 +152,19 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
       // Column already exists
     }
   }
+  await d1Query(`
+    CREATE TABLE IF NOT EXISTS employee_identities (
+      employee_id  TEXT PRIMARY KEY,
+      offer_id     TEXT,
+      user_id      TEXT,
+      email        TEXT NOT NULL,
+      dob          TEXT NOT NULL,
+      created_at   TEXT NOT NULL
+    )
+  `)
+  await d1Query(`CREATE INDEX IF NOT EXISTS idx_employee_identities_email ON employee_identities(email)`)
+  await d1Query(`CREATE INDEX IF NOT EXISTS idx_employee_identities_user ON employee_identities(user_id)`)
+  await d1Query(`CREATE INDEX IF NOT EXISTS idx_employee_identities_offer ON employee_identities(offer_id)`)
   await d1Query(`
     CREATE TABLE IF NOT EXISTS career_role_schedules (
       role_id              TEXT PRIMARY KEY,
@@ -311,16 +331,26 @@ export async function recordOfferDecisionInD1(params: {
   token: string
   status: 'accepted' | 'declined'
   signedName: string
+  candidateDob?: string | null
   ipAddress: string | null
   userAgent: string | null
 }): Promise<OfferAcceptanceRecord | null> {
   await ensureOfferAcceptancesTable()
   const nowIso = new Date().toISOString()
+  const normDob = params.candidateDob ? normalizeDobToDdmmyyyy(params.candidateDob) : null
   await d1Query(
     `UPDATE offer_acceptances
-     SET status = ?, signed_name = ?, accepted_at = ?, accepted_ip = ?, user_agent = ?
+     SET status = ?, signed_name = ?, candidate_dob = COALESCE(?, candidate_dob), accepted_at = ?, accepted_ip = ?, user_agent = ?
      WHERE token = ? AND status = 'sent'`,
-    [params.status, params.signedName, nowIso, params.ipAddress, params.userAgent, params.token]
+    [
+      params.status,
+      params.signedName,
+      normDob?.isoDate ?? null,
+      nowIso,
+      params.ipAddress,
+      params.userAgent,
+      params.token,
+    ]
   )
   return getOfferByToken(params.token)
 }
@@ -341,20 +371,41 @@ export async function listPendingOfficialAccounts(days = 30): Promise<OfferAccep
 }
 
 /**
- * Records ONLY that credentials were sent (official email + who/when).
+ * Records ONLY non-secret credential & Employee ID metadata (official email, Employee ID, who/when).
  * The password is intentionally never persisted anywhere.
  */
 export async function markCredentialsSentInD1(params: {
   offerId: string
   officialEmail: string
   sentBy: string
+  employeeId?: string | null
+  candidateDob?: string | null
+  acceptanceEmailVerified?: boolean
 }): Promise<void> {
   await ensureOfferAcceptancesTable()
+  const nowIso = new Date().toISOString()
   await d1Query(
     `UPDATE offer_acceptances
-     SET official_email = ?, credentials_sent_at = ?, credentials_sent_by = ?
+     SET official_email = ?,
+         credentials_sent_at = ?,
+         credentials_sent_by = ?,
+         employee_id = COALESCE(?, employee_id),
+         candidate_dob = COALESCE(?, candidate_dob),
+         acceptance_email_verified_at = CASE
+           WHEN ? = 1 AND acceptance_email_verified_at IS NULL THEN ?
+           ELSE acceptance_email_verified_at
+         END
      WHERE id = ? AND status = 'accepted'`,
-    [params.officialEmail, new Date().toISOString(), params.sentBy, params.offerId]
+    [
+      params.officialEmail,
+      nowIso,
+      params.sentBy,
+      params.employeeId ?? null,
+      params.candidateDob ?? null,
+      params.acceptanceEmailVerified ? 1 : 0,
+      nowIso,
+      params.offerId,
+    ]
   )
 }
 
@@ -365,4 +416,292 @@ export async function getOfferById(id: string): Promise<OfferAcceptanceRecord | 
     [id]
   )
   return rows[0] ?? null
+}
+
+async function collectAllUsedEmployeeIds(): Promise<Set<string>> {
+  await ensureOfferAcceptancesTable()
+  const used = new Set<string>()
+  const [idRows, offerRows] = await Promise.all([
+    d1Query<{ employee_id: string }>(`SELECT employee_id FROM employee_identities`),
+    d1Query<{ employee_id: string | null }>(
+      `SELECT employee_id FROM offer_acceptances WHERE employee_id IS NOT NULL`
+    ),
+  ])
+  for (const r of idRows) {
+    if (r.employee_id) used.add(r.employee_id.trim().toUpperCase())
+  }
+  for (const r of offerRows) {
+    if (r.employee_id) used.add(r.employee_id.trim().toUpperCase())
+  }
+  try {
+    const rbacRows = await d1Query<{ employee_id: string | null }>(
+      `SELECT employee_id FROM staff_access_control WHERE employee_id IS NOT NULL`
+    )
+    for (const r of rbacRows) {
+      if (r.employee_id) used.add(r.employee_id.trim().toUpperCase())
+    }
+  } catch {
+    // staff_access_control may not exist yet or lack employee_id column
+  }
+  return used
+}
+
+export async function getEmployeeIdForUserInD1(params: {
+  userId?: string | null
+  email?: string | null
+  offerId?: string | null
+}): Promise<string | null> {
+  await ensureOfferAcceptancesTable()
+  const emailLower = (params.email || '').trim().toLowerCase()
+  const clauses: string[] = []
+  const bind: unknown[] = []
+  if (params.offerId) {
+    clauses.push(`offer_id = ?`)
+    bind.push(params.offerId)
+  }
+  if (params.userId) {
+    clauses.push(`user_id = ?`)
+    bind.push(params.userId)
+  }
+  if (emailLower) {
+    clauses.push(`LOWER(email) = ?`)
+    bind.push(emailLower)
+  }
+  if (clauses.length > 0) {
+    const rows = await d1Query<{ employee_id: string }>(
+      `SELECT employee_id FROM employee_identities WHERE ${clauses.join(' OR ')} LIMIT 1`,
+      bind
+    )
+    if (rows[0]?.employee_id && isValidEmployeeId(rows[0].employee_id)) {
+      return rows[0].employee_id.trim().toUpperCase()
+    }
+  }
+
+  if (params.offerId) {
+    const offerRows = await d1Query<{ employee_id: string | null }>(
+      `SELECT employee_id FROM offer_acceptances WHERE id = ? AND employee_id IS NOT NULL LIMIT 1`,
+      [params.offerId]
+    )
+    if (offerRows[0]?.employee_id && isValidEmployeeId(offerRows[0].employee_id)) {
+      return offerRows[0].employee_id.trim().toUpperCase()
+    }
+  }
+
+  if (emailLower) {
+    const offerEmailRows = await d1Query<{ employee_id: string | null }>(
+      `SELECT employee_id FROM offer_acceptances
+       WHERE employee_id IS NOT NULL AND (LOWER(official_email) = ? OR LOWER(candidate_email) = ?)
+       LIMIT 1`,
+      [emailLower, emailLower]
+    )
+    if (offerEmailRows[0]?.employee_id && isValidEmployeeId(offerEmailRows[0].employee_id)) {
+      return offerEmailRows[0].employee_id.trim().toUpperCase()
+    }
+  }
+  return null
+}
+
+export async function listEmployeeIdMapInD1(): Promise<Map<string, string>> {
+  await ensureOfferAcceptancesTable()
+  const map = new Map<string, string>()
+  try {
+    const rows = await d1Query<{
+      employee_id: string
+      user_id: string | null
+      email: string | null
+    }>(`SELECT employee_id, user_id, email FROM employee_identities`)
+    for (const r of rows) {
+      if (!r.employee_id) continue
+      if (r.user_id) map.set(r.user_id, r.employee_id)
+      if (r.email) map.set(r.email.trim().toLowerCase(), r.employee_id)
+    }
+  } catch {
+    // Non-fatal
+  }
+  try {
+    const offerRows = await d1Query<{
+      employee_id: string | null
+      official_email: string | null
+      candidate_email: string | null
+    }>(`SELECT employee_id, official_email, candidate_email FROM offer_acceptances WHERE employee_id IS NOT NULL`)
+    for (const r of offerRows) {
+      if (!r.employee_id) continue
+      if (r.official_email && !map.has(r.official_email.trim().toLowerCase())) {
+        map.set(r.official_email.trim().toLowerCase(), r.employee_id)
+      }
+      if (r.candidate_email && !map.has(r.candidate_email.trim().toLowerCase())) {
+        map.set(r.candidate_email.trim().toLowerCase(), r.employee_id)
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+  return map
+}
+
+/**
+ * Assigns (or returns if already assigned) a globally unique Employee ID in Cloudflare D1:
+ * ZN<DDMMYYYY><2 digits><ASCII A-Z>.
+ * Enforced unique across all employees via `employee_identities` PRIMARY KEY.
+ */
+export async function assignUniqueEmployeeIdInD1(params: {
+  offerId?: string | null
+  userId?: string | null
+  email: string
+  personalEmail?: string | null
+  dob?: string | null
+  markAcceptanceVerified?: boolean
+}): Promise<{ employeeId: string; isoDob: string | null; reused: boolean }> {
+  await ensureOfferAcceptancesTable()
+  const cleanEmail = params.email.trim().toLowerCase()
+  const personalLower = (params.personalEmail || '').trim().toLowerCase()
+  const normDob = params.dob ? normalizeDobToDdmmyyyy(params.dob) : null
+  const nowIso = new Date().toISOString()
+
+  // 1. Reuse existing immutable Employee ID if already assigned to this person/offer
+  const existing =
+    (await getEmployeeIdForUserInD1({
+      offerId: params.offerId,
+      userId: params.userId,
+      email: cleanEmail,
+    })) ||
+    (personalLower
+      ? await getEmployeeIdForUserInD1({
+          offerId: params.offerId,
+          userId: params.userId,
+          email: personalLower,
+        })
+      : null)
+
+  if (existing) {
+    // Backfill linkage fields (email / user_id / offer_id) without altering employee_id
+    try {
+      await d1Query(
+        `INSERT OR IGNORE INTO employee_identities (employee_id, offer_id, user_id, email, dob, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [existing, params.offerId ?? null, params.userId ?? null, cleanEmail, normDob?.isoDate ?? '', nowIso]
+      )
+      if (params.userId || cleanEmail) {
+        await d1Query(
+          `UPDATE employee_identities
+           SET user_id = COALESCE(?, user_id),
+               email = ?,
+               offer_id = COALESCE(?, offer_id),
+               dob = CASE WHEN dob = '' AND ? != '' THEN ? ELSE dob END
+           WHERE employee_id = ?`,
+          [
+            params.userId ?? null,
+            cleanEmail,
+            params.offerId ?? null,
+            normDob?.isoDate ?? '',
+            normDob?.isoDate ?? '',
+            existing,
+          ]
+        )
+      }
+      if (params.offerId) {
+        await d1Query(
+          `UPDATE offer_acceptances
+           SET employee_id = COALESCE(employee_id, ?),
+               candidate_dob = COALESCE(?, candidate_dob),
+               acceptance_email_verified_at = CASE
+                 WHEN ? = 1 AND acceptance_email_verified_at IS NULL THEN ?
+                 ELSE acceptance_email_verified_at
+               END
+           WHERE id = ?`,
+          [
+            existing,
+            normDob?.isoDate ?? null,
+            params.markAcceptanceVerified ? 1 : 0,
+            nowIso,
+            params.offerId,
+          ]
+        )
+      }
+      if (params.userId) {
+        try {
+          await d1Query(
+            `UPDATE staff_access_control SET employee_id = ? WHERE user_id = ? OR LOWER(email) = ?`,
+            [existing, params.userId, cleanEmail]
+          )
+        } catch {
+          // Non-fatal if RBAC table does not exist yet
+        }
+      }
+    } catch {
+      // Non-fatal backfill error
+    }
+    return { employeeId: existing, isoDob: normDob?.isoDate ?? null, reused: true }
+  }
+
+  if (!normDob) {
+    throw new Error('A valid Date of Birth is required to generate a unique Employee ID.')
+  }
+
+  // 2. Generate unique ID & atomically insert under PRIMARY KEY constraint
+  const baseTs = Date.now()
+  let used = await collectAllUsedEmployeeIds()
+
+  for (let attempt = 0; attempt < 2860; attempt++) {
+    const candidate = computeCandidateEmployeeId({
+      dob: normDob.isoDate,
+      timestampMs: baseTs,
+      collisionOffset: attempt,
+    })
+    if (!candidate) break
+    if (used.has(candidate.employeeId)) continue
+
+    try {
+      await d1Query(
+        `INSERT INTO employee_identities (employee_id, offer_id, user_id, email, dob, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [candidate.employeeId, params.offerId ?? null, params.userId ?? null, cleanEmail, normDob.isoDate, nowIso]
+      )
+      used.add(candidate.employeeId)
+
+      if (params.offerId) {
+        await d1Query(
+          `UPDATE offer_acceptances
+           SET employee_id = ?,
+               candidate_dob = COALESCE(?, candidate_dob),
+               acceptance_email_verified_at = CASE
+                 WHEN ? = 1 AND acceptance_email_verified_at IS NULL THEN ?
+                 ELSE acceptance_email_verified_at
+               END
+           WHERE id = ?`,
+          [
+            candidate.employeeId,
+            normDob.isoDate,
+            params.markAcceptanceVerified ? 1 : 0,
+            nowIso,
+            params.offerId,
+          ]
+        )
+      }
+
+      if (params.userId) {
+        try {
+          await d1Query(
+            `UPDATE staff_access_control SET employee_id = ? WHERE user_id = ? OR LOWER(email) = ?`,
+            [candidate.employeeId, params.userId, cleanEmail]
+          )
+        } catch {
+          // Non-fatal if RBAC table not initialized yet
+        }
+      }
+
+      return { employeeId: candidate.employeeId, isoDob: normDob.isoDate, reused: false }
+    } catch (insertErr: any) {
+      const msg = String(insertErr?.message || '')
+      if (msg.toLowerCase().includes('unique') || msg.toLowerCase().includes('constraint')) {
+        // Concurrent collision: reload used set and try next offset
+        used = await collectAllUsedEmployeeIds()
+        used.add(candidate.employeeId)
+        continue
+      }
+      throw insertErr
+    }
+  }
+
+  throw new Error('Could not allocate a unique Employee ID after exhausting collision offsets.')
 }

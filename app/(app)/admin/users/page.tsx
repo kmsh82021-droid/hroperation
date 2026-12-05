@@ -8,6 +8,7 @@ import {
 } from "@/lib/rbac-server"
 import { ACCESS_TIER_DEFINITIONS, canManageOrg } from "@/lib/rbac"
 import { getAllWorkSchedules } from "@/lib/actions/schedule"
+import { listEmployeeIdMapInD1 } from "@/lib/offers-d1"
 
 export const dynamic = "force-dynamic"
 
@@ -27,6 +28,7 @@ export default async function AdminUsersPage() {
     schedules,
     staffAccess,
     deptHeadMap,
+    employeeIdMap,
   ] = await Promise.all([
     supabaseAdmin
       .from("user_profiles")
@@ -37,6 +39,7 @@ export default async function AdminUsersPage() {
     getAllWorkSchedules(),
     listAllStaffAccessMap(),
     getDepartmentHeadMap(),
+    listEmployeeIdMapInD1().catch(() => new Map<string, string>()),
   ])
 
   const enrichedProfiles = ((profiles ?? []) as any[]).map(p => {
@@ -46,8 +49,10 @@ export default async function AdminUsersPage() {
       (emailLower ? staffAccess.accessByEmail.get(emailLower) : undefined)
     const accessLevel = resolved?.accessLevel ?? "employee"
     const tier = ACCESS_TIER_DEFINITIONS[accessLevel]
+    const employeeId = employeeIdMap.get(p.id) ?? (emailLower ? employeeIdMap.get(emailLower) : undefined) ?? null
     return {
       ...p,
+      employeeId,
       exclude_from_reminders: false,
       accessLevel,
       accessLabel: tier.label,

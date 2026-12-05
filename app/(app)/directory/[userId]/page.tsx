@@ -4,6 +4,7 @@ import { redirect } from "next/navigation"
 import { ProfileClient } from "./profile-client"
 import { getServerAccessContext } from "@/lib/rbac-server"
 import { isPrivilegedDirectoryViewer } from "@/lib/rbac"
+import { getEmployeeIdForUserInD1 } from "@/lib/offers-d1"
 
 export const dynamic = "force-dynamic"
 
@@ -89,6 +90,10 @@ export default async function StaffProfilePage({ params }: { params: Promise<{ u
 
   const userMeta = (authAdminRes?.data?.user?.user_metadata ?? {}) as Record<string, unknown>
   const avatarUrl = typeof userMeta.avatar_url === "string" ? userMeta.avatar_url : null
+  const employeeId = await getEmployeeIdForUserInD1({
+    userId,
+    email: (profile as any).email,
+  }).catch(() => null)
 
   const mergedProfile = {
     ...profile,
@@ -106,6 +111,7 @@ export default async function StaffProfilePage({ params }: { params: Promise<{ u
       sinceLabel={sinceLabel}
       joinedYear={joinedYear}
       birthdayDisplay={null}
+      employeeId={employeeId}
       isOwnProfile={caller.userId === userId}
       joinedAtISO={joinedAtISO}
     />

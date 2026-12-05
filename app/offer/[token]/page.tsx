@@ -33,6 +33,8 @@ interface OfferData {
   onboarding_date?: string | null
   onboarding_time?: string | null
   onboarding_meet_link?: string | null
+  candidate_dob?: string | null
+  employee_id?: string | null
   status: "sent" | "accepted" | "declined"
   signed_name: string | null
   accepted_at: string | null
@@ -46,6 +48,7 @@ export default function PublicOfferAcceptancePage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [signedName, setSignedName] = useState("")
+  const [candidateDob, setCandidateDob] = useState("")
   const [agreed, setAgreed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
@@ -75,6 +78,10 @@ export default function PublicOfferAcceptancePage() {
       setError("Please type your full name as your digital signature.")
       return
     }
+    if (decision === "accepted" && !candidateDob.trim()) {
+      setError("Please enter your Date of Birth (required to generate your official Employee ID).")
+      return
+    }
     if (decision === "accepted" && !agreed) {
       setError("Please check the box confirming you accept the Terms & Conditions.")
       return
@@ -85,7 +92,13 @@ export default function PublicOfferAcceptancePage() {
       const res = await fetch(`/api/offers/${encodeURIComponent(token)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decision, signed_name: signedName.trim() }),
+        body: JSON.stringify({
+          decision,
+          signed_name: signedName.trim(),
+          ...(decision === "accepted" && candidateDob.trim()
+            ? { candidate_dob: candidateDob.trim() }
+            : {}),
+        }),
       })
       const data = await res.json()
       if (!res.ok) {
@@ -337,6 +350,12 @@ export default function PublicOfferAcceptancePage() {
                 {offer.accepted_at ? new Date(offer.accepted_at).toLocaleString("en-IN") : "recorded"}.
                 A countersigned PDF copy has been emailed to you and archived with Zivic Nexus HR in Cloudflare D1.
               </p>
+              {offer.employee_id && (
+                <div className="inline-flex items-center gap-2 rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-4 py-2 text-xs text-indigo-200">
+                  <span>Official Employee ID:</span>
+                  <strong className="font-mono text-sm text-white">{offer.employee_id}</strong>
+                </div>
+              )}
               <div className="rounded-xl border border-orange-500/40 bg-orange-500/10 p-4 text-left text-xs text-orange-100 space-y-1.5">
                 <p className="font-bold text-orange-300 flex items-center gap-1.5">
                   <Video className="h-3.5 w-3.5" /> Joining &amp; Onboarding Schedule
@@ -440,17 +459,32 @@ export default function PublicOfferAcceptancePage() {
             </div>
           ) : (
             <div className="space-y-4 pt-2 border-t border-zinc-800">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-400 mb-1.5">
-                  Digital Signature (Type Your Full Name) *
-                </label>
-                <input
-                  type="text"
-                  value={signedName}
-                  onChange={(e) => setSignedName(e.target.value)}
-                  placeholder="Type your full legal name"
-                  className="w-full h-11 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 text-sm text-white focus:border-orange-500 focus:outline-none"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-400 mb-1.5">
+                    Digital Signature (Type Your Full Name) *
+                  </label>
+                  <input
+                    type="text"
+                    value={signedName}
+                    onChange={(e) => setSignedName(e.target.value)}
+                    placeholder="Type your full legal name"
+                    className="w-full h-11 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 text-sm text-white focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-400 mb-1.5">
+                    Date of Birth (For Employee ID) *
+                  </label>
+                  <input
+                    type="date"
+                    value={candidateDob}
+                    onChange={(e) => setCandidateDob(e.target.value)}
+                    max="2020-12-31"
+                    min="1930-01-01"
+                    className="w-full h-11 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 text-sm text-white focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
               </div>
 
               <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs space-y-1.5">

@@ -39,6 +39,7 @@ const DAY_LABELS: Record<string, string> = { mon: "Mon", tue: "Tue", wed: "Wed",
 
 interface Profile {
   id: string
+  employeeId?: string | null
   full_name: string
   display_name: string | null
   email: string
@@ -411,6 +412,11 @@ function UserCard({
                     >
                       <Shield className="h-2.5 w-2.5" />
                       {p.accessShortLabel}
+                    </span>
+                  )}
+                  {p.employeeId && (
+                    <span className="inline-flex items-center rounded-full border border-indigo-500/35 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-mono font-bold text-indigo-400">
+                      {p.employeeId}
                     </span>
                   )}
                   {!p.is_active && (

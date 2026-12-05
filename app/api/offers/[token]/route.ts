@@ -4,6 +4,7 @@ import { buildOfferRef, generateOfferLetterPdf, getOfferExpiryIso } from '@/lib/
 import { getLarkTenantAccessToken } from '@/lib/lark'
 import { sendEmail } from '@/lib/email'
 import { escapeHtml, sanitizeHttpUrl } from '@/lib/security-utils'
+import { normalizeDobToDdmmyyyy } from '@/lib/employee-id'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,6 +40,7 @@ export async function POST(
   const body = (await request.json()) as {
     decision?: 'accepted' | 'declined'
     signed_name?: string
+    candidate_dob?: string
   }
 
   if (body.decision !== 'accepted' && body.decision !== 'declined') {
@@ -48,6 +50,18 @@ export async function POST(
   const signedName = (body.signed_name || '').trim()
   if (!signedName || signedName.length < 2) {
     return NextResponse.json({ error: 'Please type your full name as your digital signature.' }, { status: 400 })
+  }
+
+  let normalizedDobIso: string | null = null
+  if (body.decision === 'accepted' && body.candidate_dob) {
+    const parsedDob = normalizeDobToDdmmyyyy(body.candidate_dob)
+    if (!parsedDob) {
+      return NextResponse.json(
+        { error: 'Please enter a valid Date of Birth (YYYY-MM-DD).' },
+        { status: 400 }
+      )
+    }
+    normalizedDobIso = parsedDob.isoDate
   }
 
   const existing = await getOfferByToken(token)
@@ -90,6 +104,7 @@ export async function POST(
     token,
     status: body.decision,
     signedName,
+    candidateDob: normalizedDobIso,
     ipAddress: ip,
     userAgent,
   })

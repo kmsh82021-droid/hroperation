@@ -40,6 +40,7 @@ interface Props {
   sinceLabel: string
   joinedYear: number
   birthdayDisplay: string | null
+  employeeId?: string | null
   isOwnProfile: boolean
   joinedAtISO: string
 }
@@ -64,7 +65,7 @@ const HOBBY_COLORS = [
   "bg-pink-50 text-pink-800 border-pink-200 dark:bg-pink-950/30 dark:text-pink-400 dark:border-pink-800",
 ]
 
-export function ProfileClient({ profile, deptName, statusType, sinceLabel, joinedYear, birthdayDisplay, isOwnProfile, joinedAtISO }: Props) {
+export function ProfileClient({ profile, deptName, statusType, sinceLabel, joinedYear, birthdayDisplay, employeeId, isOwnProfile, joinedAtISO }: Props) {
   const router = useRouter()
   const coverRef = useRef<HTMLInputElement>(null)
   const [coverUrl, setCoverUrl] = useState<string | null>(profile.cover_photo_url)
@@ -473,6 +474,12 @@ export function ProfileClient({ profile, deptName, statusType, sinceLabel, joine
                     <div className="flex justify-between items-center py-2 border-b border-border/40">
                       <span className="text-xs text-muted-foreground">Department</span>
                       <span className="text-xs font-semibold text-foreground">{deptName}</span>
+                    </div>
+                  )}
+                  {employeeId && (
+                    <div className="flex justify-between items-center py-2 border-b border-border/40">
+                      <span className="text-xs text-muted-foreground flex items-center gap-1"><Hash className="h-3 w-3" />Employee ID</span>
+                      <span className="text-xs font-mono font-bold text-indigo-500">{employeeId}</span>
                     </div>
                   )}
                   <div className="flex justify-between items-center py-2 border-b border-border/40">

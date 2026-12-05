@@ -52,6 +52,7 @@ interface InspectPayload {
   isPortalRegistered: boolean
   user: {
     id: string | null
+    employeeId?: string | null
     email: string
     fullName: string
     displayName: string
@@ -200,6 +201,7 @@ export function UserInspectorDrawer({
   const [selectedManagerId, setSelectedManagerId] = useState<string>("")
   const [designation, setDesignation] = useState<string>("")
   const [isActive, setIsActive] = useState<boolean>(true)
+  const [assignDob, setAssignDob] = useState<string>("")
   const [maskedInputs, setMaskedInputs] = useState<Record<string, string>>({})
 
   async function fetchInspect(t: InspectorTarget) {
@@ -334,6 +336,36 @@ export function UserInspectorDrawer({
     }
   }
 
+  const handleAssignEmployeeId = async () => {
+    if (!data?.user.email || !assignDob.trim()) {
+      toast.error("Please select a valid Date of Birth first.")
+      return
+    }
+    setSaving(true)
+    try {
+      const res = await fetch("/api/users/access", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: data.user.id,
+          email: data.user.email,
+          fullName: data.user.fullName,
+          assignEmployeeIdDob: assignDob.trim(),
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || "Could not assign Employee ID")
+      toast.success(`Assigned unique Employee ID: ${json.employeeId}`)
+      setAssignDob("")
+      await fetchInspect({ userId: json.userId ?? data.user.id, email: data.user.email })
+      onUpdated?.()
+    } catch (err: any) {
+      toast.error(err?.message || "Assignment failed")
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const handleKycAction = async (docType: string, action: "verify_and_purge" | "verify") => {
     if (!data?.user.id) return
     const maskedId = maskedInputs[docType]?.trim() || ""
@@ -414,6 +446,11 @@ export function UserInspectorDrawer({
                     className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${data.access.badgeClass}`}
                   >
                     {data.access.shortLabel}
+                  </span>
+                )}
+                {data?.user.employeeId && (
+                  <span className="inline-flex items-center rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-mono font-bold text-indigo-300">
+                    {data.user.employeeId}
                   </span>
                 )}
                 {data && !data.isPortalRegistered && (
@@ -540,6 +577,44 @@ export function UserInspectorDrawer({
                   </Button>
                 </div>
               )}
+
+              {/* Employee ID Card */}
+              <div className="rounded-2xl border border-indigo-500/30 bg-indigo-500/5 p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-400">
+                    Official Zivic Nexus Employee ID
+                  </p>
+                  {data.user.employeeId ? (
+                    <code className="rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-0.5 text-xs font-mono font-bold text-indigo-300">
+                      {data.user.employeeId}
+                    </code>
+                  ) : (
+                    <span className="text-[11px] text-amber-400 font-semibold">Not Assigned Yet</span>
+                  )}
+                </div>
+                {!data.user.employeeId && data.capabilities.canEditOrg && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <input
+                      type="date"
+                      value={assignDob}
+                      onChange={e => setAssignDob(e.target.value)}
+                      max="2020-12-31"
+                      min="1930-01-01"
+                      className="h-8 rounded-xl border border-input bg-background px-2.5 text-xs text-foreground"
+                      aria-label="Date of Birth for Employee ID"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={saving || !assignDob}
+                      onClick={handleAssignEmployeeId}
+                      className="h-8 rounded-xl text-xs bg-indigo-600 hover:bg-indigo-500 text-white"
+                    >
+                      Assign Unique Employee ID
+                    </Button>
+                  </div>
+                )}
+              </div>
 
               {/* Contact & Work Profile */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

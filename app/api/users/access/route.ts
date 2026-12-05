@@ -4,6 +4,8 @@ import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { writeAuditLog } from '@/lib/audit'
 import { deleteSanityOnboardingDoc } from '@/lib/sanity'
+import { assignUniqueEmployeeIdInD1 } from '@/lib/offers-d1'
+import { normalizeDobToDdmmyyyy } from '@/lib/employee-id'
 import {
   getServerAccessContext,
   persistUserAccessControl,
@@ -51,6 +53,7 @@ export async function PATCH(request: NextRequest) {
     designation?: string | null
     isActive?: boolean
     resetFaceId?: boolean
+    assignEmployeeIdDob?: string | null
     kycAction?: {
       docType: string
       action: 'verify_and_purge' | 'verify'
@@ -425,6 +428,54 @@ export async function PATCH(request: NextRequest) {
     appliedChanges.push('kyc_verified')
   }
 
+  // ── 7. Assign Globally Unique Employee ID (ZN<DOB><2d><L>) ──
+  let assignedEmployeeId: string | null = null
+  if (body.assignEmployeeIdDob) {
+    if (!canManageOrg(caller.access.accessLevel)) {
+      return NextResponse.json(
+        { error: 'Only Founder, Admin, Director & HR Admin can assign Employee IDs.' },
+        { status: 403 }
+      )
+    }
+    const parsedDob = normalizeDobToDdmmyyyy(body.assignEmployeeIdDob)
+    if (!parsedDob) {
+      return NextResponse.json(
+        { error: 'Please enter a valid Date of Birth (YYYY-MM-DD).' },
+        { status: 400 }
+      )
+    }
+    const idRes = await assignUniqueEmployeeIdInD1({
+      userId: targetUserId,
+      email: targetEmail,
+      dob: parsedDob.isoDate,
+    })
+    assignedEmployeeId = idRes.employeeId
+
+    // Best-effort sync birthday on SB1 user_profiles
+    try {
+      await (supabaseAdmin as any)
+        .from('user_profiles')
+        .update({ birthday: parsedDob.isoDate })
+        .eq('id', targetUserId)
+    } catch {
+      // Non-fatal
+    }
+
+    await writeAuditLog({
+      actorId: caller.userId,
+      actorEmail: caller.email,
+      action: 'user_updated',
+      entityTable: 'employee_identities',
+      entityId: targetUserId,
+      afterData: {
+        employee_id: idRes.employeeId,
+        email: targetEmail,
+        reused: idRes.reused,
+      },
+    }).catch(() => {})
+    appliedChanges.push('employee_id')
+  }
+
   revalidatePath('/directory')
   revalidatePath('/hierarchy')
   revalidatePath('/admin/users')
@@ -434,5 +485,6 @@ export async function PATCH(request: NextRequest) {
     success: true,
     userId: targetUserId,
     appliedChanges,
+    ...(assignedEmployeeId ? { employeeId: assignedEmployeeId } : {}),
   })
 }
