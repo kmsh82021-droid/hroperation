@@ -36,7 +36,10 @@ export default async function SettingsPage() {
       .select("birthday")
       .eq("id", user.id)
       .maybeSingle()
-      .catch(() => ({ data: null })),
+      .then(
+        (r: any) => r ?? { data: null },
+        () => ({ data: null })
+      ),
     supabaseAdmin.from("departments").select("id, name"),
     supabaseAdmin.from("locations").select("id, name"),
     // Current user's approvers with their profile info
