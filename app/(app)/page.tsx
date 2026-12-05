@@ -136,6 +136,13 @@ export default async function DashboardPage() {
         timeZone: "Asia/Kolkata",
       })
     : null
+  const clockOutTime = todayAtt?.clock_out
+    ? new Date(todayAtt.clock_out).toLocaleTimeString("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "Asia/Kolkata",
+      })
+    : null
   const completedWeekHours = (weekAtt ?? []).reduce(
     (s: number, r: { total_hours: number | null; clock_in?: string | null; clock_out?: string | null }) => {
       const h =
@@ -149,6 +156,7 @@ export default async function DashboardPage() {
     0
   )
   const clockInIso = todayAtt?.clock_in ?? null
+  const clockOutIso = todayAtt?.clock_out ?? null
   const weekHours = completedWeekHours
   const expectedHoursThisWeek = calcExpectedHoursThisWeek(userSchedule)
   const contractedWeeklyHours = contractedHoursThisWeek(userSchedule)
@@ -173,6 +181,8 @@ export default async function DashboardPage() {
       clockedIn={clockedIn}
       clockInTime={clockInTime}
       clockInIso={clockInIso}
+      clockOutTime={clockOutTime}
+      clockOutIso={clockOutIso}
       completedWeekHours={completedWeekHours}
       weekHours={weekHours}
       expectedHoursThisWeek={expectedHoursThisWeek}

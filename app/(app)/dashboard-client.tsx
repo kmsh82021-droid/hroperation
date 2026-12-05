@@ -25,6 +25,8 @@ interface DashboardClientProps {
   clockedIn: boolean
   clockInTime: string | null
   clockInIso: string | null
+  clockOutTime?: string | null
+  clockOutIso?: string | null
   weekHours: number
   completedWeekHours: number
   expectedHoursThisWeek: number
@@ -1207,7 +1209,7 @@ function PollsWidget() {
 
 // ── Main component ─────────────────────────────────────────
 export default function DashboardClient({
-  userId, clockedIn, clockInTime, clockInIso, completedWeekHours, weekHours: _weekHours, expectedHoursThisWeek, contractedWeeklyHours,
+  userId, clockedIn, clockInTime, clockInIso, clockOutTime = null, clockOutIso = null, completedWeekHours, weekHours: _weekHours, expectedHoursThisWeek, contractedWeeklyHours,
   scheduledDaysPassed, scheduledDaysTotal,
   leaveBalances, pendingApprovals, myPendingLeave, visitorsToday, notifications,
   isAdmin, isReception, displayName, diaryReminders, leaveRequests,
@@ -1223,6 +1225,7 @@ export default function DashboardClient({
   const router = useRouter()
   const refreshing = useRef(false)
 
+  const clockedOutToday = !clockedIn && Boolean(clockInTime && clockOutTime)
   // Live week hours — updates every second while clocked in
   const liveWeekHours = clockedIn && clockInIso
     ? completedWeekHours + Math.max(0, (now.getTime() - new Date(clockInIso).getTime()) / 3600000)
@@ -1425,9 +1428,13 @@ export default function DashboardClient({
               {greeting}, {firstName} <CssMascot type="waver" />
             </h1>
             <div className="flex items-center gap-2">
-              <div className={`h-1.5 w-1.5 rounded-full ${clockedIn ? "bg-emerald-400 animate-pulse" : "bg-zinc-600"}`} />
+              <div className={`h-1.5 w-1.5 rounded-full ${clockedIn ? "bg-emerald-400 animate-pulse" : clockedOutToday ? "bg-sky-400" : "bg-zinc-600"}`} />
               <span className="text-xs text-white/50 font-medium">
-                {clockedIn ? `In since ${clockInTime}` : "Not clocked in"}
+                {clockedIn
+                  ? `In since ${clockInTime}`
+                  : clockedOutToday
+                  ? `Clocked out · In ${clockInTime} · Out ${clockOutTime}`
+                  : "Not clocked in"}
               </span>
             </div>
           </div>
@@ -1457,9 +1464,19 @@ export default function DashboardClient({
               Office {clockedIn && <CssMascot type="walker" className="text-white/40" />}
             </p>
             <p className="text-base sm:text-xl font-extrabold text-white leading-tight">
-              {clockedIn ? (() => { const m = Math.max(0, Math.floor((now.getTime() - new Date(clockInIso!).getTime()) / 60000)); const h = Math.floor(m / 60); const min = m % 60; return h === 0 ? `${min}m` : `${h}h${min}m` })() : "—"}
+              {clockedIn
+                ? (() => { const m = Math.max(0, Math.floor((now.getTime() - new Date(clockInIso!).getTime()) / 60000)); const h = Math.floor(m / 60); const min = m % 60; return h === 0 ? `${min}m` : `${h}h${min}m` })()
+                : clockedOutToday && clockInIso && clockOutIso
+                ? (() => { const m = Math.max(0, Math.floor((new Date(clockOutIso).getTime() - new Date(clockInIso).getTime()) / 60000)); const h = Math.floor(m / 60); const min = m % 60; return h === 0 ? `${min}m` : `${h}h${min}m` })()
+                : "—"}
             </p>
-            <p className="text-[9px] sm:text-[11px] text-white/40 mt-0.5 hidden sm:block">{clockedIn ? `Since ${clockInTime}` : "Not in"}</p>
+            <p className="text-[9px] sm:text-[11px] text-white/40 mt-0.5 hidden sm:block">
+              {clockedIn
+                ? `Since ${clockInTime}`
+                : clockedOutToday
+                ? `In ${clockInTime} · Out ${clockOutTime}`
+                : "Not in"}
+            </p>
           </div>
           <div className="px-3 sm:px-5 py-2.5 sm:py-3.5 border-r border-white/5">
             <p className="text-[8px] sm:text-[10px] font-bold text-white/30 uppercase tracking-widest mb-0.5">Leave</p>
