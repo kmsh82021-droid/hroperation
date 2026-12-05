@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
+import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
+import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { findSanityPassportPhotoByEmail, uploadPassportPhotoToSanity } from '@/lib/sanity'
 import { detectSafeImageMime } from '@/lib/security-utils'
 
@@ -118,6 +120,29 @@ export async function POST(request: Request) {
     if (updErr) {
       return NextResponse.json({ error: updErr.message }, { status: 500 })
     }
+
+    // Also replace the onboarding image in SB2 so Onboarding & KYC shows the updated photo
+    // while keeping existing Face ID biometric descriptor intact.
+    const sb2 = getSupabase2Admin()
+    if (sb2) {
+      try {
+        await sb2
+          .from('employee_onboarding_profiles')
+          .update({
+            face_photo_data_url: url,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('user_id', user.id)
+      } catch {
+        // Non-fatal if user has no onboarding row yet
+      }
+    }
+
+    revalidatePath('/', 'layout')
+    revalidatePath('/settings')
+    revalidatePath('/directory')
+    revalidatePath(`/directory/${user.id}`)
+    revalidatePath('/hierarchy')
 
     return NextResponse.json({ success: true, avatarUrl: url })
   } catch (err: any) {

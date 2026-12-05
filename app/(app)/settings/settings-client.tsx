@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useTransition, useRef } from "react"
+import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -107,6 +108,7 @@ function FieldRow({ label, value }: { label: string; value: React.ReactNode }) {
 export default function SettingsClient({ profile, roles, accessLabel, employeeId, canEditOrgFields = false, departments, locations, currentApprovers, allUsers, schedule }: Props) {
     const { theme, setTheme } = useTheme()
     const { refreshProfile } = useAuth()
+    const router = useRouter()
     const [editing, setEditing] = useState(false)
     const [isPending, startTransition] = useTransition()
     const [fullName, setFullName] = useState(profile?.full_name ?? "")
@@ -235,8 +237,9 @@ export default function SettingsClient({ profile, roles, accessLabel, employeeId
                 return
             }
             setAvatarUrl(data.avatarUrl)
-            toast.success("Passport / Profile photo updated!")
+            toast.success("Profile photo updated — now visible across the portal!")
             await refreshProfile()
+            router.refresh()
         } catch {
             toast.error("Upload failed — please try again")
         } finally {
@@ -325,11 +328,15 @@ export default function SettingsClient({ profile, roles, accessLabel, employeeId
                                     {initials}
                                 </div>
                             )}
-                            <button onClick={() => fileRef.current?.click()} disabled={uploading}
-                                className="absolute inset-0 rounded-full bg-black/50 flex items-center justify-center opacity-0 group-hover/avatar:opacity-100 transition-opacity"
-                                title="Change photo"
+                            <button
+                                type="button"
+                                onClick={() => fileRef.current?.click()}
+                                disabled={uploading}
+                                className="absolute -bottom-0.5 -right-0.5 h-6 w-6 rounded-full bg-primary text-primary-foreground border-2 border-card flex items-center justify-center shadow-sm hover:bg-primary/90 transition-colors"
+                                title="Replace onboarding / profile photo"
+                                aria-label="Replace onboarding / profile photo"
                             >
-                                {uploading ? <Loader2 className="h-4 w-4 text-white animate-spin" /> : <Camera className="h-4 w-4 text-white" />}
+                                {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Camera className="h-3 w-3" />}
                             </button>
                             <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={handleAvatarChange} />
                         </div>
@@ -344,6 +351,14 @@ export default function SettingsClient({ profile, roles, accessLabel, employeeId
                                     </span>
                                 )}
                                 <span className="text-[11px] text-muted-foreground">{deptName} · {locName}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => fileRef.current?.click()}
+                                    disabled={uploading}
+                                    className="text-[11px] font-semibold text-primary hover:underline disabled:opacity-50"
+                                >
+                                    {uploading ? "Uploading…" : "Change photo"}
+                                </button>
                             </div>
                         </div>
                     </div>

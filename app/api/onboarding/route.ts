@@ -1,7 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { revalidatePath } from 'next/cache'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { writeAuditLog } from '@/lib/audit'
+import { uploadPassportPhotoToSanity } from '@/lib/sanity'
+import { detectSafeImageMime } from '@/lib/security-utils'
 import {
   getServerAccessContext,
   listAllStaffAccessMap,
@@ -214,6 +217,29 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  let storedPhotoUrl: string | null = body.face_photo_data_url || null
+  if (storedPhotoUrl && storedPhotoUrl.startsWith('data:image/')) {
+    try {
+      const commaIdx = storedPhotoUrl.indexOf(',')
+      if (commaIdx !== -1) {
+        const b64 = storedPhotoUrl.slice(commaIdx + 1)
+        const buffer = Buffer.from(b64, 'base64')
+        const detectedMime = detectSafeImageMime(buffer)
+        if (detectedMime) {
+          const uploaded = await uploadPassportPhotoToSanity({
+            buffer,
+            filename: 'onboarding-face.jpg',
+            mimeType: detectedMime,
+            email: caller.email || caller.userId,
+          })
+          storedPhotoUrl = uploaded.url
+        }
+      }
+    } catch {
+      // Non-fatal: keep data URL in onboarding profile if CDN upload fails
+    }
+  }
+
   const now = new Date().toISOString()
   const { error: upsertErr } = await sb2
     .from('employee_onboarding_profiles')
@@ -226,7 +252,7 @@ export async function POST(request: NextRequest) {
         work_lng: workLng,
         allowed_radius_m: existing?.allowed_radius_m ?? 500,
         face_descriptor: body.face_descriptor,
-        face_photo_data_url: body.face_photo_data_url || null,
+        face_photo_data_url: storedPhotoUrl,
         documents: body.documents && typeof body.documents === 'object' ? body.documents : {},
         terms_accepted: true,
         terms_accepted_at: now,
@@ -241,6 +267,26 @@ export async function POST(request: NextRequest) {
   }
 
   await supabaseAdmin.from('user_profiles').update({ phone }).eq('id', caller.userId)
+
+  // Also set the onboarding photo as the user's PFP so it is shown to everyone
+  if (storedPhotoUrl && storedPhotoUrl.startsWith('http')) {
+    try {
+      const { data: authRes } = await supabaseAdmin.auth.admin.getUserById(caller.userId)
+      if (authRes?.user) {
+        const prevMeta = (authRes.user.user_metadata ?? {}) as Record<string, unknown>
+        await supabaseAdmin.auth.admin.updateUserById(caller.userId, {
+          user_metadata: { ...prevMeta, avatar_url: storedPhotoUrl },
+        })
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  revalidatePath('/', 'layout')
+  revalidatePath('/directory')
+  revalidatePath('/hierarchy')
+  revalidatePath('/settings')
 
   return NextResponse.json({ success: true })
 }
