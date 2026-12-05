@@ -240,7 +240,9 @@ export default function LoginPage() {
               </a>
 
               <p className="text-center text-[11px] text-slate-500">
-                Use your <span className="font-semibold text-slate-700">@team.zivicnexus.com</span> Lark email &amp; password
+                Use your{" "}
+                <span className="font-semibold text-slate-700">@team.zivicnexus.com</span>{" "}
+                Lark email &amp; password
               </p>
 
               <Button
@@ -251,7 +253,7 @@ export default function LoginPage() {
               >
                 <Link href="/kiosk">
                   <MonitorSmartphone className="h-4 w-4 text-orange-600" />
-                  <span>Open Kiosk View</span>
+                  <span>Office Attendance Kiosk (4-Digit PIN)</span>
                 </Link>
               </Button>
             </div>
