@@ -782,6 +782,10 @@ export function canManageOrg(level: AccessLevel): boolean {
   return ['founder', 'admin', 'director', 'hr_admin'].includes(level)
 }
 
+export function canInspectRestrictedTabs(level: AccessLevel): boolean {
+  return ['founder', 'admin', 'director', 'hr_admin'].includes(level)
+}
+
 export function canManageLeaveAllowances(level: AccessLevel): boolean {
   return ['founder', 'admin', 'director', 'accounts', 'hr_admin'].includes(level)
 }

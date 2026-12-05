@@ -9,6 +9,7 @@ import {
 import {
   ACCESS_TIER_DEFINITIONS,
   type AccessLevel,
+  canInspectRestrictedTabs,
   canManageOrg,
   canResetTargetFaceId,
   canToggleTargetActive,
@@ -130,12 +131,15 @@ export async function GET(request: NextRequest) {
       d1Record: d1Rec,
     })
 
-    const grantableTiers = getGrantableTiers({
-      actorLevel: caller.access.accessLevel,
-      targetCurrentLevel: resolved.accessLevel,
-      isSelf: false,
-      targetEmail: requestedEmail,
-    })
+    const canViewRestrictedTabs = canInspectRestrictedTabs(caller.access.accessLevel)
+    const grantableTiers = canViewRestrictedTabs
+      ? getGrantableTiers({
+          actorLevel: caller.access.accessLevel,
+          targetCurrentLevel: resolved.accessLevel,
+          isSelf: false,
+          targetEmail: requestedEmail,
+        })
+      : []
 
     return NextResponse.json({
       isPortalRegistered: false,
@@ -174,11 +178,12 @@ export async function GET(request: NextRequest) {
       onboarding: null,
       capabilities: {
         isSelf: false,
-        canManageAccess: grantableTiers.length > 0,
+        canViewRestrictedTabs,
+        canManageAccess: canViewRestrictedTabs && grantableTiers.length > 0,
         grantableTiers,
-        grantablePermissions: grantableTiers.length > 0 ? getGrantablePermissions(caller.access) : [],
+        grantablePermissions: canViewRestrictedTabs && grantableTiers.length > 0 ? getGrantablePermissions(caller.access) : [],
         canToggleActive: false,
-        canEditOrg: grantableTiers.length > 0,
+        canEditOrg: canViewRestrictedTabs && grantableTiers.length > 0,
         canViewCompensation: false,
         kycVisibility: 'none' as const,
         canVerifyKyc: false,
@@ -240,37 +245,49 @@ export async function GET(request: NextRequest) {
     }))
 
   // Server-side visibility flags
+  const canViewRestrictedTabs = canInspectRestrictedTabs(caller.access.accessLevel)
   const canViewComp = canViewTargetCompensation({
     actor: caller.access,
     targetLevel,
     isSelf,
   })
-  const kycVisibility = canViewTargetKyc({
-    actor: caller.access,
-    targetLevel,
-    isSelf,
-  })
-  const canVerifyKyc = canVerifyAndPurgeKyc({
-    actor: caller.access,
-    targetLevel,
-  })
-  const canResetFace = canResetTargetFaceId({
-    actor: caller.access,
-    targetLevel,
-  })
-  const grantableTiers = getGrantableTiers({
-    actorLevel: caller.access.accessLevel,
-    targetCurrentLevel: targetLevel,
-    isSelf,
-    targetEmail,
-  })
-  const toggleActiveCheck = canToggleTargetActive({
-    actorLevel: caller.access.accessLevel,
-    targetCurrentLevel: targetLevel,
-    isSelf,
-    targetEmail,
-  })
+  const kycVisibility = canViewRestrictedTabs
+    ? canViewTargetKyc({
+        actor: caller.access,
+        targetLevel,
+        isSelf,
+      })
+    : ('none' as const)
+  const canVerifyKyc = canViewRestrictedTabs
+    ? canVerifyAndPurgeKyc({
+        actor: caller.access,
+        targetLevel,
+      })
+    : false
+  const canResetFace = canViewRestrictedTabs
+    ? canResetTargetFaceId({
+        actor: caller.access,
+        targetLevel,
+      })
+    : false
+  const grantableTiers = canViewRestrictedTabs
+    ? getGrantableTiers({
+        actorLevel: caller.access.accessLevel,
+        targetCurrentLevel: targetLevel,
+        isSelf,
+        targetEmail,
+      })
+    : []
+  const toggleActiveCheck = canViewRestrictedTabs
+    ? canToggleTargetActive({
+        actorLevel: caller.access.accessLevel,
+        targetCurrentLevel: targetLevel,
+        isSelf,
+        targetEmail,
+      })
+    : { allowed: false, reason: 'Restricted to Founder, Admin, Director & HR Admin.' }
   const canEditOrg =
+    canViewRestrictedTabs &&
     canManageOrg(caller.access.accessLevel) &&
     (targetLevel !== 'founder' || caller.access.accessLevel === 'founder')
 
@@ -453,9 +470,10 @@ export async function GET(request: NextRequest) {
     onboarding,
     capabilities: {
       isSelf,
-      canManageAccess: grantableTiers.length > 0,
+      canViewRestrictedTabs,
+      canManageAccess: canViewRestrictedTabs && grantableTiers.length > 0,
       grantableTiers,
-      grantablePermissions: grantableTiers.length > 0 ? getGrantablePermissions(caller.access) : [],
+      grantablePermissions: canViewRestrictedTabs && grantableTiers.length > 0 ? getGrantablePermissions(caller.access) : [],
       canToggleActive: toggleActiveCheck.allowed,
       toggleActiveReason: toggleActiveCheck.reason ?? null,
       canEditOrg,

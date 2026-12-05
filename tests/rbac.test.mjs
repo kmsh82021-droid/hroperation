@@ -22,6 +22,7 @@ import {
   canViewAuditLogs,
   canManageSso,
   canManageItTickets,
+  canInspectRestrictedTabs,
   canReviewLeaveRequest,
   canReviewAttendanceCorrection,
   canResendLeaveNotifications,
@@ -412,4 +413,13 @@ test('leave and correction approval RBAC enforces hr_admin/director/admin/founde
     canReviewAttendanceCorrection({ actorLevel: 'founder', actorId: 'a', targetUserId: '' }).allowed,
     false
   )
+})
+
+test('only founder, admin, director, and hr_admin can inspect Onboarding & KYC and Portal Access & Roles tabs', () => {
+  for (const allowed of ['founder', 'admin', 'director', 'hr_admin']) {
+    assert.equal(canInspectRestrictedTabs(allowed), true)
+  }
+  for (const denied of ['hr_executive', 'accounts', 'it_admin', 'reception', 'manager', 'employee', 'intern']) {
+    assert.equal(canInspectRestrictedTabs(denied), false)
+  }
 })

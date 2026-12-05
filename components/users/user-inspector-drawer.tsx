@@ -151,6 +151,7 @@ interface InspectPayload {
   } | null
   capabilities: {
     isSelf: boolean
+    canViewRestrictedTabs?: boolean
     canManageAccess: boolean
     grantableTiers: AccessLevel[]
     grantablePermissions?: GranularPermission[]
@@ -437,12 +438,21 @@ export function UserInspectorDrawer({
   }
 
   const previewTier = ACCESS_TIER_DEFINITIONS[selectedLevel]
+  const canViewRestrictedTabs = Boolean(data?.capabilities.canViewRestrictedTabs)
   const showKycTab =
     Boolean(data) &&
+    canViewRestrictedTabs &&
     (data!.capabilities.kycVisibility !== "none" || data!.capabilities.canResetFaceId)
   const showAccessTab =
     Boolean(data) &&
+    canViewRestrictedTabs &&
     (data!.capabilities.canManageAccess || data!.capabilities.canEditOrg || data!.capabilities.canToggleActive)
+
+  useEffect(() => {
+    if ((tab === "kyc" && !showKycTab) || (tab === "access" && !showAccessTab)) {
+      setTab("overview")
+    }
+  }, [tab, showKycTab, showAccessTab])
 
   const displayName = data?.user.displayName || target.name || target.email || "Staff Member"
   const initials = displayName
