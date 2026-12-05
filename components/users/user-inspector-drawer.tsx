@@ -250,6 +250,22 @@ export function UserInspectorDrawer({
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [target, onClose])
 
+  const canViewRestrictedTabs = Boolean(data?.capabilities.canViewRestrictedTabs)
+  const showKycTab =
+    Boolean(data) &&
+    canViewRestrictedTabs &&
+    (data!.capabilities.kycVisibility !== "none" || data!.capabilities.canResetFaceId)
+  const showAccessTab =
+    Boolean(data) &&
+    canViewRestrictedTabs &&
+    (data!.capabilities.canManageAccess || data!.capabilities.canEditOrg || data!.capabilities.canToggleActive)
+
+  useEffect(() => {
+    if ((tab === "kyc" && !showKycTab) || (tab === "access" && !showAccessTab)) {
+      setTab("overview")
+    }
+  }, [tab, showKycTab, showAccessTab])
+
   if (!target) return null
 
   const handleSelectTier = (lvl: AccessLevel) => {
@@ -438,21 +454,6 @@ export function UserInspectorDrawer({
   }
 
   const previewTier = ACCESS_TIER_DEFINITIONS[selectedLevel]
-  const canViewRestrictedTabs = Boolean(data?.capabilities.canViewRestrictedTabs)
-  const showKycTab =
-    Boolean(data) &&
-    canViewRestrictedTabs &&
-    (data!.capabilities.kycVisibility !== "none" || data!.capabilities.canResetFaceId)
-  const showAccessTab =
-    Boolean(data) &&
-    canViewRestrictedTabs &&
-    (data!.capabilities.canManageAccess || data!.capabilities.canEditOrg || data!.capabilities.canToggleActive)
-
-  useEffect(() => {
-    if ((tab === "kyc" && !showKycTab) || (tab === "access" && !showAccessTab)) {
-      setTab("overview")
-    }
-  }, [tab, showKycTab, showAccessTab])
 
   const displayName = data?.user.displayName || target.name || target.email || "Staff Member"
   const initials = displayName
