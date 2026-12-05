@@ -5,6 +5,7 @@ import { sendEmail } from '@/lib/email'
 import { createOfferInD1, getRoleScheduleFromD1, listOffersFromD1 } from '@/lib/offers-d1'
 import { buildOfferRef, generateOfferLetterPdf, getOfferExpiryIso } from '@/lib/offer-letter-pdf'
 import { getIstDateString } from '@/lib/payroll'
+import { normalizeDobToDdmmyyyy } from '@/lib/employee-id'
 import { getServerAccessContext } from '@/lib/rbac-server'
 import { escapeHtml, sanitizeHttpUrl } from '@/lib/security-utils'
 import {
@@ -77,6 +78,7 @@ export async function POST(request: NextRequest) {
     candidate_name?: string
     candidate_email?: string
     candidate_phone?: string
+    candidate_dob?: string
     career_role_id?: string
     joined_date?: string
     last_working_date?: string
@@ -195,11 +197,16 @@ export async function POST(request: NextRequest) {
       ? `₹${finalMonthlySalary.toLocaleString('en-IN')} / month`
       : role.compensation || 'Unpaid / Performance-based'
 
+  const parsedCandidateDob = body.candidate_dob
+    ? normalizeDobToDdmmyyyy(body.candidate_dob)?.isoDate ?? null
+    : null
+
   const offer = await createOfferInD1({
     lark_record_id: body.lark_record_id || null,
     candidate_name: candidateName,
     candidate_email: candidateEmail,
     candidate_phone: body.candidate_phone || null,
+    candidate_dob: parsedCandidateDob,
     career_role_id: role.id,
     role_title: role.title,
     track: role.track || 'Internship',

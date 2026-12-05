@@ -269,8 +269,8 @@ export async function createOfferInD1(
       career_role_id, role_title, track, department, location, duration,
       compensation_label, monthly_salary, daily_target_hours, working_days_per_month,
       work_timings, notice_period_days, casual_leaves, holiday_leaves, medical_leaves,
-      leave_clauses, terms_conditions, joined_date, last_working_date, onboarding_date, onboarding_time, onboarding_meet_link, status, sent_by_name, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?)`,
+      leave_clauses, terms_conditions, joined_date, last_working_date, onboarding_date, onboarding_time, onboarding_meet_link, candidate_dob, status, sent_by_name, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?)`,
     [
       id,
       token,
@@ -302,6 +302,7 @@ export async function createOfferInD1(
       input.onboarding_date ?? null,
       input.onboarding_time ?? null,
       input.onboarding_meet_link ?? null,
+      input.candidate_dob ?? null,
       input.sent_by_name,
       createdAt,
     ]

@@ -52,6 +52,7 @@ interface ResumeItem {
 interface Applicant {
   recordId: string
   candidateName: string
+  dob?: string | null
   email: string
   phone: string
   passportPhotoUrl?: string | null
@@ -415,6 +416,7 @@ export default function AdminApplicantsPage() {
             candidate_name: assignModalApplicant.candidateName || "",
             candidate_email: assignModalApplicant.email.trim().toLowerCase(),
             candidate_phone: assignModalApplicant.phone || "",
+            candidate_dob: assignModalApplicant.dob || undefined,
             career_role_id: selectedRoleId,
             joined_date: overrideJoinedDate,
             last_working_date: overrideLastWorkingDate.trim(),

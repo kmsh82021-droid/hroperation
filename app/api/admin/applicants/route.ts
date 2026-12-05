@@ -127,6 +127,8 @@ export async function GET() {
       .map(rec => {
         const f = rec.fields || {}
         const candidateName = readTextField(f['Candidate Name'])
+        const dobMatch = /\[DOB:\s*(\d{4}-\d{2}-\d{2})\]/i.exec(candidateName)
+        const dob = readTextField(f['Date of Birth']) || dobMatch?.[1] || null
         const email = readTextField(f['Email'])
         const phone = readTextField(f['Phone Number'])
         const sb2Resumes = email ? sb2ResumesByEmail.get(normalizeEmailKey(email)) ?? [] : []
@@ -146,6 +148,7 @@ export async function GET() {
         return {
           recordId: rec.record_id,
           candidateName,
+          dob,
           email,
           phone,
           passportPhotoUrl,
