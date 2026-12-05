@@ -11,7 +11,7 @@ import { toast } from "sonner"
 import Link from "next/link"
 import { createClient } from "@/lib/supabase/client"
 import { toggleWfh, submitEarlyLeave, logRunningLate, checkWfhClockInBlock } from "@/lib/actions/attendance"
-import { captureFaceFromVideo, loadFaceApiModels } from "@/lib/face-id"
+import { captureFaceFromCanvas, captureStillFrameCanvas, loadFaceApiModels } from "@/lib/face-id"
 import { GeofenceMap } from "@/components/shared/geofence-map"
 
 type AttendanceRecord = {
@@ -60,6 +60,7 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
     const [verifyLoc, setVerifyLoc] = useState<{ lat: number; lng: number; accuracy: number } | null>(null)
     const [verifyLocError, setVerifyLocError] = useState<string | null>(null)
     const [verifyCamError, setVerifyCamError] = useState<string | null>(null)
+    const [capturedPhotoUrl, setCapturedPhotoUrl] = useState<string | null>(null)
     const [verifying, setVerifying] = useState(false)
     const [verifyError, setVerifyError] = useState<string | null>(null)
 
@@ -69,6 +70,28 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
         if (verifyStreamRef.current) {
             verifyStreamRef.current.getTracks().forEach(t => t.stop())
             verifyStreamRef.current = null
+        }
+        if (verifyVideoRef.current) {
+            verifyVideoRef.current.srcObject = null
+        }
+    }
+
+    const startVerifyCamera = async () => {
+        setVerifyCamError(null)
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+                audio: false,
+            })
+            verifyStreamRef.current = stream
+            setTimeout(() => {
+                if (verifyVideoRef.current) {
+                    verifyVideoRef.current.srcObject = stream
+                    verifyVideoRef.current.play().catch(() => {})
+                }
+            }, 60)
+        } catch {
+            setVerifyCamError("Camera permission denied. Allow Camera access to verify Face ID.")
         }
     }
 
@@ -87,6 +110,7 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
 
     const closeVerifyModal = () => {
         stopVerifyCamera()
+        setCapturedPhotoUrl(null)
         setShowVerifyModal(false)
         setVerifyError(null)
     }
@@ -100,6 +124,7 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
             setVerifyLoc(null)
             setVerifyLocError(null)
             setVerifyCamError(null)
+            setCapturedPhotoUrl(null)
             setShowVerifyModal(true)
 
             // 1. Pre-warm Face ID AI models & fetch registered work zone for circular map preview
@@ -129,22 +154,14 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
             }
 
             // 3. Start front-facing webcam
-            try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
-                    audio: false,
-                })
-                verifyStreamRef.current = stream
-                setTimeout(() => {
-                    if (verifyVideoRef.current) {
-                        verifyVideoRef.current.srcObject = stream
-                        verifyVideoRef.current.play().catch(() => {})
-                    }
-                }, 60)
-            } catch {
-                setVerifyCamError("Camera permission denied. Allow Camera access to verify Face ID.")
-            }
+            await startVerifyCamera()
         })
+    }
+
+    const handleRetakePhoto = async () => {
+        setCapturedPhotoUrl(null)
+        setVerifyError(null)
+        await startVerifyCamera()
     }
 
     const handleVerifyAndClockIn = async () => {
@@ -157,10 +174,20 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
             return
         }
 
+        // Capture still frame immediately, display it, and stop the live camera right away.
+        // No clock-in photo is ever uploaded or saved.
+        const stillFrame = captureStillFrameCanvas(verifyVideoRef.current)
+        if (!stillFrame) {
+            setVerifyError("Camera is still initializing. Please wait a second and try again.")
+            return
+        }
+
+        setCapturedPhotoUrl(stillFrame.previewUrl)
+        stopVerifyCamera()
         setVerifying(true)
         setVerifyError(null)
         try {
-            const faceRes = await captureFaceFromVideo(verifyVideoRef.current)
+            const faceRes = await captureFaceFromCanvas(stillFrame.canvas)
             if (!faceRes.ok) {
                 setVerifyError(faceRes.error)
                 return
@@ -667,10 +694,21 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
                             </div>
                         )}
 
-                        {/* Live Camera Feed */}
+                        {/* Live Camera Feed OR Captured Still Snapshot */}
                         {verifyCamError ? (
                             <div className="rounded-xl border border-red-500/35 bg-red-500/10 p-4 text-xs text-red-400">
                                 {verifyCamError}
+                            </div>
+                        ) : capturedPhotoUrl ? (
+                            <div className="relative overflow-hidden rounded-2xl border-2 border-emerald-500/50 bg-black aspect-video">
+                                <img
+                                    src={capturedPhotoUrl}
+                                    alt="Captured verification snapshot"
+                                    className="h-full w-full object-cover"
+                                />
+                                <span className="absolute top-2.5 left-2.5 rounded-full bg-black/75 border border-emerald-500/40 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                    Captured Still Photo · Camera Stopped
+                                </span>
                             </div>
                         ) : (
                             <div className="relative overflow-hidden rounded-2xl border-2 border-orange-500/40 bg-black aspect-video">
@@ -695,15 +733,27 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
                             <Button type="button" variant="outline" onClick={closeVerifyModal} disabled={verifying}>
                                 Cancel
                             </Button>
-                            <Button
-                                type="button"
-                                onClick={handleVerifyAndClockIn}
-                                disabled={verifying || !verifyLoc || Boolean(verifyCamError)}
-                                className="bg-gradient-to-r from-red-600 to-orange-500 text-white hover:opacity-95 gap-1.5"
-                            >
-                                <Camera className="h-4 w-4" />
-                                {verifying ? "Verifying Face & GPS..." : "Verify Face & Clock In"}
-                            </Button>
+                            {capturedPhotoUrl ? (
+                                <Button
+                                    type="button"
+                                    onClick={handleRetakePhoto}
+                                    disabled={verifying}
+                                    className="bg-gradient-to-r from-red-600 to-orange-500 text-white hover:opacity-95 gap-1.5"
+                                >
+                                    <Camera className="h-4 w-4" />
+                                    {verifying ? "Verifying Face & GPS..." : "Retake Photo"}
+                                </Button>
+                            ) : (
+                                <Button
+                                    type="button"
+                                    onClick={handleVerifyAndClockIn}
+                                    disabled={verifying || !verifyLoc || Boolean(verifyCamError)}
+                                    className="bg-gradient-to-r from-red-600 to-orange-500 text-white hover:opacity-95 gap-1.5"
+                                >
+                                    <Camera className="h-4 w-4" />
+                                    {verifying ? "Verifying Face & GPS..." : "Verify Face & Clock In"}
+                                </Button>
+                            )}
                         </div>
                     </div>
                 </div>
