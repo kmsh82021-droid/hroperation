@@ -318,6 +318,16 @@ export async function GET(request: NextRequest) {
     }
 
     const deptNodeMap = new Map<string, OrgDepartmentNode>()
+    const deptNodeByName = new Map<string, OrgDepartmentNode>()
+    const assignedKeys = new Set<string>()
+
+    // Map portal department name -> portal dept ID (for D1 deptHeadMap lookup)
+    const portalDeptByName = new Map<string, { id: string; name: string; description: string | null }>()
+    for (const d of (deptsRes.data ?? []) as any[]) {
+      const lower = String(d.name || '').trim().toLowerCase()
+      if (lower) portalDeptByName.set(lower, { id: d.id, name: d.name, description: d.description || null })
+    }
+
     for (const d of larkResult.departments) {
       const openIds = larkResult.usersByDept.get(d.open_department_id) ?? []
       let head: OrgPerson | null = null
@@ -335,17 +345,62 @@ export async function GET(request: NextRequest) {
         }
         if (d.leader_user_id === oid) head = copy
         else members.push(copy)
+        if (key) assignedKeys.add(key)
       }
 
-      deptNodeMap.set(d.open_department_id, {
+      const portalDept = portalDeptByName.get(d.name.trim().toLowerCase())
+      const node: OrgDepartmentNode = {
         id: d.open_department_id,
         name: d.name,
-        description: null,
+        description: portalDept?.description || null,
         parentId: d.parent_department_id && d.parent_department_id !== '0' ? d.parent_department_id : null,
         head,
         members,
         subDepartments: [],
-      })
+      }
+      deptNodeMap.set(d.open_department_id, node)
+      deptNodeByName.set(d.name.trim().toLowerCase(), node)
+    }
+
+    // Include any Portal-only departments not present in Lark
+    for (const [lowerName, pd] of portalDeptByName.entries()) {
+      if (!deptNodeByName.has(lowerName)) {
+        const node: OrgDepartmentNode = {
+          id: pd.id,
+          name: pd.name,
+          description: pd.description,
+          parentId: null,
+          head: null,
+          members: [],
+          subDepartments: [],
+        }
+        deptNodeMap.set(pd.id, node)
+        deptNodeByName.set(lowerName, node)
+      }
+    }
+
+    // Apply Portal DB department assignments & D1 department heads for users not yet placed via Lark
+    for (const [key, p] of mergedByKey.entries()) {
+      if (!passesStatusFilter(p) || p.isLeadership || assignedKeys.has(key)) continue
+      const portalDeptLower = (p.departmentName || '').trim().toLowerCase()
+      const targetNode = portalDeptLower ? deptNodeByName.get(portalDeptLower) : undefined
+      if (!targetNode) continue
+
+      const portalDeptId = portalDeptByName.get(portalDeptLower)?.id
+      const configuredHeadId = portalDeptId ? deptHeadMap.get(portalDeptId) : null
+      const isHead = Boolean(configuredHeadId && p.portalUserId === configuredHeadId) || p.isDepartmentHead
+      const copy: OrgPerson = {
+        ...p,
+        departmentId: targetNode.id,
+        departmentName: targetNode.name,
+        isDepartmentHead: isHead,
+      }
+      if (isHead && !targetNode.head) {
+        targetNode.head = copy
+      } else if (!targetNode.members.some(m => m.id === copy.id) && targetNode.head?.id !== copy.id) {
+        targetNode.members.push(copy)
+      }
+      assignedKeys.add(key)
     }
 
     const topDepartments: OrgDepartmentNode[] = []
@@ -355,12 +410,6 @@ export async function GET(request: NextRequest) {
       } else {
         topDepartments.push(node)
       }
-    }
-
-    const assignedKeys = new Set<string>()
-    for (const d of deptNodeMap.values()) {
-      if (d.head) assignedKeys.add(d.head.portalUserId ?? `lark:${d.head.larkOpenId}`)
-      for (const m of d.members) assignedKeys.add(m.portalUserId ?? `lark:${m.larkOpenId}`)
     }
 
     const leaders: OrgPerson[] = []
