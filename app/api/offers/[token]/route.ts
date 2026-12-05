@@ -3,7 +3,7 @@ import { getOfferByToken, recordOfferDecisionInD1 } from '@/lib/offers-d1'
 import { buildOfferRef, generateOfferLetterPdf, getOfferExpiryIso } from '@/lib/offer-letter-pdf'
 import { getLarkTenantAccessToken } from '@/lib/lark'
 import { sendEmail } from '@/lib/email'
-import { escapeHtml } from '@/lib/security-utils'
+import { escapeHtml, sanitizeHttpUrl } from '@/lib/security-utils'
 
 export const dynamic = 'force-dynamic'
 
@@ -152,6 +152,26 @@ export async function POST(
   const safeIp = escapeHtml(ip || 'Recorded')
   const safeRecordId = escapeHtml(existing.id)
   const safeTimestamp = escapeHtml(updated?.accepted_at || new Date().toISOString())
+  const formatDateDisplay = (raw: string | null | undefined) => {
+    const trimmed = (raw || '').trim()
+    if (!trimmed) return ''
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const dt = new Date(`${trimmed}T00:00:00Z`)
+      if (!Number.isNaN(dt.getTime())) {
+        return `${dt.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })} (${trimmed})`
+      }
+    }
+    return trimmed
+  }
+  const safeJoinedDate = escapeHtml(formatDateDisplay(existing.joined_date) || 'As scheduled')
+  const safeOnboardingDate = existing.onboarding_date
+    ? escapeHtml(formatDateDisplay(existing.onboarding_date))
+    : ''
+  const safeOnboardingTime = existing.onboarding_time ? escapeHtml(existing.onboarding_time) : ''
+  const sanitizedMeetUrl = existing.onboarding_meet_link
+    ? sanitizeHttpUrl(existing.onboarding_meet_link)
+    : null
+  const safeOnboardingMeetUrl = sanitizedMeetUrl ? escapeHtml(sanitizedMeetUrl) : ''
 
   await sendEmail({
     to: [existing.candidate_email, founderEmail],
@@ -169,6 +189,10 @@ export async function POST(
         </p>
         <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;padding:12px;font-size:12px;line-height:1.75;">
           <div><strong>Offer Reference:</strong> ${safeOfferRef}</div>
+          <div><strong>Joining Date:</strong> ${safeJoinedDate}</div>
+          ${safeOnboardingDate ? `<div><strong>Onboarding Date:</strong> ${safeOnboardingDate}</div>` : ''}
+          ${safeOnboardingTime ? `<div><strong>Onboarding Meeting Timings:</strong> ${safeOnboardingTime}</div>` : ''}
+          ${safeOnboardingMeetUrl ? `<div><strong>Onboarding Meet Link:</strong> <a href="${safeOnboardingMeetUrl}" style="color:#ea580c;font-weight:bold;">${safeOnboardingMeetUrl}</a></div>` : ''}
           <div><strong>Digital Signature:</strong> ${safeSignedName}</div>
           <div><strong>Timestamp (UTC):</strong> ${safeTimestamp}</div>
           <div><strong>IP Address:</strong> ${safeIp}</div>
@@ -177,7 +201,24 @@ export async function POST(
         </div>
         ${
           body.decision === 'accepted'
-            ? `<div style="margin-top:14px;padding:12px 14px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;font-size:12.5px;line-height:1.65;color:#0c4a6e;">
+            ? `<div style="margin-top:14px;padding:14px 16px;background:#fff7ed;border:1px solid #fdba74;border-radius:10px;font-size:13px;line-height:1.7;color:#7c2d12;">
+                <div style="font-size:11px;font-weight:bold;letter-spacing:0.8px;color:#ea580c;text-transform:uppercase;margin-bottom:6px;">
+                  Joining &amp; Onboarding Session Schedule
+                </div>
+                <div><strong>Joining Date:</strong> ${safeJoinedDate}</div>
+                ${safeOnboardingDate ? `<div><strong>Onboarding Date:</strong> ${safeOnboardingDate}</div>` : ''}
+                ${safeOnboardingTime ? `<div><strong>Onboarding Meeting Timings:</strong> ${safeOnboardingTime}</div>` : ''}
+                ${
+                  safeOnboardingMeetUrl
+                    ? `<div style="margin-top:8px;">
+                        Please join your onboarding session on <strong>${safeOnboardingDate || 'your scheduled onboarding date'}</strong>${safeOnboardingTime ? ` at <strong>${safeOnboardingTime}</strong>` : ''} using the meeting link below:<br />
+                        <a href="${safeOnboardingMeetUrl}" style="display:inline-block;margin-top:8px;padding:9px 16px;background:#ea580c;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;font-size:12.5px;">Join Onboarding Meeting &rarr;</a>
+                        <div style="margin-top:6px;font-size:11.5px;word-break:break-all;color:#9a3412;">Direct Meet Link: <a href="${safeOnboardingMeetUrl}" style="color:#c2410c;">${safeOnboardingMeetUrl}</a></div>
+                      </div>`
+                    : ''
+                }
+              </div>
+              <div style="margin-top:14px;padding:12px 14px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;font-size:12.5px;line-height:1.65;color:#0c4a6e;">
                 <strong>What happens next:</strong> We will deliver you your official email ID and password. Using them, first log in at
                 <a href="https://www.larksuite.com/" style="color:#0369a1;">www.larksuite.com</a> in your browser, then open
                 <a href="https://zivicnexus.com/company" style="color:#0369a1;">zivicnexus.com/company</a> and sign in using Lark.

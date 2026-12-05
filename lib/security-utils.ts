@@ -84,3 +84,21 @@ export function escapeHtml(value: string | number | null | undefined): string {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
 }
+
+/**
+ * Validates that a meeting / external URL uses http:// or https:// only.
+ * Rejects javascript:, data:, or malformed strings.
+ */
+export function sanitizeHttpUrl(raw: string | null | undefined): string | null {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString()
+    }
+    return null
+  } catch {
+    return null
+  }
+}

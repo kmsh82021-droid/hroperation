@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
+import { listRoleSchedulesFromD1 } from '@/lib/offers-d1'
 import { parseSalaryFromText, getIstDateString } from '@/lib/payroll'
 import { syncJobAssignmentToSupabase1 } from '@/lib/sync-job-assignment'
 import {
@@ -53,10 +54,11 @@ export async function GET() {
     return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
   }
 
-  const [rolesRes, assignmentsRes, staffAccess] = await Promise.all([
+  const [rolesRes, assignmentsRes, staffAccess, scheduleMap] = await Promise.all([
     sb2.from('career_roles').select('*').order('created_at', { ascending: true }),
     sb2.from('employee_job_assignments').select('*').order('updated_at', { ascending: false }),
     listAllStaffAccessMap(),
+    listRoleSchedulesFromD1().catch(() => new Map()),
   ])
 
   if (assignmentsRes.error && isMissingTableError(assignmentsRes.error)) {
@@ -106,37 +108,44 @@ export async function GET() {
 
   return NextResponse.json({
     assignments: maskedAssignments,
-    roles: (rolesRes.data || []).map((r: any) => ({
-      id: r.id,
-      title: r.title,
-      track: r.track,
-      department: r.department,
-      location: r.location,
-      duration: r.duration,
-      compensation: canSeeRoleComp ? r.compensation || '' : 'Restricted',
-      monthly_salary: canSeeRoleComp
-        ? Number(r.monthly_salary) || parseSalaryFromText(r.compensation)
-        : null,
-      daily_target_hours: Number(r.daily_target_hours) || 9,
-      working_days_per_month: Number(r.working_days_per_month) || 26,
-      work_timings: r.work_timings || '',
-      notice_period_days:
-        r.notice_period_days != null
-          ? Number(r.notice_period_days)
-          : r.track === 'Full-Time'
-          ? 30
-          : 15,
-      casual_leaves: Number(r.casual_leaves) || 0,
-      holiday_leaves: Number(r.holiday_leaves) || 0,
-      medical_leaves: Number(r.medical_leaves) || 0,
-      leaves_per_week: r.leaves_per_week ?? null,
-      leaves_per_month: r.leaves_per_month ?? null,
-      leaves_per_year: r.leaves_per_year ?? null,
-      leaves_total: r.leaves_total ?? null,
-      leave_clauses: r.leave_clauses || '',
-      terms_conditions: r.terms_conditions || '',
-      status: r.status,
-    })),
+    roles: (rolesRes.data || []).map((r: any) => {
+      const sched = scheduleMap.get(r.id)
+      return {
+        id: r.id,
+        title: r.title,
+        track: r.track,
+        department: r.department,
+        location: r.location,
+        duration: r.duration,
+        compensation: canSeeRoleComp ? r.compensation || '' : 'Restricted',
+        monthly_salary: canSeeRoleComp
+          ? Number(r.monthly_salary) || parseSalaryFromText(r.compensation)
+          : null,
+        daily_target_hours: Number(r.daily_target_hours) || 9,
+        working_days_per_month: Number(r.working_days_per_month) || 26,
+        work_timings: r.work_timings || '',
+        notice_period_days:
+          r.notice_period_days != null
+            ? Number(r.notice_period_days)
+            : r.track === 'Full-Time'
+            ? 30
+            : 15,
+        casual_leaves: Number(r.casual_leaves) || 0,
+        holiday_leaves: Number(r.holiday_leaves) || 0,
+        medical_leaves: Number(r.medical_leaves) || 0,
+        leaves_per_week: r.leaves_per_week ?? null,
+        leaves_per_month: r.leaves_per_month ?? null,
+        leaves_per_year: r.leaves_per_year ?? null,
+        leaves_total: r.leaves_total ?? null,
+        leave_clauses: r.leave_clauses || '',
+        terms_conditions: r.terms_conditions || '',
+        default_joining_date: sched?.default_joining_date || '',
+        onboarding_date: sched?.onboarding_date || '',
+        onboarding_time: sched?.onboarding_time || '',
+        onboarding_meet_link: sched?.onboarding_meet_link || '',
+        status: r.status,
+      }
+    }),
   })
 }
 

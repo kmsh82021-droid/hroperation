@@ -2,11 +2,11 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getLarkTenantAccessToken } from '@/lib/lark'
 import { sendEmail } from '@/lib/email'
-import { createOfferInD1, listOffersFromD1 } from '@/lib/offers-d1'
+import { createOfferInD1, getRoleScheduleFromD1, listOffersFromD1 } from '@/lib/offers-d1'
 import { buildOfferRef, generateOfferLetterPdf, getOfferExpiryIso } from '@/lib/offer-letter-pdf'
 import { getIstDateString } from '@/lib/payroll'
 import { getServerAccessContext } from '@/lib/rbac-server'
-import { escapeHtml } from '@/lib/security-utils'
+import { escapeHtml, sanitizeHttpUrl } from '@/lib/security-utils'
 import {
   canManageOfficialAccounts,
   canOverrideOfferSalary,
@@ -79,6 +79,9 @@ export async function POST(request: NextRequest) {
     candidate_phone?: string
     career_role_id?: string
     joined_date?: string
+    onboarding_date?: string
+    onboarding_time?: string
+    onboarding_meet_link?: string
     monthly_salary?: number | null
     daily_target_hours?: number | null
     working_days_per_month?: number | null
@@ -104,10 +107,49 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Selected job role not found.' }, { status: 404 })
   }
 
-  const joinedDate =
-    body.joined_date && /^\d{4}-\d{2}-\d{2}$/.test(body.joined_date)
-      ? body.joined_date
-      : getIstDateString()
+  const roleSchedule = await getRoleScheduleFromD1(role.id)
+
+  const rawJoinedDate =
+    body.joined_date !== undefined
+      ? (body.joined_date || '').trim()
+      : (roleSchedule?.default_joining_date || '').trim()
+  if (rawJoinedDate && !/^\d{4}-\d{2}-\d{2}$/.test(rawJoinedDate)) {
+    return NextResponse.json({ error: 'Joining date must be YYYY-MM-DD.' }, { status: 400 })
+  }
+  const joinedDate = rawJoinedDate || getIstDateString()
+
+  const rawOnboardingDate =
+    body.onboarding_date !== undefined
+      ? (body.onboarding_date || '').trim()
+      : (roleSchedule?.onboarding_date || '').trim()
+  if (rawOnboardingDate && !/^\d{4}-\d{2}-\d{2}$/.test(rawOnboardingDate)) {
+    return NextResponse.json({ error: 'Onboarding date must be YYYY-MM-DD.' }, { status: 400 })
+  }
+  const finalOnboardingDate = rawOnboardingDate || null
+
+  const finalOnboardingTime =
+    (
+      body.onboarding_time !== undefined
+        ? body.onboarding_time || ''
+        : roleSchedule?.onboarding_time || ''
+    ).trim() || null
+
+  const rawMeetLink = (
+    body.onboarding_meet_link !== undefined
+      ? body.onboarding_meet_link || ''
+      : roleSchedule?.onboarding_meet_link || ''
+  ).trim()
+  let finalMeetLink: string | null = null
+  if (rawMeetLink) {
+    const sanitized = sanitizeHttpUrl(rawMeetLink)
+    if (!sanitized) {
+      return NextResponse.json(
+        { error: 'Onboarding meet link must be a valid http:// or https:// URL.' },
+        { status: 400 }
+      )
+    }
+    finalMeetLink = sanitized
+  }
 
   // SECURITY INVARIANT: Ignore body.monthly_salary override unless caller is Founder or has `override_offer_salary`
   const allowSalaryOverride = canOverrideOfferSalary(caller.access)
@@ -165,6 +207,9 @@ export async function POST(request: NextRequest) {
     leave_clauses: role.leave_clauses || '',
     terms_conditions: role.terms_conditions || '',
     joined_date: joinedDate,
+    onboarding_date: finalOnboardingDate,
+    onboarding_time: finalOnboardingTime,
+    onboarding_meet_link: finalMeetLink,
     sent_by_name: caller.displayName,
     valid_days: validDays,
   })
@@ -219,6 +264,12 @@ export async function POST(request: NextRequest) {
   const safeWorkTimings = escapeHtml(offer.work_timings)
   const safeLocation = escapeHtml(offer.location)
   const safeJoinedDate = escapeHtml(offer.joined_date)
+  const safeOnboardingDate = offer.onboarding_date ? escapeHtml(offer.onboarding_date) : ''
+  const safeOnboardingTime = offer.onboarding_time ? escapeHtml(offer.onboarding_time) : ''
+  const sanitizedMeetUrl = offer.onboarding_meet_link
+    ? sanitizeHttpUrl(offer.onboarding_meet_link)
+    : null
+  const safeMeetUrl = sanitizedMeetUrl ? escapeHtml(sanitizedMeetUrl) : ''
   const safeAcceptUrl = escapeHtml(acceptUrl)
   const safeMailtoUrl = escapeHtml(mandatoryMailtoUrl)
 
@@ -255,6 +306,9 @@ export async function POST(request: NextRequest) {
           <div><strong>Leave Allowance:</strong> ${totalLeaves} Total (${offer.casual_leaves} Casual · ${offer.holiday_leaves} Holiday · ${offer.medical_leaves} Medical)</div>
           <div><strong>Mandatory Notice Period:</strong> ${offer.notice_period_days} Days</div>
           <div><strong>Tentative Joining Date:</strong> ${safeJoinedDate}</div>
+          ${safeOnboardingDate ? `<div><strong>Onboarding Date:</strong> ${safeOnboardingDate}</div>` : ''}
+          ${safeOnboardingTime ? `<div><strong>Onboarding Meeting Timings:</strong> ${safeOnboardingTime}</div>` : ''}
+          ${safeMeetUrl ? `<div><strong>Onboarding Meet Link:</strong> <a href="${safeMeetUrl}" style="color:#ea580c;font-weight:bold;">${safeMeetUrl}</a></div>` : ''}
         </div>
 
         <div style="background:#f8fafc;border:2px solid #0f172a;border-radius:12px;padding:15px 16px;margin:16px 0;font-size:13px;line-height:1.65;color:#0f172a;">

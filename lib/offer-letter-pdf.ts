@@ -11,6 +11,17 @@ import path from 'node:path'
 import PDFDocument from 'pdfkit'
 import type { OfferAcceptanceRecord } from '@/lib/offers-d1'
 
+function sanitizePdfMeetUrl(raw: string | null | undefined): string | null {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null
+  } catch {
+    return null
+  }
+}
+
 // ── Brand Palette ────────────────────────────────────────────
 const NAVY = '#0F172A'
 const DARK_BG = '#0B1120'
@@ -234,6 +245,9 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
   const expiryIso = getOfferExpiryIso(offer)
   const expiryDateLong = formatDateLong(expiryIso)
   const joiningDateLong = formatDateLong(offer.joined_date)
+  const onboardingDateLong = offer.onboarding_date ? formatDateLong(offer.onboarding_date) : ''
+  const onboardingTime = sanitizePdfText(offer.onboarding_time || '')
+  const onboardingMeetLink = sanitizePdfText(sanitizePdfMeetUrl(offer.onboarding_meet_link) || '')
   const issuedMs = new Date(offer.created_at || Date.now()).getTime()
   const expiryMs = new Date(expiryIso).getTime()
   const validDays =
@@ -607,7 +621,13 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
       {
         num: '3',
         title: 'Orientation, Workspace Setup & Role Kickoff',
-        desc: `On your joining date (${joiningDateLong}), you will meet your Reporting Manager, receive your project briefs and AI toolchain access, and begin contributing directly to live Zivic Nexus initiatives.`,
+        desc: `On your joining date (${joiningDateLong}), you will meet your Reporting Manager, receive your project briefs and AI toolchain access, and begin contributing directly to live Zivic Nexus initiatives.${
+          onboardingDateLong || onboardingTime || onboardingMeetLink
+            ? ` Onboarding Session: ${onboardingDateLong || joiningDateLong}${
+                onboardingTime ? ` at ${onboardingTime}` : ''
+              }${onboardingMeetLink ? ` | Meet Link: ${onboardingMeetLink}` : ''}.`
+            : ''
+        }`,
       },
     ]
 

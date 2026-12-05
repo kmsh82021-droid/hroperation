@@ -2,6 +2,13 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getServerAccessContext } from '@/lib/rbac-server'
 import {
+  deleteRoleScheduleInD1,
+  getRoleScheduleFromD1,
+  listRoleSchedulesFromD1,
+  upsertRoleScheduleInD1,
+} from '@/lib/offers-d1'
+import { sanitizeHttpUrl } from '@/lib/security-utils'
+import {
   canManageCareerRoles,
   canReadCareerRoles,
   hasPermission,
@@ -26,10 +33,10 @@ export async function GET() {
     return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
   }
 
-  const { data, error } = await sb2
-    .from('career_roles')
-    .select('*')
-    .order('created_at', { ascending: true })
+  const [{ data, error }, scheduleMap] = await Promise.all([
+    sb2.from('career_roles').select('*').order('created_at', { ascending: true }),
+    listRoleSchedulesFromD1().catch(() => new Map()),
+  ])
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })
@@ -40,31 +47,38 @@ export async function GET() {
     caller.access.accessLevel === 'hr_executive' &&
     !hasPermission(caller.access, 'view_compensation')
 
-  const roles = (data || []).map((r: any) => ({
-    recordId: r.id,
-    title: r.title,
-    track: r.track === 'Full-Time' ? 'Full-Time' : 'Internship',
-    department: r.department || 'Operations',
-    location: r.location || 'Lucknow',
-    duration: r.duration || (r.track === 'Full-Time' ? 'Full-Time' : '3 – 6 Months'),
-    compensation: maskSalary ? 'Restricted' : r.compensation || '',
-    monthly_salary: maskSalary ? null : Number(r.monthly_salary) || 0,
-    daily_target_hours: Number(r.daily_target_hours) || 9,
-    working_days_per_month: Number(r.working_days_per_month) || 26,
-    notice_period_days: r.notice_period_days != null ? Number(r.notice_period_days) : 15,
-    work_timings: r.work_timings || '',
-    highlights: r.highlights || '',
-    terms_conditions: r.terms_conditions || '',
-    leaves_per_week: r.leaves_per_week ?? null,
-    leaves_per_month: r.leaves_per_month ?? null,
-    leaves_per_year: r.leaves_per_year ?? null,
-    leaves_total: r.leaves_total ?? null,
-    casual_leaves: r.casual_leaves != null ? Number(r.casual_leaves) : 6,
-    holiday_leaves: r.holiday_leaves != null ? Number(r.holiday_leaves) : 10,
-    medical_leaves: r.medical_leaves != null ? Number(r.medical_leaves) : 6,
-    leave_clauses: r.leave_clauses || '',
-    status: r.status === 'Not recruiting' ? 'Not recruiting' : 'Recruiting',
-  }))
+  const roles = (data || []).map((r: any) => {
+    const sched = scheduleMap.get(r.id)
+    return {
+      recordId: r.id,
+      title: r.title,
+      track: r.track === 'Full-Time' ? 'Full-Time' : 'Internship',
+      department: r.department || 'Operations',
+      location: r.location || 'Lucknow',
+      duration: r.duration || (r.track === 'Full-Time' ? 'Full-Time' : '3 – 6 Months'),
+      compensation: maskSalary ? 'Restricted' : r.compensation || '',
+      monthly_salary: maskSalary ? null : Number(r.monthly_salary) || 0,
+      daily_target_hours: Number(r.daily_target_hours) || 9,
+      working_days_per_month: Number(r.working_days_per_month) || 26,
+      notice_period_days: r.notice_period_days != null ? Number(r.notice_period_days) : 15,
+      work_timings: r.work_timings || '',
+      highlights: r.highlights || '',
+      terms_conditions: r.terms_conditions || '',
+      leaves_per_week: r.leaves_per_week ?? null,
+      leaves_per_month: r.leaves_per_month ?? null,
+      leaves_per_year: r.leaves_per_year ?? null,
+      leaves_total: r.leaves_total ?? null,
+      casual_leaves: r.casual_leaves != null ? Number(r.casual_leaves) : 6,
+      holiday_leaves: r.holiday_leaves != null ? Number(r.holiday_leaves) : 10,
+      medical_leaves: r.medical_leaves != null ? Number(r.medical_leaves) : 6,
+      leave_clauses: r.leave_clauses || '',
+      default_joining_date: sched?.default_joining_date || '',
+      onboarding_date: sched?.onboarding_date || '',
+      onboarding_time: sched?.onboarding_time || '',
+      onboarding_meet_link: sched?.onboarding_meet_link || '',
+      status: r.status === 'Not recruiting' ? 'Not recruiting' : 'Recruiting',
+    }
+  })
 
   return NextResponse.json({
     roles,
@@ -133,6 +147,26 @@ export async function POST(request: NextRequest) {
     .single()
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+
+  const rawMeet = String(body.onboarding_meet_link || '').trim()
+  const safeMeet = rawMeet ? sanitizeHttpUrl(rawMeet) : ''
+  if (rawMeet && !safeMeet) {
+    return NextResponse.json(
+      { error: 'Onboarding meeting link must be a valid http:// or https:// URL.' },
+      { status: 400 }
+    )
+  }
+
+  if (data?.id) {
+    await upsertRoleScheduleInD1({
+      roleId: data.id,
+      defaultJoiningDate: body.default_joining_date,
+      onboardingDate: body.onboarding_date,
+      onboardingTime: body.onboarding_time,
+      onboardingMeetLink: safeMeet,
+    }).catch(() => {})
+  }
+
   return NextResponse.json({ success: true, recordId: data?.id })
 }
 
@@ -199,6 +233,39 @@ export async function PATCH(request: NextRequest) {
 
   const { error } = await sb2.from('career_roles').update(patch).eq('id', body.recordId)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+
+  if (
+    body.default_joining_date !== undefined ||
+    body.onboarding_date !== undefined ||
+    body.onboarding_time !== undefined ||
+    body.onboarding_meet_link !== undefined
+  ) {
+    const rawMeet = body.onboarding_meet_link !== undefined ? String(body.onboarding_meet_link || '').trim() : undefined
+    if (rawMeet) {
+      const checked = sanitizeHttpUrl(rawMeet)
+      if (!checked) {
+        return NextResponse.json(
+          { error: 'Onboarding meeting link must be a valid http:// or https:// URL.' },
+          { status: 400 }
+        )
+      }
+    }
+    const existingSched = await getRoleScheduleFromD1(body.recordId).catch(() => null)
+    await upsertRoleScheduleInD1({
+      roleId: body.recordId,
+      defaultJoiningDate:
+        body.default_joining_date !== undefined
+          ? body.default_joining_date
+          : existingSched?.default_joining_date,
+      onboardingDate:
+        body.onboarding_date !== undefined ? body.onboarding_date : existingSched?.onboarding_date,
+      onboardingTime:
+        body.onboarding_time !== undefined ? body.onboarding_time : existingSched?.onboarding_time,
+      onboardingMeetLink:
+        rawMeet !== undefined ? (rawMeet ? sanitizeHttpUrl(rawMeet) : '') : existingSched?.onboarding_meet_link,
+    }).catch(() => {})
+  }
+
   return NextResponse.json({ success: true })
 }
 
@@ -220,5 +287,6 @@ export async function DELETE(request: NextRequest) {
 
   const { error } = await sb2.from('career_roles').delete().eq('id', recordId)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  await deleteRoleScheduleInD1(recordId).catch(() => {})
   return NextResponse.json({ success: true })
 }

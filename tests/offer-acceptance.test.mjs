@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { generateOfferLetterPdf } from '../lib/offer-letter-pdf.ts'
+import { sanitizeHttpUrl } from '../lib/security-utils.ts'
 
 /**
  * Extract readable text per page from all FlateDecode content streams in a pdfkit Buffer.
@@ -246,4 +247,57 @@ test('generateOfferLetterPdf keeps Page 2 and Page 5 strictly above footer line 
     pendingPage5MaxY > 0 && pendingPage5MaxY <= 770,
     `Pending Page 5 body bottom (${pendingPage5MaxY}) must stay clear of footer at y=782`
   )
+})
+
+test('sanitizeHttpUrl accepts only http(s) URLs and rejects unsafe schemes', () => {
+  assert.equal(sanitizeHttpUrl('https://meet.google.com/abc-defg-hij'), 'https://meet.google.com/abc-defg-hij')
+  assert.equal(sanitizeHttpUrl('  http://vc.larksuite.com/j/12345  '), 'http://vc.larksuite.com/j/12345')
+  assert.equal(sanitizeHttpUrl('javascript:alert(1)'), null)
+  assert.equal(sanitizeHttpUrl('data:text/html,<script>alert(1)</script>'), null)
+  assert.equal(sanitizeHttpUrl('not-a-valid-url'), null)
+  assert.equal(sanitizeHttpUrl(''), null)
+  assert.equal(sanitizeHttpUrl(null), null)
+})
+
+test('onboarding date, timings, and meet link are included in offer acceptance email, PDF, and portal UI', async () => {
+  const pdfWithOnboarding = await generateOfferLetterPdf(
+    makeSampleOffer({
+      joined_date: '2026-12-10',
+      onboarding_date: '2026-12-08',
+      onboarding_time: '11:00 AM - 12:00 PM IST',
+      onboarding_meet_link: 'https://meet.google.com/znx-onboard-123',
+      status: 'accepted',
+      signed_name: 'Aarav Sharma',
+      accepted_at: '2026-12-05T10:30:00.000Z',
+    })
+  )
+  const { pages } = extractPdfPagesText(pdfWithOnboarding)
+  const page2Text = pages[1] || ''
+  assert.ok(page2Text.includes('8 December 2026'), 'Page 2 PDF must include Onboarding Date')
+  assert.ok(page2Text.includes('11:00 AM - 12:00 PM IST'), 'Page 2 PDF must include Onboarding Timings')
+  assert.ok(
+    page2Text.includes('https://meet.google.com/znx-onboard-123'),
+    'Page 2 PDF must include Onboarding Meet Link'
+  )
+  const page2MaxY = getPageBodyMaxY(pdfWithOnboarding, 2)
+  assert.ok(page2MaxY > 0 && page2MaxY <= 770, `Page 2 with onboarding info (${page2MaxY}) must stay clear of footer`)
+
+  const root = path.resolve(import.meta.dirname, '..')
+  const acceptRoute = fs.readFileSync(path.join(root, 'app/api/offers/[token]/route.ts'), 'utf8')
+  const adminOfferRoute = fs.readFileSync(path.join(root, 'app/api/admin/offers/route.ts'), 'utf8')
+  const rolesRoute = fs.readFileSync(path.join(root, 'app/api/admin/roles/route.ts'), 'utf8')
+  const offerPage = fs.readFileSync(path.join(root, 'app/offer/[token]/page.tsx'), 'utf8')
+
+  for (const [name, src] of [
+    ['app/api/offers/[token]/route.ts', acceptRoute],
+    ['app/api/admin/offers/route.ts', adminOfferRoute],
+  ]) {
+    assert.ok(src.includes('Joining Date:'), `${name} email must display Joining Date`)
+    assert.ok(src.includes('Onboarding Date:'), `${name} email must display Onboarding Date`)
+    assert.ok(src.includes('Onboarding Meeting Timings:'), `${name} email must display Onboarding Meeting Timings`)
+    assert.ok(src.includes('Onboarding Meet Link:'), `${name} email must display Onboarding Meet Link`)
+    assert.ok(src.includes('sanitizeHttpUrl('), `${name} must sanitize meet link with sanitizeHttpUrl`)
+  }
+  assert.ok(rolesRoute.includes('upsertRoleScheduleInD1'), 'roles route must persist onboarding schedules in D1')
+  assert.ok(offerPage.includes('Join Onboarding Meeting'), 'public offer page must show onboarding meeting CTA')
 })

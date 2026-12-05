@@ -33,6 +33,9 @@ export interface OfferAcceptanceRecord {
   leave_clauses: string
   terms_conditions: string
   joined_date: string
+  onboarding_date?: string | null
+  onboarding_time?: string | null
+  onboarding_meet_link?: string | null
   status: 'sent' | 'accepted' | 'declined'
   signed_name: string | null
   accepted_at: string | null
@@ -132,6 +135,9 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
     `ALTER TABLE offer_acceptances ADD COLUMN official_email TEXT`,
     `ALTER TABLE offer_acceptances ADD COLUMN credentials_sent_at TEXT`,
     `ALTER TABLE offer_acceptances ADD COLUMN credentials_sent_by TEXT`,
+    `ALTER TABLE offer_acceptances ADD COLUMN onboarding_date TEXT`,
+    `ALTER TABLE offer_acceptances ADD COLUMN onboarding_time TEXT`,
+    `ALTER TABLE offer_acceptances ADD COLUMN onboarding_meet_link TEXT`,
   ]) {
     try {
       await d1Query(colSql)
@@ -139,7 +145,73 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
       // Column already exists
     }
   }
+  await d1Query(`
+    CREATE TABLE IF NOT EXISTS career_role_schedules (
+      role_id              TEXT PRIMARY KEY,
+      default_joining_date TEXT,
+      onboarding_date      TEXT,
+      onboarding_time      TEXT,
+      onboarding_meet_link TEXT,
+      updated_at           TEXT NOT NULL
+    )
+  `)
   tableReady = true
+}
+
+export interface RoleScheduleRecord {
+  role_id: string
+  default_joining_date: string
+  onboarding_date: string
+  onboarding_time: string
+  onboarding_meet_link: string
+  updated_at: string
+}
+
+export async function upsertRoleScheduleInD1(params: {
+  roleId: string
+  defaultJoiningDate?: string | null
+  onboardingDate?: string | null
+  onboardingTime?: string | null
+  onboardingMeetLink?: string | null
+}): Promise<void> {
+  await ensureOfferAcceptancesTable()
+  await d1Query(
+    `INSERT OR REPLACE INTO career_role_schedules
+      (role_id, default_joining_date, onboarding_date, onboarding_time, onboarding_meet_link, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [
+      params.roleId,
+      (params.defaultJoiningDate || '').trim(),
+      (params.onboardingDate || '').trim(),
+      (params.onboardingTime || '').trim(),
+      (params.onboardingMeetLink || '').trim(),
+      new Date().toISOString(),
+    ]
+  )
+}
+
+export async function getRoleScheduleFromD1(roleId: string): Promise<RoleScheduleRecord | null> {
+  await ensureOfferAcceptancesTable()
+  const rows = await d1Query<RoleScheduleRecord>(
+    `SELECT * FROM career_role_schedules WHERE role_id = ? LIMIT 1`,
+    [roleId]
+  )
+  return rows[0] ?? null
+}
+
+export async function listRoleSchedulesFromD1(): Promise<Map<string, RoleScheduleRecord>> {
+  await ensureOfferAcceptancesTable()
+  const rows = await d1Query<RoleScheduleRecord>(`SELECT * FROM career_role_schedules`)
+  const map = new Map<string, RoleScheduleRecord>()
+  for (const r of rows) {
+    if (r.role_id) map.set(r.role_id, r)
+  }
+  return map
+}
+
+export async function deleteRoleScheduleInD1(roleId: string): Promise<void> {
+  await ensureOfferAcceptancesTable()
+  await d1Query(`DELETE FROM career_role_schedules WHERE role_id = ?`, [roleId])
 }
 
 export async function createOfferInD1(
@@ -166,8 +238,8 @@ export async function createOfferInD1(
       career_role_id, role_title, track, department, location, duration,
       compensation_label, monthly_salary, daily_target_hours, working_days_per_month,
       work_timings, notice_period_days, casual_leaves, holiday_leaves, medical_leaves,
-      leave_clauses, terms_conditions, joined_date, status, sent_by_name, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?)`,
+      leave_clauses, terms_conditions, joined_date, onboarding_date, onboarding_time, onboarding_meet_link, status, sent_by_name, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?)`,
     [
       id,
       token,
@@ -195,6 +267,9 @@ export async function createOfferInD1(
       input.leave_clauses,
       input.terms_conditions,
       input.joined_date,
+      input.onboarding_date ?? null,
+      input.onboarding_time ?? null,
+      input.onboarding_meet_link ?? null,
       input.sent_by_name,
       createdAt,
     ]

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { useParams } from "next/navigation"
-import { CheckCircle2, XCircle, ShieldCheck, Clock, Calendar, FileText, AlertCircle, Download, Mail } from "lucide-react"
+import { CheckCircle2, XCircle, ShieldCheck, Clock, Calendar, FileText, AlertCircle, Download, Mail, Video, ExternalLink } from "lucide-react"
 
 interface OfferData {
   id: string
@@ -30,6 +30,9 @@ interface OfferData {
   leave_clauses: string
   terms_conditions: string
   joined_date: string
+  onboarding_date?: string | null
+  onboarding_time?: string | null
+  onboarding_meet_link?: string | null
   status: "sent" | "accepted" | "declined"
   signed_name: string | null
   accepted_at: string | null
@@ -146,6 +149,16 @@ export default function PublicOfferAcceptancePage() {
       : null
   const pdfInlineUrl = `/api/offers/${encodeURIComponent(token)}/pdf`
   const pdfDownloadUrl = `/api/offers/${encodeURIComponent(token)}/pdf?download=1`
+  const safeMeetLink = (() => {
+    const raw = (offer.onboarding_meet_link || "").trim()
+    if (!raw) return null
+    try {
+      const parsed = new URL(raw)
+      return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : null
+    } catch {
+      return null
+    }
+  })()
   const mandatoryDeclaration =
     "I accept this offer in my full consciousness and agree to all terms, conditions, and company compliances."
   const applicationPhone =
@@ -235,6 +248,41 @@ export default function PublicOfferAcceptancePage() {
                 Joining: {offer.joined_date} · Notice: {offer.notice_period_days} Days
               </p>
             </div>
+            {(offer.onboarding_date || offer.onboarding_time || safeMeetLink) && (
+              <div className="sm:col-span-2 rounded-xl border border-orange-500/30 bg-orange-500/5 p-3.5 space-y-1.5">
+                <p className="text-xs text-orange-400 font-bold flex items-center gap-1.5">
+                  <Video className="h-3.5 w-3.5" /> Onboarding Session Schedule
+                </p>
+                <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-zinc-200">
+                  {offer.onboarding_date && (
+                    <span>
+                      <strong className="text-zinc-400">Onboarding Date:</strong>{" "}
+                      {offer.onboarding_date}
+                    </span>
+                  )}
+                  {offer.onboarding_time && (
+                    <span>
+                      <strong className="text-zinc-400">Timings:</strong>{" "}
+                      {offer.onboarding_time}
+                    </span>
+                  )}
+                </div>
+                {safeMeetLink && (
+                  <p className="text-xs pt-0.5 break-all">
+                    <strong className="text-zinc-400">Meet Link:</strong>{" "}
+                    <a
+                      href={safeMeetLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-orange-400 hover:text-orange-300 underline font-semibold inline-flex items-center gap-1"
+                    >
+                      {safeMeetLink}
+                      <ExternalLink className="h-3 w-3 shrink-0" />
+                    </a>
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Leave Policy */}
@@ -289,6 +337,42 @@ export default function PublicOfferAcceptancePage() {
                 {offer.accepted_at ? new Date(offer.accepted_at).toLocaleString("en-IN") : "recorded"}.
                 A countersigned PDF copy has been emailed to you and archived with Zivic Nexus HR in Cloudflare D1.
               </p>
+              <div className="rounded-xl border border-orange-500/40 bg-orange-500/10 p-4 text-left text-xs text-orange-100 space-y-1.5">
+                <p className="font-bold text-orange-300 flex items-center gap-1.5">
+                  <Video className="h-3.5 w-3.5" /> Joining &amp; Onboarding Schedule
+                </p>
+                <p>
+                  <strong>Joining Date:</strong> {offer.joined_date}
+                </p>
+                {offer.onboarding_date && (
+                  <p>
+                    <strong>Onboarding Date:</strong> {offer.onboarding_date}
+                  </p>
+                )}
+                {offer.onboarding_time && (
+                  <p>
+                    <strong>Onboarding Meeting Timings:</strong> {offer.onboarding_time}
+                  </p>
+                )}
+                {safeMeetLink && (
+                  <div className="pt-1 space-y-1.5">
+                    <a
+                      href={safeMeetLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 px-3 py-1.5 text-xs font-bold text-white"
+                    >
+                      <Video className="h-3.5 w-3.5" />
+                      Join Onboarding Meeting
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                    <p className="text-[11px] text-orange-200/80 break-all">
+                      Join on {offer.onboarding_date || offer.joined_date}
+                      {offer.onboarding_time ? ` at ${offer.onboarding_time}` : ""}: {safeMeetLink}
+                    </p>
+                  </div>
+                )}
+              </div>
               <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-4 text-left text-xs text-sky-100 space-y-1.5">
                 <p className="font-bold text-sky-300">What happens next</p>
                 <p>

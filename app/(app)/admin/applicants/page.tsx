@@ -38,6 +38,8 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Calendar,
+  Video,
 } from "lucide-react"
 
 interface ResumeItem {
@@ -85,6 +87,10 @@ interface OpenRole {
   holiday_leaves?: number | null
   medical_leaves?: number | null
   leave_clauses?: string
+  default_joining_date?: string
+  onboarding_date?: string
+  onboarding_time?: string
+  onboarding_meet_link?: string
   status: "Recruiting" | "Not recruiting"
 }
 
@@ -104,11 +110,15 @@ interface AssignableRole {
   casual_leaves?: number
   holiday_leaves?: number
   medical_leaves?: number
+  leave_clauses?: string
+  default_joining_date?: string
+  onboarding_date?: string
+  onboarding_time?: string
+  onboarding_meet_link?: string
   leaves_per_week: number | null
   leaves_per_month: number | null
   leaves_per_year: number | null
   leaves_total: number | null
-  leave_clauses: string
   terms_conditions: string
 }
 
@@ -190,6 +200,10 @@ export default function AdminApplicantsPage() {
   const [newHolidayLeaves, setNewHolidayLeaves] = useState("10")
   const [newMedicalLeaves, setNewMedicalLeaves] = useState("6")
   const [newLeaveClauses, setNewLeaveClauses] = useState("")
+  const [newDefaultJoiningDate, setNewDefaultJoiningDate] = useState("")
+  const [newOnboardingDate, setNewOnboardingDate] = useState("")
+  const [newOnboardingTime, setNewOnboardingTime] = useState("")
+  const [newOnboardingMeetLink, setNewOnboardingMeetLink] = useState("")
   const [savingRole, setSavingRole] = useState(false)
 
   // Job Assignment modal state (Apply job role, salary & leave terms when hired)
@@ -205,6 +219,9 @@ export default function AdminApplicantsPage() {
   const [overrideJoinedDate, setOverrideJoinedDate] = useState(
     () => getIstDateString()
   )
+  const [overrideOnboardingDate, setOverrideOnboardingDate] = useState("")
+  const [overrideOnboardingTime, setOverrideOnboardingTime] = useState("")
+  const [overrideOnboardingMeetLink, setOverrideOnboardingMeetLink] = useState("")
   const [offerValidDays, setOfferValidDays] = useState("10")
   const [savingAssignment, setSavingAssignment] = useState(false)
 
@@ -328,8 +345,11 @@ export default function AdminApplicantsPage() {
       String(existing?.working_days_per_month ?? matchedRole?.working_days_per_month ?? 26)
     )
     setOverrideJoinedDate(
-      existing?.joined_date || getIstDateString()
+      existing?.joined_date || matchedRole?.default_joining_date || getIstDateString()
     )
+    setOverrideOnboardingDate(matchedRole?.onboarding_date || "")
+    setOverrideOnboardingTime(matchedRole?.onboarding_time || "")
+    setOverrideOnboardingMeetLink(matchedRole?.onboarding_meet_link || "")
   }
 
   function handleSelectModalRole(roleId: string) {
@@ -339,6 +359,10 @@ export default function AdminApplicantsPage() {
       setOverrideSalary(r.monthly_salary ? String(r.monthly_salary) : "")
       setOverrideHours(String(r.daily_target_hours || 9))
       setOverrideWorkDays(String(r.working_days_per_month || 26))
+      if (r.default_joining_date) setOverrideJoinedDate(r.default_joining_date)
+      setOverrideOnboardingDate(r.onboarding_date || "")
+      setOverrideOnboardingTime(r.onboarding_time || "")
+      setOverrideOnboardingMeetLink(r.onboarding_meet_link || "")
     }
   }
 
@@ -381,6 +405,9 @@ export default function AdminApplicantsPage() {
             candidate_phone: assignModalApplicant.phone || "",
             career_role_id: selectedRoleId,
             joined_date: overrideJoinedDate,
+            onboarding_date: overrideOnboardingDate.trim(),
+            onboarding_time: overrideOnboardingTime.trim(),
+            onboarding_meet_link: overrideOnboardingMeetLink.trim(),
             monthly_salary: overrideSalary === "" ? null : Number(overrideSalary),
             daily_target_hours: overrideHours === "" ? 9 : Number(overrideHours),
             working_days_per_month: overrideWorkDays === "" ? 26 : Number(overrideWorkDays),
@@ -535,6 +562,10 @@ export default function AdminApplicantsPage() {
     setNewHolidayLeaves(String(role.holiday_leaves ?? 10))
     setNewMedicalLeaves(String(role.medical_leaves ?? 6))
     setNewLeaveClauses(role.leave_clauses || "")
+    setNewDefaultJoiningDate(role.default_joining_date || "")
+    setNewOnboardingDate(role.onboarding_date || "")
+    setNewOnboardingTime(role.onboarding_time || "")
+    setNewOnboardingMeetLink(role.onboarding_meet_link || "")
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
 
@@ -557,6 +588,10 @@ export default function AdminApplicantsPage() {
     setNewHolidayLeaves("10")
     setNewMedicalLeaves("6")
     setNewLeaveClauses("")
+    setNewDefaultJoiningDate("")
+    setNewOnboardingDate("")
+    setNewOnboardingTime("")
+    setNewOnboardingMeetLink("")
   }
 
   async function handleAddRole(e: React.FormEvent) {
@@ -590,6 +625,10 @@ export default function AdminApplicantsPage() {
         medical_leaves: medicalNum,
         leaves_total: totalLeavesNum,
         leave_clauses: newLeaveClauses.trim(),
+        default_joining_date: newDefaultJoiningDate.trim(),
+        onboarding_date: newOnboardingDate.trim(),
+        onboarding_time: newOnboardingTime.trim(),
+        onboarding_meet_link: newOnboardingMeetLink.trim(),
       }
       const res = await fetch("/api/admin/roles", {
         method: editingRoleId ? "PATCH" : "POST",
@@ -1296,6 +1335,54 @@ export default function AdminApplicantsPage() {
               )}
             </div>
 
+            {/* Joining & Onboarding Session Schedule (Included in Offer & Acceptance Emails) */}
+            <div className="rounded-xl border border-orange-500/25 bg-orange-500/5 p-3.5 space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
+                <Calendar className="h-3.5 w-3.5" />
+                Joining &amp; Onboarding Session Schedule (Included in Offer &amp; Acceptance Emails)
+              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Default Joining Date
+                  <input
+                    type="date"
+                    value={newDefaultJoiningDate}
+                    onChange={(e) => setNewDefaultJoiningDate(e.target.value)}
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Onboarding Date
+                  <input
+                    type="date"
+                    value={newOnboardingDate}
+                    onChange={(e) => setNewOnboardingDate(e.target.value)}
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Onboarding Meeting Timings
+                  <input
+                    type="text"
+                    value={newOnboardingTime}
+                    onChange={(e) => setNewOnboardingTime(e.target.value)}
+                    placeholder="e.g. 11:00 AM – 12:00 PM IST"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Onboarding Meet Link
+                  <input
+                    type="url"
+                    value={newOnboardingMeetLink}
+                    onChange={(e) => setNewOnboardingMeetLink(e.target.value)}
+                    placeholder="https://meet.google.com/... or Lark link"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+            </div>
+
             <input
               type="text"
               value={newHighlights}
@@ -1471,6 +1558,20 @@ export default function AdminApplicantsPage() {
                           <strong>T&amp;C:</strong> {r.terms_conditions}
                         </p>
                       )}
+                      {(r.default_joining_date || r.onboarding_date || r.onboarding_time || r.onboarding_meet_link) && (
+                        <p className="text-[11px] text-orange-400/90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="inline-flex items-center gap-1 font-semibold">
+                            <Video className="h-3 w-3" />
+                            Schedule:
+                          </span>
+                          {r.default_joining_date && <span>Joining {r.default_joining_date}</span>}
+                          {r.onboarding_date && <span>· Onboarding {r.onboarding_date}</span>}
+                          {r.onboarding_time && <span>({r.onboarding_time})</span>}
+                          {r.onboarding_meet_link && (
+                            <span className="truncate max-w-[260px]">· {r.onboarding_meet_link}</span>
+                          )}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
@@ -1521,7 +1622,7 @@ export default function AdminApplicantsPage() {
       {/* Assign Job Role, Salary & Leave Terms Modal */}
       {assignModalApplicant && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-border bg-card shadow-xl overflow-hidden">
+          <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl border border-border bg-card shadow-xl">
             <div className="flex items-center justify-between border-b border-border px-5 py-4">
               <div>
                 <h2 className="text-base font-bold flex items-center gap-2">
@@ -1632,6 +1733,46 @@ export default function AdminApplicantsPage() {
                 )}
               </div>
 
+              {sendOfferOnSave && (
+                <div className="rounded-xl border border-orange-500/25 bg-orange-500/5 p-3 space-y-2.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
+                    <Video className="h-3.5 w-3.5" />
+                    Onboarding Session Schedule (Sent on Acceptance)
+                  </p>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                      Onboarding Date
+                      <input
+                        type="date"
+                        value={overrideOnboardingDate}
+                        onChange={(e) => setOverrideOnboardingDate(e.target.value)}
+                        className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                      />
+                    </label>
+                    <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                      Onboarding Meeting Timings
+                      <input
+                        type="text"
+                        value={overrideOnboardingTime}
+                        onChange={(e) => setOverrideOnboardingTime(e.target.value)}
+                        placeholder="e.g. 11:00 AM – 12:00 PM IST"
+                        className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                      />
+                    </label>
+                  </div>
+                  <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                    Onboarding Meet Link
+                    <input
+                      type="url"
+                      value={overrideOnboardingMeetLink}
+                      onChange={(e) => setOverrideOnboardingMeetLink(e.target.value)}
+                      placeholder="https://meet.google.com/... or Lark link"
+                      className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                    />
+                  </label>
+                </div>
+              )}
+
               {(() => {
                 const chosen = assignableRoles.find((r) => r.id === selectedRoleId)
                 if (!chosen) return null
@@ -1665,9 +1806,19 @@ export default function AdminApplicantsPage() {
                       Leaves ({totalLeaves} Total): {casual} Casual · {holiday} Holiday · {medical} Medical
                     </p>
                     {sendOfferOnSave && (
-                      <p className="text-amber-400 font-medium">
-                        Expires in {validDaysNum} days ({expDate}) · Mandatory email reply required to contact@zivicnexus.com
-                      </p>
+                      <>
+                        <p className="text-amber-400 font-medium">
+                          Expires in {validDaysNum} days ({expDate}) · Mandatory email reply required to contact@zivicnexus.com
+                        </p>
+                        {(overrideJoinedDate || overrideOnboardingDate || overrideOnboardingTime || overrideOnboardingMeetLink) && (
+                          <p className="text-orange-400 font-medium break-all">
+                            Schedule: Joining {overrideJoinedDate || "TBD"}
+                            {overrideOnboardingDate ? ` · Onboarding ${overrideOnboardingDate}` : ""}
+                            {overrideOnboardingTime ? ` (${overrideOnboardingTime})` : ""}
+                            {overrideOnboardingMeetLink ? ` · Meet: ${overrideOnboardingMeetLink}` : ""}
+                          </p>
+                        )}
+                      </>
                     )}
                     {chosen.leave_clauses && (
                       <p className="text-muted-foreground line-clamp-2">
