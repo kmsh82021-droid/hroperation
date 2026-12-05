@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { supabaseAdmin } from "@/lib/supabase/admin"
 import { getCurrentUser } from "@/lib/actions/auth"
+import { computeAttendanceNineHourSummary, formatIstTimeShort } from "@/lib/attendance-hours"
 import { CalendarClient } from "./calendar-client"
 import {
   startOfMonth, endOfMonth, startOfWeek, endOfWeek,
@@ -104,6 +105,31 @@ export default async function CalendarPage(
     }
   })
 
+  // Attendance duration records (9h target: >=9h => 9/9 green P, <9h => X/9 red A)
+  const { data: attendanceRecords } = await supabaseAdmin
+    .from("attendance")
+    .select("id, user_id, work_date, clock_in, clock_out, total_hours, status, user_profiles:user_id(full_name, display_name)")
+    .not("clock_in", "is", null)
+    .gte("work_date", calStartStr)
+    .lte("work_date", calEndStr)
+    .returns<any[]>()
+
+  const attendanceEvents = (attendanceRecords ?? []).map((r: any) => {
+    const profile = r.user_profiles as any
+    const name = profile?.display_name || profile?.full_name || "Staff"
+    const summary = computeAttendanceNineHourSummary(r)
+    const inStr = formatIstTimeShort(r.clock_in)
+    const outStr = formatIstTimeShort(r.clock_out)
+    return {
+      id: `att-${r.id}`,
+      title: `${name} · ${summary.ratioLabel} (${summary.statusMark})`,
+      event_date: r.work_date,
+      event_type: summary.isPresent ? "attendance_p" : "attendance_a",
+      description: `Clock In: ${inStr} · Clock Out: ${outStr} · ${summary.ratioLabel} hrs (${summary.isPresent ? "Present" : "Absent < 9h"})`,
+      user_id: r.user_id as string | null,
+    }
+  })
+
   const { data: approvedLeaves } = await supabaseAdmin
     .from("leave_requests")
     .select("id, leave_type, start_date, end_date, day_type, employee:user_profiles!leave_requests_user_id_fkey(full_name, display_name)")
@@ -155,6 +181,7 @@ export default async function CalendarPage(
     ...wfhEvents,
     ...leaveEvents,
     ...runningLateEvents,
+    ...attendanceEvents,
   ]
 
   const allDays = eachDayOfInterval({ start: calendarStart, end: calendarEnd })
@@ -166,9 +193,14 @@ export default async function CalendarPage(
       .map((e: any) => {
         // WFH records have id starting with "wfh-"; calendar_events with event_type='wfh' do not
         const isWfhRecord = (e.id as string).startsWith('wfh-')
+        const isReadOnlySystemEvent =
+          e.event_type === 'holiday' ||
+          e.event_type === 'in_office' ||
+          e.event_type === 'attendance_p' ||
+          e.event_type === 'attendance_a'
         const canDelete = isWfhRecord
           ? (isAdmin || isReception)
-          : (e.event_type !== 'holiday' && e.event_type !== 'in_office' && (e.user_id === user.id || isAdmin))
+          : (!isReadOnlySystemEvent && (e.user_id === user.id || isAdmin))
         return {
           id: e.id as string,
           title: e.title as string,

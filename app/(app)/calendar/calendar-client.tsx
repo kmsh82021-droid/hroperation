@@ -34,14 +34,19 @@ const EV: Record<string, Swatch> = {
   early_leave:  { grad: "linear-gradient(135deg,#f59e0b,#d97706)", soft: "bg-amber-50 dark:bg-amber-950/40",   dot: "bg-amber-400",   ring: "ring-amber-300 dark:ring-amber-700",   badge: "text-amber-600 dark:text-amber-300 bg-amber-100 dark:bg-amber-900/60 border-amber-200 dark:border-amber-800" },
   running_late: { grad: "linear-gradient(135deg,#fb923c,#ea580c)", soft: "bg-orange-50 dark:bg-orange-950/40", dot: "bg-orange-400",  ring: "ring-orange-300 dark:ring-orange-700",  badge: "text-orange-600 dark:text-orange-300 bg-orange-100 dark:bg-orange-900/60 border-orange-200 dark:border-orange-800" },
   visitor:      { grad: "linear-gradient(135deg,#64748b,#475569)", soft: "bg-slate-50 dark:bg-slate-900/40",  dot: "bg-slate-400",   ring: "ring-slate-300 dark:ring-slate-700",   badge: "text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700" },
+  attendance_p: { grad: "linear-gradient(135deg,#10b981,#16a34a)", soft: "bg-emerald-50 dark:bg-emerald-950/40", dot: "bg-emerald-500", ring: "ring-emerald-400 dark:ring-emerald-700", badge: "text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-900/60 border-emerald-300 dark:border-emerald-700" },
+  attendance_a: { grad: "linear-gradient(135deg,#ef4444,#dc2626)", soft: "bg-rose-50 dark:bg-rose-950/40", dot: "bg-rose-500", ring: "ring-rose-400 dark:ring-rose-700", badge: "text-rose-700 dark:text-rose-300 bg-rose-100 dark:bg-rose-900/60 border-rose-300 dark:border-rose-700" },
 }
 const DEVS: Swatch = { grad: "linear-gradient(135deg,hsl(var(--primary)),hsl(var(--primary)/.7))", soft: "bg-primary/5", dot: "bg-primary/60", ring: "ring-primary/30", badge: "text-primary bg-primary/10 border-primary/20" }
 
 const ICONS: Record<string, React.ElementType> = {
   leave: Plane, sick: Thermometer, wfh: Home, holiday: Sun,
   team: Users, early_leave: Clock, running_late: Clock, visitor: Briefcase,
+  attendance_p: Clock, attendance_a: Clock,
 }
 const LEGEND = [
+  { type: "attendance_p", label: "Present (9/9 P)" },
+  { type: "attendance_a", label: "Absent (<9h A)" },
   { type: "leave",       label: "Annual Leave" },
   { type: "sick",        label: "Sick Leave" },
   { type: "wfh",         label: "Work From Home" },

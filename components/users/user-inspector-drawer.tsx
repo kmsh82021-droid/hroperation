@@ -41,6 +41,7 @@ import {
   type AccessLevel,
   type GranularPermission,
 } from "@/lib/rbac"
+import { computeAttendanceNineHourSummary, formatIstTimeShort } from "@/lib/attendance-hours"
 
 export interface InspectorTarget {
   userId?: string | null
@@ -770,6 +771,122 @@ export function UserInspectorDrawer({
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* Attendance Clock-In/Out & Monthly Calendar (Visible to all staff) */}
+              <div className="rounded-2xl border border-border bg-muted/20 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5" /> Attendance &amp; Calendar (9h Target)
+                  </h3>
+                  <div className="flex items-center gap-2 text-[10px] font-semibold">
+                    <span className="inline-flex items-center gap-1 text-emerald-500">
+                      <span className="h-2 w-2 rounded-full bg-emerald-500" /> P (≥9h)
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-rose-500">
+                      <span className="h-2 w-2 rounded-full bg-rose-500" /> A (&lt;9h)
+                    </span>
+                  </div>
+                </div>
+
+                {(() => {
+                  const now = new Date()
+                  const year = now.getFullYear()
+                  const month = now.getMonth()
+                  const daysInMonth = new Date(year, month + 1, 0).getDate()
+                  const firstDayMonOffset = (new Date(year, month, 1).getDay() + 6) % 7
+                  const attByDate = new Map(
+                    (data.attendance ?? []).map(a => [a.work_date, a])
+                  )
+                  const monthLabel = now.toLocaleDateString("en-IN", {
+                    month: "long",
+                    year: "numeric",
+                  })
+
+                  return (
+                    <div className="space-y-3">
+                      <p className="text-[11px] font-semibold text-foreground">{monthLabel}</p>
+                      <div className="grid grid-cols-7 gap-1 text-center">
+                        {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => (
+                          <div key={i} className="text-[10px] font-bold text-muted-foreground pb-1">
+                            {d}
+                          </div>
+                        ))}
+                        {Array.from({ length: firstDayMonOffset }).map((_, i) => (
+                          <div key={`pad-${i}`} className="h-11 rounded-lg" />
+                        ))}
+                        {Array.from({ length: daysInMonth }, (_, i) => {
+                          const dayNum = i + 1
+                          const dateKey = `${year}-${String(month + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`
+                          const rec = attByDate.get(dateKey)
+                          if (!rec || !rec.clock_in) {
+                            return (
+                              <div
+                                key={dateKey}
+                                className="h-11 rounded-lg border border-border/50 bg-background/40 flex flex-col items-center justify-center text-[10px] text-muted-foreground/60"
+                              >
+                                <span>{dayNum}</span>
+                              </div>
+                            )
+                          }
+                          const summary = computeAttendanceNineHourSummary(rec)
+                          const inStr = formatIstTimeShort(rec.clock_in)
+                          const outStr = formatIstTimeShort(rec.clock_out)
+                          return (
+                            <div
+                              key={dateKey}
+                              title={`${dateKey} · In: ${inStr} · Out: ${outStr} · ${summary.ratioLabel} (${summary.statusMark})`}
+                              className={`h-11 rounded-lg border flex flex-col items-center justify-center px-0.5 ${
+                                summary.isPresent
+                                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                                  : "border-rose-500/40 bg-rose-500/10 text-rose-400"
+                              }`}
+                            >
+                              <span className="text-[9px] font-semibold leading-none opacity-80">
+                                {dayNum}
+                              </span>
+                              <span className="text-[10px] font-extrabold leading-tight mt-0.5">
+                                {summary.ratioLabel} {summary.statusMark}
+                              </span>
+                            </div>
+                          )
+                        })}
+                      </div>
+
+                      {data.attendance.length > 0 ? (
+                        <div className="space-y-1.5 pt-1 max-h-48 overflow-y-auto">
+                          {data.attendance.slice(0, 10).map(att => {
+                            const summary = computeAttendanceNineHourSummary(att)
+                            return (
+                              <div
+                                key={att.id}
+                                className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-background px-3 py-1.5 text-xs"
+                              >
+                                <span className="font-medium text-foreground">{att.work_date}</span>
+                                <span className="text-[11px] text-muted-foreground">
+                                  In {formatIstTimeShort(att.clock_in)} · Out {formatIstTimeShort(att.clock_out)}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                                    summary.isPresent
+                                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-400"
+                                      : "border-rose-500/40 bg-rose-500/15 text-rose-400"
+                                  }`}
+                                >
+                                  {summary.ratioLabel} {summary.statusMark}
+                                </span>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-muted-foreground italic">
+                          No clock-in records in the last 35 days.
+                        </p>
+                      )}
+                    </div>
+                  )
+                })()}
               </div>
             </div>
           )}

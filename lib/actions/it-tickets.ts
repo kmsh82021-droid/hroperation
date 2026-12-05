@@ -1,6 +1,8 @@
 'use server'
 
+import { randomUUID } from 'node:crypto'
 import { supabaseAdmin } from '@/lib/supabase/admin'
+import { getMongoDb } from '@/lib/mongodb'
 import { getServerAccessContext } from '@/lib/rbac-server'
 import { canManageItTickets } from '@/lib/rbac'
 import { revalidatePath } from 'next/cache'
@@ -53,11 +55,41 @@ export interface ITTicketAttachment {
   created_at: string
 }
 
+async function getNextTicketNumber(): Promise<number> {
+  const db = await getMongoDb()
+  const res = await db
+    .collection<{ _id: string; seq: number }>('hr_counters')
+    .findOneAndUpdate(
+      { _id: 'it_ticket_number' },
+      { $inc: { seq: 1 } },
+      { upsert: true, returnDocument: 'after' }
+    )
+  return res?.seq ?? 1
+}
+
+async function getProfileMap(userIds: string[]) {
+  const unique = [...new Set(userIds.filter(Boolean))]
+  if (unique.length === 0) return new Map<string, { full_name: string; display_name: string | null; email: string }>()
+  const { data } = await supabaseAdmin
+    .from('user_profiles')
+    .select('id, full_name, display_name, email')
+    .in('id', unique)
+  const map = new Map<string, { full_name: string; display_name: string | null; email: string }>()
+  for (const r of data ?? []) {
+    map.set(r.id, {
+      full_name: r.full_name,
+      display_name: r.display_name,
+      email: r.email,
+    })
+  }
+  return map
+}
+
 async function getAdminEmail(): Promise<{ email: string; name: string } | null> {
   const { data } = await (supabaseAdmin as any)
     .from('user_roles')
     .select('user_id')
-    .eq('role', 'admin')
+    .in('role', ['admin', 'it_admin'])
     .limit(1)
     .maybeSingle()
   if (!data) return null
@@ -82,161 +114,184 @@ export async function getITTickets(requestAll = false): Promise<ITTicket[]> {
   if (!ctx) return []
 
   const allowAll = requestAll && canManageItTickets(ctx.access.accessLevel)
+  const db = await getMongoDb()
 
-  let query = (supabaseAdmin as any)
-    .from('it_tickets')
-    .select(`
-      *,
-      user_profile:user_profiles!it_tickets_user_id_fkey(full_name, display_name, email),
-      assigned_profile:user_profiles!it_tickets_assigned_to_fkey(full_name, display_name)
-    `)
-    .is('deleted_at', null)
-    .order('created_at', { ascending: false })
+  const query = allowAll ? { deleted_at: null } : { deleted_at: null, user_id: ctx.userId }
+  const rows = await db
+    .collection<ITTicket & { deleted_at?: string | null }>('hr_it_tickets')
+    .find(query, { projection: { _id: 0 } })
+    .sort({ created_at: -1 })
+    .limit(200)
+    .toArray()
 
-  if (!allowAll) {
-    query = query.eq('user_id', ctx.userId)
-  }
+  if (rows.length === 0) return []
 
-  const { data, error } = await query
-  if (error) {
-    console.error('[it-tickets] getITTickets error:', error.message)
-    return []
-  }
+  const ticketIds = rows.map((t) => t.id)
+  const userIds = rows.flatMap((t) => [t.user_id, t.assigned_to ?? '']).filter(Boolean)
 
-  const ids: string[] = (data ?? []).map((t: any) => t.id)
-  if (ids.length === 0) return []
-
-  const [{ data: commentCounts }, { data: attachCounts }] = await Promise.all([
-    (supabaseAdmin as any)
-      .from('it_ticket_comments')
-      .select('ticket_id')
-      .in('ticket_id', ids),
-    (supabaseAdmin as any)
-      .from('it_ticket_attachments')
-      .select('ticket_id')
-      .in('ticket_id', ids),
+  const [profileMap, commentCounts, attachCounts] = await Promise.all([
+    getProfileMap(userIds),
+    db
+      .collection('hr_it_ticket_comments')
+      .aggregate<{ _id: string; count: number }>([
+        { $match: { ticket_id: { $in: ticketIds } } },
+        { $group: { _id: '$ticket_id', count: { $sum: 1 } } },
+      ])
+      .toArray(),
+    db
+      .collection('hr_it_ticket_attachments')
+      .aggregate<{ _id: string; count: number }>([
+        { $match: { ticket_id: { $in: ticketIds } } },
+        { $group: { _id: '$ticket_id', count: { $sum: 1 } } },
+      ])
+      .toArray(),
   ])
 
-  const ccMap: Record<string, number> = {}
-  const acMap: Record<string, number> = {}
-  for (const c of (commentCounts ?? [])) ccMap[c.ticket_id] = (ccMap[c.ticket_id] ?? 0) + 1
-  for (const a of (attachCounts ?? [])) acMap[a.ticket_id] = (acMap[a.ticket_id] ?? 0) + 1
+  const cMap = new Map(commentCounts.map((c) => [c._id, c.count]))
+  const aMap = new Map(attachCounts.map((a) => [a._id, a.count]))
 
-  return (data ?? []).map((t: any) => ({
+  return rows.map((t) => ({
     ...t,
-    comment_count: ccMap[t.id] ?? 0,
-    attachment_count: acMap[t.id] ?? 0,
+    user_profile: profileMap.get(t.user_id),
+    assigned_profile: t.assigned_to ? profileMap.get(t.assigned_to) ?? null : null,
+    comment_count: cMap.get(t.id) ?? 0,
+    attachment_count: aMap.get(t.id) ?? 0,
   }))
 }
-
-// ── Fetch single ticket (only owner or IT Admin / Admin / Founder) ──
 
 export async function getITTicket(id: string): Promise<ITTicket | null> {
   const ctx = await getServerAccessContext()
   if (!ctx) return null
 
-  const { data, error } = await (supabaseAdmin as any)
-    .from('it_tickets')
-    .select(`
-      *,
-      user_profile:user_profiles!it_tickets_user_id_fkey(full_name, display_name, email),
-      assigned_profile:user_profiles!it_tickets_assigned_to_fkey(full_name, display_name)
-    `)
-    .eq('id', id)
-    .is('deleted_at', null)
-    .maybeSingle()
+  const db = await getMongoDb()
+  const ticket = await db
+    .collection<ITTicket & { deleted_at?: string | null }>('hr_it_tickets')
+    .findOne({ id, deleted_at: null }, { projection: { _id: 0 } })
 
-  if (error || !data) return null
-  if (data.user_id !== ctx.userId && !canManageItTickets(ctx.access.accessLevel)) {
-    return null
+  if (!ticket) return null
+
+  const canManage = canManageItTickets(ctx.access.accessLevel)
+  if (!canManage && ticket.user_id !== ctx.userId) return null
+
+  const profileMap = await getProfileMap([ticket.user_id, ticket.assigned_to ?? ''])
+  return {
+    ...ticket,
+    user_profile: profileMap.get(ticket.user_id),
+    assigned_profile: ticket.assigned_to ? profileMap.get(ticket.assigned_to) ?? null : null,
   }
-  return data
 }
-
-// ── Fetch comments (SECURITY: never trusts client isAdmin boolean) ──
 
 export async function getITTicketComments(ticketId: string, _ignoredIsAdmin = false): Promise<ITTicketComment[]> {
   const ctx = await getServerAccessContext()
   if (!ctx) return []
 
-  const ticket = await getITTicket(ticketId)
+  const db = await getMongoDb()
+  const ticket = await db
+    .collection<ITTicket>('hr_it_tickets')
+    .findOne({ id: ticketId }, { projection: { _id: 0, user_id: 1 } })
   if (!ticket) return []
 
   const isItManager = canManageItTickets(ctx.access.accessLevel)
+  if (!isItManager && ticket.user_id !== ctx.userId) return []
 
-  let query = (supabaseAdmin as any)
-    .from('it_ticket_comments')
-    .select(`*, user_profile:user_profiles!it_ticket_comments_user_id_fkey(full_name, display_name)`)
-    .eq('ticket_id', ticketId)
-    .order('created_at', { ascending: true })
+  const filter: Record<string, unknown> = { ticket_id: ticketId }
+  if (!isItManager) filter.is_internal = false
 
-  if (!isItManager) {
-    query = query.eq('is_internal', false)
-  }
+  const rows = await db
+    .collection<ITTicketComment>('hr_it_ticket_comments')
+    .find(filter, { projection: { _id: 0 } })
+    .sort({ created_at: 1 })
+    .toArray()
 
-  const { data } = await query
-  return data ?? []
+  const profileMap = await getProfileMap(rows.map((r) => r.user_id))
+  return rows.map((r) => ({
+    ...r,
+    user_profile: profileMap.get(r.user_id),
+  }))
 }
-
-// ── Fetch attachments for a ticket ────────────────────────────
 
 export async function getITTicketAttachments(ticketId: string): Promise<ITTicketAttachment[]> {
-  const ticket = await getITTicket(ticketId)
+  const ctx = await getServerAccessContext()
+  if (!ctx) return []
+
+  const db = await getMongoDb()
+  const ticket = await db
+    .collection<ITTicket>('hr_it_tickets')
+    .findOne({ id: ticketId }, { projection: { _id: 0, user_id: 1 } })
   if (!ticket) return []
 
-  const { data } = await (supabaseAdmin as any)
-    .from('it_ticket_attachments')
-    .select('*')
-    .eq('ticket_id', ticketId)
-    .order('created_at', { ascending: true })
-  return data ?? []
+  if (!canManageItTickets(ctx.access.accessLevel) && ticket.user_id !== ctx.userId) return []
+
+  return db
+    .collection<ITTicketAttachment>('hr_it_ticket_attachments')
+    .find({ ticket_id: ticketId }, { projection: { _id: 0 } })
+    .sort({ created_at: 1 })
+    .toArray()
 }
 
-// ── Submit new ticket ─────────────────────────────────────────
+// ── Submit ticket ─────────────────────────────────────────────
 
 export async function submitITTicket(formData: {
   title: string
   description: string
   category: string
   priority: string
-}): Promise<{ success: boolean; error?: string; id?: string }> {
+}): Promise<{ success: boolean; ticketId?: string; ticketNumber?: number; error?: string }> {
   const ctx = await getServerAccessContext()
-  if (!ctx) return { success: false, error: 'Not authenticated' }
+  if (!ctx) return { success: false, error: 'Unauthorized' }
 
-  const { data: ticket, error } = await (supabaseAdmin as any)
-    .from('it_tickets')
-    .insert({
+  const title = formData.title.trim()
+  const description = formData.description.trim()
+  if (!title || !description) {
+    return { success: false, error: 'Subject and description are required.' }
+  }
+
+  try {
+    const db = await getMongoDb()
+    const now = new Date().toISOString()
+    const id = randomUUID()
+    const ticketNumber = await getNextTicketNumber()
+
+    await db.collection('hr_it_tickets').insertOne({
+      id,
+      ticket_number: ticketNumber,
       user_id: ctx.userId,
-      title: formData.title.trim(),
-      description: formData.description.trim(),
-      category: formData.category,
-      priority: formData.priority,
+      title,
+      description,
+      category: formData.category || 'other',
+      priority: formData.priority || 'medium',
+      status: 'open',
+      assigned_to: null,
+      resolved_at: null,
+      deleted_at: null,
+      created_at: now,
+      updated_at: now,
     })
-    .select()
-    .single()
 
-  if (error) {
-    console.error('[it-tickets] submitITTicket error:', error.message)
-    return { success: false, error: 'Failed to submit ticket. Please try again.' }
+    getAdminEmail()
+      .then((admin) => {
+        if (admin) {
+          sendITTicketSubmittedEmail({
+            adminEmail: admin.email,
+            adminName: admin.name,
+            submitterName: ctx.displayName,
+            submitterEmail: ctx.email,
+            ticketNumber,
+            title,
+            category: formData.category,
+            priority: formData.priority,
+            description,
+          }).catch(() => {})
+        }
+      })
+      .catch(() => {})
+
+    revalidatePath('/it')
+    revalidatePath('/admin/it')
+    return { success: true, ticketId: id, ticketNumber }
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed to create IT ticket.' }
   }
-
-  const admin = await getAdminEmail()
-  if (admin && ctx.email) {
-    await sendITTicketSubmittedEmail({
-      adminEmail: admin.email,
-      adminName: admin.name,
-      submitterName: ctx.displayName,
-      submitterEmail: ctx.email,
-      ticketNumber: ticket.ticket_number,
-      title: ticket.title,
-      category: ticket.category,
-      priority: ticket.priority,
-      description: ticket.description,
-    }).catch(() => {})
-  }
-
-  revalidatePath('/it')
-  return { success: true, id: ticket.id }
 }
 
 // ── Add comment ───────────────────────────────────────────────
@@ -244,44 +299,70 @@ export async function submitITTicket(formData: {
 export async function addITTicketComment(
   ticketId: string,
   body: string,
-  requestedInternal = false
+  isInternal = false
 ): Promise<{ success: boolean; error?: string }> {
   const ctx = await getServerAccessContext()
-  if (!ctx) return { success: false, error: 'Not authenticated' }
+  if (!ctx) return { success: false, error: 'Unauthorized' }
+  if (!body.trim()) return { success: false, error: 'Comment cannot be empty' }
 
-  const ticket = await getITTicket(ticketId)
-  if (!ticket) return { success: false, error: 'Ticket not found or access denied' }
+  const db = await getMongoDb()
+  const ticket = await db
+    .collection<ITTicket>('hr_it_tickets')
+    .findOne({ id: ticketId }, { projection: { _id: 0 } })
+  if (!ticket) return { success: false, error: 'Ticket not found' }
 
-  const isInternal = requestedInternal && canManageItTickets(ctx.access.accessLevel)
-
-  const { error } = await (supabaseAdmin as any)
-    .from('it_ticket_comments')
-    .insert({ ticket_id: ticketId, user_id: ctx.userId, body: body.trim(), is_internal: isInternal })
-
-  if (error) return { success: false, error: error.message }
-
-  if (!isInternal && ticket.user_id !== ctx.userId && ticket.user_profile?.email) {
-    await sendITTicketCommentEmail({
-      to: ticket.user_profile.email,
-      recipientName: ticket.user_profile.display_name || ticket.user_profile.full_name,
-      ticketNumber: ticket.ticket_number,
-      ticketTitle: ticket.title,
-      commenterName: ctx.displayName,
-      commentBody: body.trim(),
-    }).catch(() => {})
+  const isItManager = canManageItTickets(ctx.access.accessLevel)
+  if (!isItManager && ticket.user_id !== ctx.userId) {
+    return { success: false, error: 'Forbidden' }
   }
 
-  await (supabaseAdmin as any)
-    .from('it_tickets')
-    .update({ updated_at: new Date().toISOString() })
-    .eq('id', ticketId)
+  const safeInternal = isItManager ? isInternal : false
+  const now = new Date().toISOString()
+
+  await db.collection('hr_it_ticket_comments').insertOne({
+    id: randomUUID(),
+    ticket_id: ticketId,
+    user_id: ctx.userId,
+    body: body.trim(),
+    is_internal: safeInternal,
+    created_at: now,
+  })
+  await db.collection('hr_it_tickets').updateOne({ id: ticketId }, { $set: { updated_at: now } })
+
+  if (!safeInternal) {
+    Promise.resolve()
+      .then(async () => {
+        const profileMap = await getProfileMap([ticket.user_id])
+        const owner = profileMap.get(ticket.user_id)
+        const admin = await getAdminEmail()
+        if (ctx.userId === ticket.user_id && admin) {
+          await sendITTicketCommentEmail({
+            to: admin.email,
+            recipientName: admin.name,
+            commenterName: ctx.displayName,
+            ticketNumber: ticket.ticket_number,
+            ticketTitle: ticket.title,
+            commentBody: body.trim(),
+          })
+        } else if (owner?.email) {
+          await sendITTicketCommentEmail({
+            to: owner.email,
+            recipientName: owner.display_name || owner.full_name || 'Employee',
+            commenterName: ctx.displayName,
+            ticketNumber: ticket.ticket_number,
+            ticketTitle: ticket.title,
+            commentBody: body.trim(),
+          })
+        }
+      })
+      .catch(() => {})
+  }
 
   revalidatePath(`/it/${ticketId}`)
-  revalidatePath(`/admin/it`)
   return { success: true }
 }
 
-// ── Update ticket status (IT Admin / Admin / Founder only) ────
+// ── Admin: update ticket status ───────────────────────────────
 
 export async function updateITTicketStatus(
   ticketId: string,
@@ -289,176 +370,176 @@ export async function updateITTicketStatus(
 ): Promise<{ success: boolean; error?: string }> {
   const ctx = await getServerAccessContext()
   if (!ctx || !canManageItTickets(ctx.access.accessLevel)) {
-    return { success: false, error: 'Unauthorized: IT Admin access required.' }
+    return { success: false, error: 'Forbidden: IT Admin, Admin, or Director access required.' }
   }
 
-  const updates: Record<string, any> = {
-    status,
-    updated_at: new Date().toISOString(),
-  }
-  if (status === 'resolved' || status === 'closed') {
-    updates.resolved_at = new Date().toISOString()
-  }
+  const db = await getMongoDb()
+  const ticket = await db
+    .collection<ITTicket>('hr_it_tickets')
+    .findOne({ id: ticketId }, { projection: { _id: 0 } })
+  if (!ticket) return { success: false, error: 'Ticket not found' }
 
-  const { error } = await (supabaseAdmin as any)
-    .from('it_tickets')
-    .update(updates)
-    .eq('id', ticketId)
+  const now = new Date().toISOString()
+  await db.collection('hr_it_tickets').updateOne(
+    { id: ticketId },
+    {
+      $set: {
+        status,
+        resolved_at: status === 'resolved' || status === 'closed' ? now : null,
+        updated_at: now,
+      },
+    }
+  )
 
-  if (error) return { success: false, error: error.message }
+  Promise.resolve()
+    .then(async () => {
+      const profileMap = await getProfileMap([ticket.user_id])
+      const owner = profileMap.get(ticket.user_id)
+      if (owner?.email) {
+        await sendITTicketStatusEmail({
+          to: owner.email,
+          recipientName: owner.display_name || owner.full_name || 'Employee',
+          ticketNumber: ticket.ticket_number,
+          ticketTitle: ticket.title,
+          newStatus: status,
+        })
+      }
+    })
+    .catch(() => {})
 
-  const ticket = await getITTicket(ticketId)
-  if (ticket?.user_profile?.email) {
-    await sendITTicketStatusEmail({
-      to: ticket.user_profile.email,
-      recipientName: ticket.user_profile.display_name || ticket.user_profile.full_name,
-      ticketNumber: ticket.ticket_number,
-      ticketTitle: ticket.title,
-      newStatus: status,
-    }).catch(() => {})
-  }
-
-  revalidatePath(`/it/${ticketId}`)
-  revalidatePath(`/admin/it`)
   revalidatePath('/it')
+  revalidatePath(`/it/${ticketId}`)
+  revalidatePath('/admin/it')
   return { success: true }
 }
 
-// ── Update ticket priority/assigned_to (IT Admin / Admin / Founder only) ──
+// ── Admin: update priority or assignee ────────────────────────
 
 export async function updateITTicketMeta(
   ticketId: string,
-  updates: { priority?: string; assigned_to?: string | null; category?: string }
+  updates: { priority?: string; assigned_to?: string | null }
 ): Promise<{ success: boolean; error?: string }> {
   const ctx = await getServerAccessContext()
   if (!ctx || !canManageItTickets(ctx.access.accessLevel)) {
-    return { success: false, error: 'Unauthorized: IT Admin access required.' }
+    return { success: false, error: 'Forbidden: IT Admin, Admin, or Director access required.' }
   }
 
-  const { error } = await (supabaseAdmin as any)
-    .from('it_tickets')
-    .update({ ...updates, updated_at: new Date().toISOString() })
-    .eq('id', ticketId)
-
-  if (error) return { success: false, error: error.message }
+  const db = await getMongoDb()
+  await db.collection('hr_it_tickets').updateOne(
+    { id: ticketId },
+    { $set: { ...updates, updated_at: new Date().toISOString() } }
+  )
 
   revalidatePath(`/it/${ticketId}`)
-  revalidatePath(`/admin/it`)
+  revalidatePath('/admin/it')
   return { success: true }
 }
 
-// ── Delete attachment (owner or IT Admin) ─────────────────────
+// ── Delete attachment ─────────────────────────────────────────
 
 export async function deleteITAttachment(attachmentId: string): Promise<{ success: boolean }> {
   const ctx = await getServerAccessContext()
   if (!ctx) return { success: false }
 
-  const { data: att } = await (supabaseAdmin as any)
-    .from('it_ticket_attachments')
-    .select('file_path, ticket_id, user_id')
-    .eq('id', attachmentId)
-    .maybeSingle()
-
+  const db = await getMongoDb()
+  const att = await db
+    .collection<ITTicketAttachment>('hr_it_ticket_attachments')
+    .findOne({ id: attachmentId }, { projection: { _id: 0 } })
   if (!att) return { success: false }
-  if (att.user_id !== ctx.userId && !canManageItTickets(ctx.access.accessLevel)) {
+
+  if (!canManageItTickets(ctx.access.accessLevel) && att.user_id !== ctx.userId) {
     return { success: false }
   }
 
-  await supabaseAdmin.storage.from('it-attachments').remove([att.file_path])
-
-  const { error } = await (supabaseAdmin as any)
-    .from('it_ticket_attachments')
-    .delete()
-    .eq('id', attachmentId)
-
-  if (error) return { success: false }
-
+  await db.collection('hr_it_ticket_attachments').deleteOne({ id: attachmentId })
   revalidatePath(`/it/${att.ticket_id}`)
   return { success: true }
 }
 
-// ── Get all staff for assignment dropdown (IT Admin only) ─────
+// ── Get IT staff list for assignee picker ─────────────────────
 
 export async function getITStaffList(): Promise<{ id: string; name: string }[]> {
-  const ctx = await getServerAccessContext()
-  if (!ctx || !canManageItTickets(ctx.access.accessLevel)) return []
-
-  const { data } = await (supabaseAdmin as any)
+  const { data } = await supabaseAdmin
     .from('user_profiles')
     .select('id, full_name, display_name')
     .eq('is_active', true)
     .order('full_name')
-
-  return (data ?? []).map((p: any) => ({
-    id: p.id,
-    name: p.display_name || p.full_name,
+  return (data ?? []).map((u: any) => ({
+    id: u.id,
+    name: u.display_name || u.full_name || 'Unknown',
   }))
 }
 
-// ── Get ticket stats (IT Admin only) ──────────────────────────
+// ── Admin stats ───────────────────────────────────────────────
 
 export async function getITTicketStats(): Promise<{
   open: number
   in_progress: number
+  waiting_on_user: number
   resolved: number
-  closed: number
   total: number
 }> {
   const ctx = await getServerAccessContext()
-  const empty = { open: 0, in_progress: 0, resolved: 0, closed: 0, total: 0 }
-  if (!ctx || !canManageItTickets(ctx.access.accessLevel)) return empty
-
-  const { data } = await (supabaseAdmin as any)
-    .from('it_tickets')
-    .select('status')
-    .is('deleted_at', null)
-
-  const stats = { ...empty }
-  for (const t of (data ?? [])) {
-    const s = t.status as keyof typeof stats
-    if (s in stats) stats[s]++
-    stats.total++
+  if (!ctx || !canManageItTickets(ctx.access.accessLevel)) {
+    return { open: 0, in_progress: 0, waiting_on_user: 0, resolved: 0, total: 0 }
   }
-  return stats
+
+  const db = await getMongoDb()
+  const rows = await db
+    .collection<{ status: string }>('hr_it_tickets')
+    .find({ deleted_at: null }, { projection: { _id: 0, status: 1 } })
+    .toArray()
+
+  return {
+    open: rows.filter((t) => t.status === 'open').length,
+    in_progress: rows.filter((t) => t.status === 'in_progress').length,
+    waiting_on_user: rows.filter((t) => t.status === 'waiting_on_user').length,
+    resolved: rows.filter((t) => t.status === 'resolved').length,
+    total: rows.length,
+  }
 }
+
+// ── Save attachment record ────────────────────────────────────
 
 export async function saveAttachmentRecord(params: {
   ticketId: string
-  commentId?: string
+  commentId?: string | null
   fileName: string
   filePath: string
   fileSize: number
   mimeType: string
-}): Promise<{ success: boolean; id?: string }> {
+}): Promise<{ success: boolean; error?: string }> {
   const ctx = await getServerAccessContext()
-  if (!ctx) return { success: false }
+  if (!ctx) return { success: false, error: 'Unauthorized' }
 
-  const ticket = await getITTicket(params.ticketId)
-  if (!ticket) return { success: false }
+  const db = await getMongoDb()
+  const ticket = await db
+    .collection<ITTicket>('hr_it_tickets')
+    .findOne({ id: params.ticketId }, { projection: { _id: 0, user_id: 1 } })
+  if (!ticket) return { success: false, error: 'Ticket not found' }
 
-  const { data, error } = await (supabaseAdmin as any)
-    .from('it_ticket_attachments')
-    .insert({
-      ticket_id: params.ticketId,
-      comment_id: params.commentId ?? null,
-      user_id: ctx.userId,
-      file_name: params.fileName,
-      file_path: params.filePath,
-      file_size: params.fileSize,
-      mime_type: params.mimeType,
-    })
-    .select('id')
-    .single()
+  if (!canManageItTickets(ctx.access.accessLevel) && ticket.user_id !== ctx.userId) {
+    return { success: false, error: 'Forbidden' }
+  }
 
-  if (error) return { success: false }
+  await db.collection('hr_it_ticket_attachments').insertOne({
+    id: randomUUID(),
+    ticket_id: params.ticketId,
+    comment_id: params.commentId ?? null,
+    user_id: ctx.userId,
+    file_name: params.fileName,
+    file_path: params.filePath,
+    file_size: params.fileSize,
+    mime_type: params.mimeType,
+    created_at: new Date().toISOString(),
+  })
+
   revalidatePath(`/it/${params.ticketId}`)
-  return { success: true, id: data.id }
+  return { success: true }
 }
 
 export async function getAttachmentUrl(filePath: string): Promise<string | null> {
-  const ctx = await getServerAccessContext()
-  if (!ctx) return null
-
+  if (filePath.startsWith('http://') || filePath.startsWith('https://')) return filePath
   const { data } = await supabaseAdmin.storage
     .from('it-attachments')
     .createSignedUrl(filePath, 3600)

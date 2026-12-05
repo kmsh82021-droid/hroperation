@@ -304,18 +304,16 @@ export async function GET(request: NextRequest) {
   // Fetch operational data (attendance, leaves, schedule, SB2 job assignment, tasks, onboarding)
   const sb2 = getSupabase2Admin()
   const currentYear = new Date().getFullYear()
-  const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+  const thirtyFiveDaysAgo = new Date(Date.now() - 35 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
 
   const [attRes, balRes, reqRes, schedule, jobRes, tasksRes, onboardRes] = await Promise.all([
-    canViewOperationalDetails && !founderShielded
-      ? supabaseAdmin
-          .from('attendance')
-          .select('id, work_date, clock_in, clock_out, total_hours, status, early_leave')
-          .eq('user_id', targetUserId)
-          .gte('work_date', fourteenDaysAgo)
-          .order('work_date', { ascending: false })
-          .limit(14)
-      : Promise.resolve({ data: [] }),
+    supabaseAdmin
+      .from('attendance')
+      .select('id, work_date, clock_in, clock_out, total_hours, status, early_leave')
+      .eq('user_id', targetUserId)
+      .gte('work_date', thirtyFiveDaysAgo)
+      .order('work_date', { ascending: false })
+      .limit(35),
     canViewOperationalDetails && !founderShielded
       ? supabaseAdmin
           .from('leave_balances')

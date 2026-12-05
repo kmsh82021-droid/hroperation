@@ -121,7 +121,6 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/visitors", label: "Visitors", icon: UserPlus, tiers: ALL_TIERS },
       { href: "/reception", label: "Reception", icon: Monitor, tiers: ["founder", "admin", "reception"] },
-      { href: "/admin/roll-call", label: "Roll Call", icon: ShieldAlert, tiers: ["founder", "admin", "director", "hr_admin", "reception"] },
       { href: "/admin/kiosk-settings", label: "Kiosk Settings", icon: Tablet, tiers: ["founder", "admin", "reception"] },
     ],
   },

@@ -346,11 +346,6 @@ export function Topbar() {
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild>
-                  <Link href="/admin/roll-call" className="flex items-center gap-2">
-                    <ShieldAlert className="h-3.5 w-3.5 text-muted-foreground" />Roll Call
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
                   <Link href="/admin/forgotten-clockouts" className="flex items-center gap-2">
                     <LogOut className="h-3.5 w-3.5 text-muted-foreground" />Forgotten Clock-outs
                   </Link>

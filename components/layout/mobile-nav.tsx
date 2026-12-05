@@ -12,7 +12,6 @@ const mobileItems = [
   { href: "/leave", label: "Leave", icon: CalendarDays, roles: ["employee", "manager", "admin", "hr"] },
   { href: "/visitors", label: "Visitors", icon: UserPlus, roles: ["employee", "manager", "admin", "reception"] },
   { href: "/reception", label: "Desk", icon: Monitor, roles: ["reception"] },
-  { href: "/admin/roll-call", label: "Roll Call", icon: ShieldAlert, roles: ["admin", "reception"] },
   { href: "/manager/approvals", label: "Approve", icon: ClipboardList, roles: ["manager", "hr"] },
   { href: "/admin/users", label: "Admin", icon: Shield, roles: ["admin"] },
   { href: "/settings", label: "Settings", icon: Settings, roles: ["employee", "manager", "admin", "hr", "reception"] },
