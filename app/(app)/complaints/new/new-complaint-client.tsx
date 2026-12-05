@@ -12,7 +12,6 @@ import { ArrowLeft, CheckCircle } from "lucide-react"
 import { toast } from "sonner"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { createClient } from "@/lib/supabase/client"
 
 const CATEGORIES = ["Facilities", "HR", "Management", "IT", "Conduct", "Safety", "Other"]
 const SEVERITIES = [
@@ -41,20 +40,30 @@ export default function NewComplaintClient({ users, currentUserId }: Props) {
     if (!recipientId) { toast.error("Please select who you are sending this complaint to"); return }
     if (!subject.trim() || !message.trim()) { toast.error("Please fill in all fields"); return }
     startTransition(async () => {
-      const supabase = createClient()
-      const { error } = await supabase.from("complaints").insert({
-        user_id: isAnonymous ? null : currentUserId,
-        recipient_id: recipientId,
-        subject: subject.trim(),
-        message: message.trim(),
-        category: category.toLowerCase(),
-        severity: severity as any,
-        is_anonymous: isAnonymous,
-        status: "submitted",
-      })
-      if (error) { toast.error(error.message); return }
-      toast.success("Complaint submitted!")
-      router.push("/complaints")
+      try {
+        const res = await fetch("/api/complaints", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            recipient_id: recipientId,
+            subject: subject.trim(),
+            message: message.trim(),
+            category: category.toLowerCase(),
+            severity,
+            is_anonymous: isAnonymous,
+          }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || !data.success) {
+          toast.error(data.error || "Failed to submit complaint")
+          return
+        }
+        toast.success(`Complaint submitted! ID: ${data.complaint_id}`)
+        router.push("/complaints")
+        router.refresh()
+      } catch {
+        toast.error("Network error while submitting complaint")
+      }
     })
   }
 

@@ -10,7 +10,6 @@ import { ArrowLeft, CheckCircle } from "lucide-react"
 import { toast } from "sonner"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { createClient } from "@/lib/supabase/client"
 
 const CATEGORIES = ["General", "Facilities", "IT", "HR", "Management", "Processes", "Praise", "Other"]
 
@@ -31,18 +30,28 @@ export default function NewFeedbackClient({ users, currentUserId }: Props) {
     if (!recipientId) { toast.error("Please select who you are sending feedback to"); return }
     if (!subject.trim() || !message.trim()) { toast.error("Please fill in all fields"); return }
     startTransition(async () => {
-      const supabase = createClient()
-      const { error } = await supabase.from("feedback").insert({
-        user_id: currentUserId,
-        recipient_id: recipientId,
-        subject: subject.trim(),
-        message: message.trim(),
-        category: category.toLowerCase(),
-        status: "submitted",
-      })
-      if (error) { toast.error(error.message); return }
-      toast.success("Feedback submitted!")
-      router.push("/feedback")
+      try {
+        const res = await fetch("/api/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            recipient_id: recipientId,
+            subject: subject.trim(),
+            message: message.trim(),
+            category: category.toLowerCase(),
+          }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || !data.success) {
+          toast.error(data.error || "Failed to submit feedback")
+          return
+        }
+        toast.success(`Feedback submitted! ID: ${data.feedback_id}`)
+        router.push("/feedback")
+        router.refresh()
+      } catch {
+        toast.error("Network error while submitting feedback")
+      }
     })
   }
 
