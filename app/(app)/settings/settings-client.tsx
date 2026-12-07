@@ -10,7 +10,8 @@ import { User, Sun, Moon, Monitor, Edit2, Check, Users, KeyRound, X, Plus, Camer
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "sonner"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { updateProfile, setApprovers as saveApproversAction, updateKioskPin, clearKioskPin, getAvatarUploadUrl, saveAvatarUrl, updateProfileExtras, updateJoinedAt } from "@/lib/actions/settings"
+import { updateProfile, updateKioskPin, clearKioskPin, getAvatarUploadUrl, saveAvatarUrl, updateProfileExtras, updateJoinedAt } from "@/lib/actions/settings"
+import { formatHierarchyLevelLabel, formatHierarchyShortBadge } from "@/lib/hierarchy-engine"
 import { saveWorkSchedule } from "@/lib/actions/schedule"
 import type { WorkDayCode, WorkSchedule, HoursByDay } from "@/types/database"
 import { useAuth } from "@/lib/providers"
@@ -18,7 +19,10 @@ import { useAuth } from "@/lib/providers"
 interface Approver {
     id: string
     name: string
+    email?: string | null
     job_title: string | null
+    hierarchyLevel?: number
+    isFounder?: boolean
     priority: number
 }
 
@@ -52,11 +56,13 @@ interface Props {
     roles: string[]
     accessLabel?: string | null
     employeeId?: string | null
+    hierarchyLevel?: number
+    isFounder?: boolean
     canEditOrgFields?: boolean
     departments: { id: string; name: string }[]
     locations: { id: string; name: string }[]
     currentApprovers: Approver[]
-    allUsers: { id: string; full_name: string; display_name: string | null; job_title: string | null }[]
+    allUsers?: { id: string; full_name: string; display_name: string | null; job_title: string | null }[]
     schedule: WorkSchedule | null
 }
 
@@ -105,7 +111,7 @@ function FieldRow({ label, value }: { label: string; value: React.ReactNode }) {
     )
 }
 
-export default function SettingsClient({ profile, roles, accessLabel, employeeId, canEditOrgFields = false, departments, locations, currentApprovers, allUsers, schedule }: Props) {
+export default function SettingsClient({ profile, roles, accessLabel, employeeId, hierarchyLevel = 0, isFounder = false, canEditOrgFields = false, departments, locations, currentApprovers, schedule }: Props) {
     const { theme, setTheme } = useTheme()
     const { refreshProfile } = useAuth()
     const router = useRouter()
@@ -124,10 +130,6 @@ export default function SettingsClient({ profile, roles, accessLabel, employeeId
     const [bdayDay, setBdayDay] = useState(parsedBday.day)
     const [bdayMonth, setBdayMonth] = useState(parsedBday.month)
     const [bdayYear, setBdayYear] = useState(parsedBday.year)
-
-    const [approvers, setApprovers] = useState<Approver[]>(currentApprovers)
-    const [approverSearch, setApproverSearch] = useState("")
-    const [savingApprovers, setSavingApprovers] = useState(false)
 
     const [avatarUrl, setAvatarUrl] = useState<string | null>(profile?.avatar_url ?? null)
     const [uploading, setUploading] = useState(false)
@@ -263,29 +265,6 @@ export default function SettingsClient({ profile, roles, accessLabel, employeeId
             const result = await updateProfile(formData)
             if (result.success) { toast.success("Profile updated"); setEditing(false) }
             else toast.error(result.error ?? "Failed to update profile")
-        })
-    }
-
-    const filteredUsers = allUsers.filter(u =>
-        !approvers.find(a => a.id === u.id) &&
-        (u.display_name || u.full_name || "").toLowerCase().includes(approverSearch.toLowerCase())
-    )
-
-    const addApprover = (user: typeof allUsers[0]) => {
-        if (approvers.length >= 3) { toast.error("Maximum 3 approvers"); return }
-        setApprovers(prev => [...prev, { id: user.id, name: user.display_name || user.full_name || "Unknown", job_title: user.job_title, priority: prev.length + 1 }])
-        setApproverSearch("")
-    }
-
-    const removeApprover = (id: string) => setApprovers(prev => prev.filter(a => a.id !== id).map((a, i) => ({ ...a, priority: i + 1 })))
-
-    const saveApprovers = () => {
-        setSavingApprovers(true)
-        startTransition(async () => {
-            const result = await saveApproversAction(approvers.map(a => a.id))
-            setSavingApprovers(false)
-            if (result?.success) toast.success("Approvers saved")
-            else toast.error(result?.error ?? "Failed to save approvers")
         })
     }
 
@@ -492,7 +471,46 @@ export default function SettingsClient({ profile, roles, accessLabel, employeeId
                             />
                             <FieldRow label="Email" value={profile?.email ?? "—"} />
                             <FieldRow label="Phone" value={profile?.phone || <span className="text-muted-foreground">Not set</span>} />
-                            <FieldRow label="Roles" value={<span className="capitalize">{roles.join(", ") || "Employee"}</span>} />
+                            <FieldRow
+                                label="Department"
+                                value={deptName !== "—" ? deptName : <span className="text-muted-foreground">Unassigned</span>}
+                            />
+                            <FieldRow
+                                label="Hierarchy Level"
+                                value={
+                                    <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary">
+                                        {formatHierarchyLevelLabel(hierarchyLevel, isFounder)}
+                                    </span>
+                                }
+                            />
+                            <FieldRow
+                                label="Reports To"
+                                value={
+                                    isFounder ? (
+                                        <span className="text-muted-foreground">Executive Root (None)</span>
+                                    ) : currentApprovers[0] ? (
+                                        <span className="inline-flex flex-col items-end gap-0.5">
+                                            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                                                {currentApprovers[0].name}
+                                                <span className="rounded-md border border-indigo-500/35 bg-indigo-500/10 px-1.5 py-0.2 text-[10px] font-mono font-bold text-indigo-400">
+                                                    {formatHierarchyShortBadge(
+                                                        currentApprovers[0].hierarchyLevel ?? 0,
+                                                        currentApprovers[0].isFounder
+                                                    )}
+                                                </span>
+                                            </span>
+                                            <span className="text-[11px] text-muted-foreground">
+                                                {currentApprovers[0].job_title || currentApprovers[0].email || ""}
+                                            </span>
+                                        </span>
+                                    ) : (
+                                        <span className="text-amber-500 text-xs font-medium">
+                                            Not assigned — managed by HR / Department Manager
+                                        </span>
+                                    )
+                                }
+                            />
+                            <FieldRow label="Roles" value={<span className="capitalize">{accessLabel || roles.join(", ") || "Employee"}</span>} />
                             <FieldRow label="Status" value={profile?.is_active ? <span className="text-emerald-600 font-semibold">Active</span> : <span className="text-muted-foreground">Inactive</span>} />
                             {profile?.desk_extension && <FieldRow label="Desk Ext." value={profile.desk_extension} />}
                             {profile?.birthday && (() => {
@@ -513,62 +531,46 @@ export default function SettingsClient({ profile, roles, accessLabel, employeeId
                 </div>
             </div>
 
-            {/* ── Leave Approvers ── */}
+            {/* ── Reporting Line & Leave Approval (Read-Only, Hierarchy-Driven) ── */}
             <div className="rounded-2xl border border-border/60 bg-card shadow-sm px-5 py-5">
-                <SectionHeader icon={Users} title="Leave Approvers" description="Up to 3 people who can approve your leave. Priority 1 is asked first." />
+                <SectionHeader
+                    icon={Users}
+                    title="Reporting Line & Leave Approval"
+                    description="Your leave and task approvals automatically route to your Direct Reporting Manager set in the Organization Hierarchy."
+                />
 
-                {approvers.length === 0 ? (
-                    <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 mb-3">
-                        <p className="text-sm text-amber-700 dark:text-amber-400 font-medium">⚠ No approvers set — you won&apos;t be able to submit leave requests until you add one.</p>
+                {isFounder ? (
+                    <div className="rounded-xl border border-border/60 bg-muted/20 px-4 py-3 text-xs text-muted-foreground">
+                        As <strong className="text-foreground">Founder / Executive Root</strong>, you sit at the top of the organization hierarchy.
+                    </div>
+                ) : currentApprovers.length === 0 ? (
+                    <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-4 py-3">
+                        <p className="text-sm text-amber-700 dark:text-amber-400 font-medium">
+                            ⚠ No reporting manager assigned yet — please contact HR Admin or your Department Manager to configure your reporting line before submitting leave requests.
+                        </p>
                     </div>
                 ) : (
-                    <div className="space-y-2 mb-3">
-                        {approvers.map(a => (
-                            <div key={a.id} className="flex items-center justify-between rounded-xl border border-border/60 bg-muted/20 px-3 py-2.5">
+                    <div className="space-y-2">
+                        {currentApprovers.map(a => (
+                            <div key={a.id} className="flex items-center justify-between rounded-xl border border-border/60 bg-muted/20 px-3.5 py-3">
                                 <div className="flex items-center gap-3">
-                                    <span className="h-6 w-6 rounded-full bg-brand-taupe/15 text-brand-taupe text-xs font-bold flex items-center justify-center shrink-0">
-                                        {a.priority}
+                                    <span className="h-7 px-2 rounded-lg bg-indigo-500/15 text-indigo-400 text-[11px] font-mono font-bold flex items-center justify-center shrink-0">
+                                        {formatHierarchyShortBadge(a.hierarchyLevel ?? 0, a.isFounder)}
                                     </span>
                                     <div>
                                         <p className="text-sm font-semibold text-foreground">{a.name}</p>
-                                        {a.job_title && <p className="text-[11px] text-muted-foreground">{a.job_title}</p>}
+                                        <p className="text-[11px] text-muted-foreground">
+                                            {[a.job_title, a.email].filter(Boolean).join(" · ") || "Direct Reporting Manager"}
+                                        </p>
                                     </div>
                                 </div>
-                                <button onClick={() => removeApprover(a.id)} className="p-1.5 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors" title="Remove">
-                                    <X className="h-3.5 w-3.5 text-muted-foreground hover:text-red-500" />
-                                </button>
+                                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold text-emerald-500">
+                                    Direct Approver
+                                </span>
                             </div>
                         ))}
                     </div>
                 )}
-
-                {approvers.length < 3 && (
-                    <div className="space-y-2 mb-4">
-                        <Input
-                            placeholder="Search staff to add as approver…"
-                            value={approverSearch}
-                            onChange={e => setApproverSearch(e.target.value)}
-                            className="rounded-xl h-9"
-                        />
-                        {approverSearch && filteredUsers.length > 0 && (
-                            <div className="rounded-xl border border-border divide-y divide-border/50 overflow-hidden max-h-40 overflow-y-auto">
-                                {filteredUsers.slice(0, 6).map(u => (
-                                    <button key={u.id} className="flex items-center justify-between w-full px-3 py-2.5 text-left hover:bg-muted/50 transition-colors" onClick={() => addApprover(u)}>
-                                        <div>
-                                            <p className="text-sm font-medium text-foreground">{u.display_name || u.full_name}</p>
-                                            {u.job_title && <p className="text-[11px] text-muted-foreground">{u.job_title}</p>}
-                                        </div>
-                                        <Plus className="h-4 w-4 text-muted-foreground shrink-0" />
-                                    </button>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-                )}
-
-                <Button size="sm" className="rounded-xl" onClick={saveApprovers} disabled={isPending || savingApprovers}>
-                    <Check className="h-3.5 w-3.5 mr-1.5" />{savingApprovers ? "Saving…" : "Save Approvers"}
-                </Button>
             </div>
 
             {/* ── Work Schedule ── */}

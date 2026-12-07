@@ -74,28 +74,42 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Selected dates contain 0 working days.' }, { status: 400 })
   }
 
-  // Find employee's Direct Reporting Manager (priority 1) and enforce anti-self-approver guard
+  // Find employee's Direct Reporting Manager (priority 1, flat lookup) and enforce guards
   const { data: approverRows } = await supabaseAdmin
     .from('user_approvers')
-    .select('approver_id, approver:user_profiles!user_approvers_approver_id_fkey(is_active)')
+    .select('approver_id, priority')
     .eq('user_id', user.id)
     .order('priority', { ascending: true })
     .limit(1)
 
-  const approverRow = approverRows?.[0] as
-    | { approver_id?: string | null; approver?: { is_active?: boolean } | null }
-    | undefined
-  const approverId = approverRow?.approver_id ?? null
+  const approverId = approverRows?.[0]?.approver_id ?? null
 
-  if (approverId === user.id) {
+  if (!approverId) {
     return NextResponse.json(
-      { error: 'You cannot be your own leave approver. Please contact HR to update your approver.' },
+      {
+        error:
+          'No reporting manager is assigned to your profile yet. Please contact HR Admin or your Department Manager to configure your reporting line before requesting leave.',
+      },
       { status: 400 }
     )
   }
-  if (approverRow?.approver?.is_active === false) {
+
+  if (approverId === user.id) {
     return NextResponse.json(
-      { error: 'Your designated approver is no longer active. Please contact HR to update your approver.' },
+      { error: 'You cannot be your own leave approver. Please contact HR to update your reporting manager.' },
+      { status: 400 }
+    )
+  }
+
+  const { data: approverProfile } = await supabaseAdmin
+    .from('user_profiles')
+    .select('is_active')
+    .eq('id', approverId)
+    .maybeSingle()
+
+  if (!approverProfile || approverProfile.is_active === false) {
+    return NextResponse.json(
+      { error: 'Your designated reporting manager is no longer active. Please contact HR to update your reporting line.' },
       { status: 400 }
     )
   }

@@ -774,12 +774,12 @@ new_year_available = new_year_total + carry_amount`}</Formula>
                     <Step n={4} text="Save — your profile updates immediately across the app and in the Directory." />
                 </div>
 
-                <SubHeading text="Leave Approvers" />
+                <SubHeading text="Reporting Line & Leave Approval" />
                 <div className="space-y-2">
-                    <Step n={1} text="Under Leave Approvers, search for a colleague by name." />
-                    <Step n={2} text="Add them as your approver. You can have up to 3 approvers in priority order." />
-                    <Step n={3} text="Priority 1 is your first choice — they receive the email notification for every request you submit." />
-                    <Step n={4} text="Tap Save Approvers. You must have at least one approver set before you can submit leave." />
+                    <Step n={1} text="Your Direct Reporting Manager is assigned by HR Admin, Founder, or your L1+ Department Manager via Org Hierarchy (never self-selected)." />
+                    <Step n={2} text="Open Settings → Reporting Line & Leave Approval to view your assigned Department, L1–Ln Hierarchy Level, and Direct Approver." />
+                    <Step n={3} text="Your Direct Reporting Manager automatically receives email notifications whenever you submit leave or corrections." />
+                    <Step n={4} text="If your Reporting Manager shows Unassigned, ask HR Admin or your Department Manager to assign it before submitting leave." />
                 </div>
 
                 <SubHeading text="Work Schedule" />

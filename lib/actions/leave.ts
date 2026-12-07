@@ -140,42 +140,43 @@ export async function submitLeaveRequest(params: {
 
   // ── All other leave types: require approver ──────────────────
 
-  // Get primary approver — if none set, reject immediately
-  const { data: approverRow } = await supabase
+  // Get primary approver (flat lookup via supabaseAdmin — never depends on PostgREST FK join name)
+  const { data: approverRows } = await supabaseAdmin
     .from('user_approvers')
-    .select('approver_id, approver:user_profiles!user_approvers_approver_id_fkey(full_name, email, is_active)')
+    .select('approver_id, priority')
     .eq('user_id', user.id)
-    .eq('priority', 1)
-    .maybeSingle()
+    .order('priority', { ascending: true })
+    .limit(1)
 
+  const approverRow = approverRows?.[0]
   if (!approverRow?.approver_id) {
     return {
       success: false,
       error:
-        'You have no leave approver set. Please go to Settings → Leave Approvers and add an approver before submitting a request.',
+        'No reporting manager is assigned to your profile yet. Please contact HR Admin or your Department Manager to configure your reporting line before submitting a leave request.',
     }
   }
 
-  // Anti-self-approval guard: an employee cannot designate themselves as their own leave approver
+  // Anti-self-approval guard
   if (approverRow.approver_id === user.id) {
     return {
       success: false,
       error:
-        'You cannot be your own leave approver. Please go to Settings → Leave Approvers and select a manager or HR approver.',
+        'You cannot be your own leave approver. Please contact HR Admin to update your reporting manager.',
     }
   }
 
-  // Issue #6 fix: check approver is still active
-  const approverProfile = approverRow?.approver as {
-    full_name?: string
-    email?: string
-    is_active?: boolean
-  } | null
-  if (approverProfile?.is_active === false) {
+  const { data: approverProfile } = await supabaseAdmin
+    .from('user_profiles')
+    .select('full_name, email, is_active')
+    .eq('id', approverRow.approver_id)
+    .maybeSingle()
+
+  if (!approverProfile || approverProfile.is_active === false) {
     return {
       success: false,
       error:
-        'Your designated approver is no longer active. Please go to Settings → Leave Approvers and update your approver.',
+        'Your designated reporting manager is no longer active. Please contact HR Admin to update your reporting line.',
     }
   }
 

@@ -18,7 +18,11 @@ import {
   UserCircle2,
   Shield,
   SlidersHorizontal,
+  ArrowUpCircle,
+  ArrowDownCircle,
+  GitBranch,
 } from "lucide-react"
+import { toast } from "sonner"
 import { UserInspectorDrawer, type InspectorTarget } from "@/components/users/user-inspector-drawer"
 
 interface OrgPerson {
@@ -40,6 +44,12 @@ interface OrgPerson {
   managerId: string | null
   isDepartmentHead: boolean
   isLeadership: boolean
+  hierarchyLevel?: number
+  hierarchyBadge?: string
+  canPromoteToLevel?: number | null
+  canDemoteToLevel?: number | null
+  canAssignManager?: boolean
+  eligibleManagers?: Array<{ id: string; name: string; badge: string }>
 }
 
 interface OrgDepartmentNode {
@@ -113,63 +123,239 @@ function PersonRow({
   person,
   compact = false,
   onSelect,
+  onHierarchyUpdated,
 }: {
   person: OrgPerson
   compact?: boolean
   onSelect: (p: OrgPerson) => void
+  onHierarchyUpdated?: () => void
 }) {
+  const [busy, setBusy] = useState(false)
+  const [editingMgr, setEditingMgr] = useState(false)
+  const [nextMgrId, setNextMgrId] = useState(person.managerId ?? "")
+
+  const handleLevelChange = async (desiredLevel: number) => {
+    if (!person.portalUserId || busy) return
+    setBusy(true)
+    try {
+      const res = await fetch("/api/hierarchy/promote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetUserId: person.portalUserId, desiredLevel }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error || "Could not update hierarchy level")
+      toast.success(`${person.name} is now ${desiredLevel === 0 ? "IC" : `L${desiredLevel}`}`)
+      onHierarchyUpdated?.()
+    } catch (err: any) {
+      toast.error(err?.message || "Hierarchy update failed")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleReassignManager = async (managerId: string) => {
+    if (!person.portalUserId || !managerId || busy) return
+    setBusy(true)
+    try {
+      const res = await fetch("/api/hierarchy/reporting", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetUserId: person.portalUserId, managerId }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error || "Could not update reporting line")
+      toast.success(`Updated reporting manager for ${person.name}`)
+      setEditingMgr(false)
+      onHierarchyUpdated?.()
+    } catch (err: any) {
+      toast.error(err?.message || "Reporting update failed")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const levelBadge = person.hierarchyBadge || (person.isLeadership ? "Founder" : "IC")
+  const hasQuickActions =
+    person.portalUserId &&
+    (person.canPromoteToLevel != null || person.canDemoteToLevel != null || person.canAssignManager)
+
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(person)}
-      className={`w-full text-left flex items-center gap-3 rounded-xl border bg-background/70 ${
+    <div
+      className={`w-full rounded-xl border bg-background/70 ${
         compact ? "px-3 py-2" : "px-3.5 py-2.5"
       } ${
         !person.isActive
           ? "border-amber-500/40 opacity-85"
           : "border-border/60 hover:border-primary/50"
-      } hover:bg-muted/40 transition-all cursor-pointer group`}
+      } transition-all`}
     >
-      <Avatar person={person} size={compact ? "sm" : "md"} />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="font-semibold text-sm text-foreground truncate group-hover:text-primary transition-colors">
-            {person.name}
-          </span>
-          {person.accessLabel && (
+      <button
+        type="button"
+        onClick={() => onSelect(person)}
+        className="w-full text-left flex items-center gap-3 cursor-pointer group"
+      >
+        <Avatar person={person} size={compact ? "sm" : "md"} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="font-semibold text-sm text-foreground truncate group-hover:text-primary transition-colors">
+              {person.name}
+            </span>
             <span
-              className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${person.accessBadgeClass}`}
+              className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-mono font-bold ${
+                (person.hierarchyLevel ?? 0) >= 99
+                  ? "border-orange-500/40 bg-orange-500/15 text-orange-400"
+                  : (person.hierarchyLevel ?? 0) >= 1
+                  ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-300"
+                  : "border-border bg-muted text-muted-foreground"
+              }`}
             >
-              <Shield className="h-2.5 w-2.5" />
-              {person.accessLabel}
+              {levelBadge}
             </span>
-          )}
-          {person.isDepartmentHead && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-400 border border-indigo-500/30">
-              <Crown className="h-2.5 w-2.5" /> Head
-            </span>
-          )}
-          {!person.isActive && (
-            <span className="inline-flex items-center rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-500 border border-amber-500/35">
-              Pending / Inactive
-            </span>
-          )}
-          {!person.isPortalRegistered && (
-            <span className="inline-flex items-center rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-400 border border-sky-500/30">
-              Lark Only
-            </span>
+            {person.accessLabel && (
+              <span
+                className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${person.accessBadgeClass}`}
+              >
+                <Shield className="h-2.5 w-2.5" />
+                {person.accessLabel}
+              </span>
+            )}
+            {person.isDepartmentHead && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-400 border border-indigo-500/30">
+                <Crown className="h-2.5 w-2.5" /> Head
+              </span>
+            )}
+            {!person.isActive && (
+              <span className="inline-flex items-center rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-500 border border-amber-500/35">
+                Pending / Inactive
+              </span>
+            )}
+            {!person.isPortalRegistered && (
+              <span className="inline-flex items-center rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-400 border border-sky-500/30">
+                Lark Only
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground truncate">{person.title}</p>
+          {person.email && (
+            <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground/80 truncate max-w-full mt-0.5">
+              <Mail className="h-3 w-3 shrink-0" />
+              <span className="truncate">{person.email}</span>
+            </div>
           )}
         </div>
-        <p className="text-xs text-muted-foreground truncate">{person.title}</p>
-        {person.email && (
-          <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground/80 truncate max-w-full mt-0.5">
-            <Mail className="h-3 w-3 shrink-0" />
-            <span className="truncate">{person.email}</span>
-          </div>
-        )}
-      </div>
-      <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground/50 group-hover:text-primary shrink-0 transition-colors" />
-    </button>
+        <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground/50 group-hover:text-primary shrink-0 transition-colors" />
+      </button>
+
+      {hasQuickActions && (
+        <div className="mt-2 pt-2 border-t border-border/50 flex flex-wrap items-center gap-1.5">
+          {person.canPromoteToLevel != null && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleLevelChange(person.canPromoteToLevel!)}
+              className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-0.5 text-[10px] font-bold text-indigo-300 cursor-pointer disabled:opacity-50"
+            >
+              <ArrowUpCircle className="h-3 w-3" />
+              Promote to L{person.canPromoteToLevel}
+            </button>
+          )}
+          {person.canDemoteToLevel != null && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleLevelChange(person.canDemoteToLevel!)}
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/50 hover:bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground cursor-pointer disabled:opacity-50"
+            >
+              <ArrowDownCircle className="h-3 w-3" />
+              Set {person.canDemoteToLevel === 0 ? "IC" : `L${person.canDemoteToLevel}`}
+            </button>
+          )}
+          {person.canAssignManager && (
+            <button
+              type="button"
+              onClick={() => {
+                setNextMgrId(person.managerId ?? person.eligibleManagers?.[0]?.id ?? "")
+                setEditingMgr(v => !v)
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-background hover:bg-muted px-2 py-0.5 text-[10px] font-semibold text-foreground cursor-pointer"
+            >
+              <GitBranch className="h-3 w-3 text-primary" />
+              Reports To
+            </button>
+          )}
+          {editingMgr && person.eligibleManagers && person.eligibleManagers.length > 0 && (
+            <div className="w-full flex items-center gap-1.5 mt-1">
+              <select
+                value={nextMgrId}
+                onChange={e => setNextMgrId(e.target.value)}
+                className="flex-1 h-7 rounded-lg border border-input bg-background px-2 text-[11px] text-foreground"
+              >
+                {person.eligibleManagers.map(m => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.badge})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={busy || !nextMgrId}
+                onClick={() => handleReassignManager(nextMgrId)}
+                className="h-7 rounded-lg bg-primary px-2.5 text-[11px] font-bold text-primary-foreground disabled:opacity-50 cursor-pointer"
+              >
+                Save
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function OrgTreeBranch({
+  person,
+  reportsByManager,
+  onSelectPerson,
+  onHierarchyUpdated,
+  visited = new Set<string>(),
+  depth = 0,
+}: {
+  person: OrgPerson
+  reportsByManager: Map<string, OrgPerson[]>
+  onSelectPerson: (p: OrgPerson) => void
+  onHierarchyUpdated?: () => void
+  visited?: Set<string>
+  depth?: number
+}) {
+  const nextVisited = new Set(visited)
+  nextVisited.add(person.id)
+  const children = (reportsByManager.get(person.id) ?? []).filter(c => !nextVisited.has(c.id))
+
+  return (
+    <div className="space-y-1.5">
+      <PersonRow
+        person={person}
+        compact={depth > 0}
+        onSelect={onSelectPerson}
+        onHierarchyUpdated={onHierarchyUpdated}
+      />
+      {children.length > 0 && (
+        <div className="pl-5 border-l-2 border-border/60 ml-4 space-y-1.5">
+          {children.map(child => (
+            <OrgTreeBranch
+              key={child.id}
+              person={child}
+              reportsByManager={reportsByManager}
+              onSelectPerson={onSelectPerson}
+              onHierarchyUpdated={onHierarchyUpdated}
+              visited={nextVisited}
+              depth={depth + 1}
+            />
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -178,11 +364,13 @@ function DepartmentBranch({
   searchQuery,
   depth = 0,
   onSelectPerson,
+  onHierarchyUpdated,
 }: {
   dept: OrgDepartmentNode
   searchQuery: string
   depth?: number
   onSelectPerson: (p: OrgPerson) => void
+  onHierarchyUpdated?: () => void
 }) {
   const [expanded, setExpanded] = useState(true)
 
@@ -192,32 +380,58 @@ function DepartmentBranch({
     p.name.toLowerCase().includes(q) ||
     p.email.toLowerCase().includes(q) ||
     p.title.toLowerCase().includes(q) ||
-    p.accessLabel.toLowerCase().includes(q)
+    p.accessLabel.toLowerCase().includes(q) ||
+    (p.hierarchyBadge || "").toLowerCase().includes(q)
 
   const deptNameMatches = !q || dept.name.toLowerCase().includes(q)
-  const filteredHead = dept.head && (deptNameMatches || matchesPerson(dept.head)) ? dept.head : null
-  const filteredMembers = deptNameMatches ? dept.members : dept.members.filter(matchesPerson)
+  const allDeptPeople = [...(dept.head ? [dept.head] : []), ...dept.members]
+  const peopleById = new Map(allDeptPeople.map(p => [p.id, p]))
 
-  const memberIds = new Set(dept.members.map(m => m.id))
-  const topMembers = filteredMembers.filter(m => !m.managerId || !memberIds.has(m.managerId))
-  const reportsByManager = new Map<string, OrgPerson[]>()
-  for (const m of filteredMembers) {
-    if (m.managerId && memberIds.has(m.managerId)) {
-      const list = reportsByManager.get(m.managerId) ?? []
-      list.push(m)
-      reportsByManager.set(m.managerId, list)
+  // Retain full ancestor paths for any nested person matching search query
+  const visibleIds = new Set<string>()
+  for (const p of allDeptPeople) {
+    if (deptNameMatches || matchesPerson(p)) {
+      visibleIds.add(p.id)
+      let cursor = p.managerId
+      const seen = new Set<string>([p.id])
+      while (cursor && peopleById.has(cursor) && !seen.has(cursor)) {
+        seen.add(cursor)
+        visibleIds.add(cursor)
+        cursor = peopleById.get(cursor)?.managerId ?? null
+      }
     }
   }
 
-  const totalCount = (dept.head ? 1 : 0) + dept.members.length
+  const visiblePeople = allDeptPeople.filter(p => visibleIds.has(p.id))
+  const reportsByManager = new Map<string, OrgPerson[]>()
+  const rootPeople: OrgPerson[] = []
+  for (const p of visiblePeople) {
+    if (p.managerId && visibleIds.has(p.managerId)) {
+      const list = reportsByManager.get(p.managerId) ?? []
+      list.push(p)
+      reportsByManager.set(p.managerId, list)
+    } else {
+      rootPeople.push(p)
+    }
+  }
+  rootPeople.sort((a, b) => (b.hierarchyLevel ?? 0) - (a.hierarchyLevel ?? 0) || a.name.localeCompare(b.name))
+  for (const list of reportsByManager.values()) {
+    list.sort((a, b) => (b.hierarchyLevel ?? 0) - (a.hierarchyLevel ?? 0) || a.name.localeCompare(b.name))
+  }
 
-  if (
-    q &&
-    !deptNameMatches &&
-    !filteredHead &&
-    filteredMembers.length === 0 &&
-    dept.subDepartments.length === 0
-  ) {
+  // Compute level distribution summary (e.g. "1 L3 · 3 L2 · 4 L1 · 2 IC")
+  const levelCounts = new Map<number, number>()
+  for (const p of allDeptPeople) {
+    const lvl = p.hierarchyLevel ?? 0
+    levelCounts.set(lvl, (levelCounts.get(lvl) ?? 0) + 1)
+  }
+  const levelSummaryParts = Array.from(levelCounts.entries())
+    .sort((a, b) => b[0] - a[0])
+    .map(([lvl, cnt]) => `${cnt} ${lvl <= 0 ? "IC" : `L${lvl}`}`)
+
+  const totalCount = allDeptPeople.length
+
+  if (q && !deptNameMatches && visiblePeople.length === 0 && dept.subDepartments.length === 0) {
     return null
   }
 
@@ -235,9 +449,9 @@ function DepartmentBranch({
             </div>
             <div className="min-w-0">
               <h3 className="font-semibold text-sm text-foreground truncate">{dept.name}</h3>
-              {dept.description && (
-                <p className="text-xs text-muted-foreground truncate">{dept.description}</p>
-              )}
+              <p className="text-[11px] text-muted-foreground truncate">
+                {levelSummaryParts.length > 0 ? levelSummaryParts.join(" · ") : dept.description || "Empty department"}
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -254,49 +468,24 @@ function DepartmentBranch({
 
         {expanded && (
           <div className="p-4 space-y-3">
-            {filteredHead && (
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400 mb-1.5">
-                  Department Head
+            {rootPeople.length > 0 ? (
+              <div className="space-y-2">
+                {rootPeople.map(person => (
+                  <OrgTreeBranch
+                    key={person.id}
+                    person={person}
+                    reportsByManager={reportsByManager}
+                    onSelectPerson={onSelectPerson}
+                    onHierarchyUpdated={onHierarchyUpdated}
+                  />
+                ))}
+              </div>
+            ) : (
+              dept.subDepartments.length === 0 && (
+                <p className="text-xs text-muted-foreground italic py-1">
+                  No members assigned to this department yet.
                 </p>
-                <PersonRow person={filteredHead} onSelect={onSelectPerson} />
-              </div>
-            )}
-
-            {topMembers.length > 0 && (
-              <div>
-                {filteredHead && (
-                  <div className="flex items-center gap-2 my-2">
-                    <div className="h-4 w-px bg-border ml-5" />
-                    <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                      Team Members ({filteredMembers.length})
-                    </span>
-                  </div>
-                )}
-                <div className="space-y-2">
-                  {topMembers.map(member => {
-                    const directs = reportsByManager.get(member.id) ?? []
-                    return (
-                      <div key={member.id} className="space-y-1.5">
-                        <PersonRow person={member} compact onSelect={onSelectPerson} />
-                        {directs.length > 0 && (
-                          <div className="pl-6 border-l-2 border-border/60 ml-4 space-y-1.5">
-                            {directs.map(rep => (
-                              <PersonRow key={rep.id} person={rep} compact onSelect={onSelectPerson} />
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-
-            {!filteredHead && topMembers.length === 0 && dept.subDepartments.length === 0 && (
-              <p className="text-xs text-muted-foreground italic py-1">
-                No members assigned to this department yet.
-              </p>
+              )
             )}
 
             {dept.subDepartments.length > 0 && (
@@ -308,6 +497,7 @@ function DepartmentBranch({
                     searchQuery={searchQuery}
                     depth={depth + 1}
                     onSelectPerson={onSelectPerson}
+                    onHierarchyUpdated={onHierarchyUpdated}
                   />
                 ))}
               </div>
@@ -579,6 +769,7 @@ export default function HierarchyPage() {
                   dept={dept}
                   searchQuery={search}
                   onSelectPerson={openPerson}
+                  onHierarchyUpdated={() => loadHierarchy(statusFilter)}
                 />
               ))}
             </div>

@@ -10,9 +10,20 @@ import {
   ACCESS_TIER_DEFINITIONS,
   type AccessLevel,
   canManageOrg,
+  isFounderEmail,
   isPrivilegedDirectoryViewer,
   resolveInitialAccessFromLark,
 } from '@/lib/rbac'
+import {
+  FOUNDER_HIERARCHY_LEVEL,
+  canAssignReportingManager,
+  canDemoteToLevel,
+  canPromoteToLevel,
+  formatHierarchyShortBadge,
+  getDepartmentMaxLevel,
+  isFounderNode,
+} from '@/lib/hierarchy-engine'
+import { loadAllHierarchyNodes } from '@/lib/hierarchy-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,6 +46,12 @@ export interface OrgPerson {
   managerId: string | null
   isDepartmentHead: boolean
   isLeadership: boolean
+  hierarchyLevel?: number
+  hierarchyBadge?: string
+  canPromoteToLevel?: number | null
+  canDemoteToLevel?: number | null
+  canAssignManager?: boolean
+  eligibleManagers?: Array<{ id: string; name: string; badge: string }>
 }
 
 export interface OrgDepartmentNode {
@@ -179,8 +196,8 @@ export async function GET(request: NextRequest) {
   const effectiveStatus = canSeeInactive ? statusParam : 'active'
   const isAdmin = canManageOrg(caller.access.accessLevel)
 
-  // Always load live Portal DB users + departments + D1 department heads + RBAC access map
-  const [deptsRes, profilesRes, approversRes, deptHeadMap, staffAccess, larkResult] = await Promise.all([
+  // Always load live Portal DB users + departments + D1 department heads + RBAC access map + L1-Ln hierarchy nodes
+  const [deptsRes, profilesRes, approversRes, deptHeadMap, staffAccess, larkResult, hierarchyState] = await Promise.all([
     supabaseAdmin.from('departments').select('id, name, description').order('name'),
     supabaseAdmin
       .from('user_profiles')
@@ -193,7 +210,119 @@ export async function GET(request: NextRequest) {
     getDepartmentHeadMap(),
     listAllStaffAccessMap(),
     tryFetchLarkData(),
+    loadAllHierarchyNodes(),
   ])
+
+  const { nodesByUser } = hierarchyState
+  const callerNode = nodesByUser.get(caller.userId) ?? {
+    userId: caller.userId,
+    departmentId: null,
+    hierarchyLevel: isFounderEmail(caller.email) ? FOUNDER_HIERARCHY_LEVEL : 0,
+    reportsToUserId: null,
+    isFounder: isFounderEmail(caller.email),
+  }
+
+  const computePersonHierarchyMeta = (portalUserId: string | null, fallbackEmail: string) => {
+    if (!portalUserId) {
+      const f = isFounderEmail(fallbackEmail)
+      return {
+        hierarchyLevel: f ? FOUNDER_HIERARCHY_LEVEL : 0,
+        hierarchyBadge: formatHierarchyShortBadge(f ? FOUNDER_HIERARCHY_LEVEL : 0, f),
+        canPromoteToLevel: null as number | null,
+        canDemoteToLevel: null as number | null,
+        canAssignManager: false,
+        eligibleManagers: [] as Array<{ id: string; name: string; badge: string }>,
+      }
+    }
+    const targetNode = nodesByUser.get(portalUserId)
+    if (!targetNode) {
+      return {
+        hierarchyLevel: 0,
+        hierarchyBadge: 'IC',
+        canPromoteToLevel: null,
+        canDemoteToLevel: null,
+        canAssignManager: false,
+        eligibleManagers: [],
+      }
+    }
+
+    let nextPromote: number | null = null
+    if (isFounderNode(callerNode) && !isFounderNode(targetNode) && targetNode.departmentId) {
+      const deptMax = getDepartmentMaxLevel(nodesByUser.values(), targetNode.departmentId)
+      const candidateLvl = Math.min(20, Math.max(targetNode.hierarchyLevel + 1, targetNode.hierarchyLevel === 0 ? 1 : targetNode.hierarchyLevel + 1))
+      if (
+        candidateLvl <= deptMax + 1 &&
+        canPromoteToLevel({
+          actor: callerNode,
+          target: targetNode,
+          desiredLevel: candidateLvl,
+          allNodes: nodesByUser,
+        }).allowed
+      ) {
+        nextPromote = candidateLvl
+      }
+    } else if (!isFounderNode(callerNode) && callerNode.hierarchyLevel >= 2) {
+      const desired = callerNode.hierarchyLevel - 1
+      if (
+        canPromoteToLevel({
+          actor: callerNode,
+          target: targetNode,
+          desiredLevel: desired,
+          allNodes: nodesByUser,
+        }).allowed
+      ) {
+        nextPromote = desired
+      }
+    }
+
+    let nextDemote: number | null = null
+    if (!isFounderNode(targetNode) && targetNode.hierarchyLevel >= 1) {
+      const desired = targetNode.hierarchyLevel - 1
+      if (
+        canDemoteToLevel({
+          actor: callerNode,
+          target: targetNode,
+          desiredLevel: desired,
+          allNodes: nodesByUser,
+        }).allowed
+      ) {
+        nextDemote = desired
+      }
+    }
+
+    const eligibleManagers: Array<{ id: string; name: string; badge: string }> = []
+    if (!isFounderNode(targetNode) && targetNode.userId !== callerNode.userId) {
+      for (const candNode of nodesByUser.values()) {
+        if (candNode.userId === targetNode.userId) continue
+        const prof = hierarchyState.profilesByUser.get(candNode.userId)
+        if (!prof || !prof.is_active) continue
+        if (
+          canAssignReportingManager({
+            actor: callerNode,
+            target: targetNode,
+            proposedManager: candNode,
+            allNodes: nodesByUser,
+          }).allowed
+        ) {
+          eligibleManagers.push({
+            id: candNode.userId,
+            name: prof.display_name || prof.full_name || prof.email,
+            badge: formatHierarchyShortBadge(candNode.hierarchyLevel, candNode.isFounder),
+          })
+        }
+      }
+      eligibleManagers.sort((a, b) => a.name.localeCompare(b.name))
+    }
+
+    return {
+      hierarchyLevel: targetNode.hierarchyLevel,
+      hierarchyBadge: formatHierarchyShortBadge(targetNode.hierarchyLevel, targetNode.isFounder),
+      canPromoteToLevel: nextPromote,
+      canDemoteToLevel: nextDemote,
+      canAssignManager: eligibleManagers.length > 0,
+      eligibleManagers,
+    }
+  }
 
   const managerByUser = new Map<string, string>()
   for (const a of approversRes.data ?? []) {
@@ -230,6 +359,8 @@ export async function GET(request: NextRequest) {
     const isLeadership = ['founder', 'admin', 'director'].includes(accessLevel)
     const displayName = (p.display_name || p.full_name || email.split('@')[0] || 'Team Member').trim()
 
+    const hNode = nodesByUser.get(p.id)
+    const hMeta = computePersonHierarchyMeta(p.id, email)
     const person: OrgPerson = {
       id: p.id,
       portalUserId: p.id,
@@ -246,9 +377,10 @@ export async function GET(request: NextRequest) {
       avatarUrl: staffAccess.avatarByUserId.get(p.id) ?? null,
       departmentId: p.department_id || null,
       departmentName: p.department_id ? deptNameById.get(p.department_id) ?? null : null,
-      managerId: managerByUser.get(p.id) ?? null,
+      managerId: hNode?.reportsToUserId ?? managerByUser.get(p.id) ?? null,
       isDepartmentHead: deptHeadIds.has(p.id),
       isLeadership,
+      ...hMeta,
     }
 
     portalById.set(p.id, person)
@@ -287,6 +419,7 @@ export async function GET(request: NextRequest) {
       } else {
         const initLevel = resolveInitialAccessFromLark(email, lu.title)
         const tier = ACCESS_TIER_DEFINITIONS[initLevel]
+        const larkMeta = computePersonHierarchyMeta(null, email)
         mergedByKey.set(key, {
           id: lu.open_id,
           portalUserId: null,
@@ -306,6 +439,7 @@ export async function GET(request: NextRequest) {
           managerId: lu.leaderOpenId ? openIdToKey.get(lu.leaderOpenId) ?? lu.leaderOpenId : null,
           isDepartmentHead: false,
           isLeadership: ['founder', 'admin', 'director'].includes(initLevel),
+          ...larkMeta,
         })
       }
     }
@@ -431,6 +565,13 @@ export async function GET(request: NextRequest) {
       isAdmin,
       canSeeInactive,
       statusFilter: effectiveStatus,
+      viewer: {
+        userId: caller.userId,
+        hierarchyLevel: callerNode.hierarchyLevel,
+        hierarchyBadge: formatHierarchyShortBadge(callerNode.hierarchyLevel, callerNode.isFounder),
+        isFounder: Boolean(callerNode.isFounder),
+        departmentId: callerNode.departmentId,
+      },
       leaders,
       departments: topDepartments,
       unassigned,
@@ -513,6 +654,13 @@ export async function GET(request: NextRequest) {
     isAdmin,
     canSeeInactive,
     statusFilter: effectiveStatus,
+    viewer: {
+      userId: caller.userId,
+      hierarchyLevel: callerNode.hierarchyLevel,
+      hierarchyBadge: formatHierarchyShortBadge(callerNode.hierarchyLevel, callerNode.isFounder),
+      isFounder: Boolean(callerNode.isFounder),
+      departmentId: callerNode.departmentId,
+    },
     leaders,
     departments,
     unassigned,

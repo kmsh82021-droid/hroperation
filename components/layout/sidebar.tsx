@@ -114,6 +114,12 @@ const navGroups: NavGroup[] = [
         icon: ClipboardList,
         tiers: ["founder", "admin", "director", "hr_admin", "manager"],
       },
+      {
+        href: "/requisitions",
+        label: "Hiring Requests",
+        icon: UserPlus,
+        tiers: ["founder", "admin", "director", "hr_admin", "hr_executive", "manager"],
+      },
     ],
   },
   {

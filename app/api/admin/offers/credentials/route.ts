@@ -14,6 +14,11 @@ import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { syncJobAssignmentToSupabase1 } from '@/lib/sync-job-assignment'
 import { isAcceptableTempPassword, isOfficialTeamEmail } from '@/lib/official-account'
+import { upsertProvisionedHierarchyNode } from '@/lib/hierarchy-server'
+import {
+  getHiringRequisitionByIdFromMongo,
+  recordHireAgainstRequisitionInMongo,
+} from '@/lib/requisitions-mongo'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,6 +43,7 @@ export async function POST(request: NextRequest) {
     temp_password?: string
     candidate_dob?: string
     acceptance_email_verified?: boolean
+    requisition_id?: string
   }
   try {
     body = await request.json()
@@ -207,6 +213,11 @@ export async function POST(request: NextRequest) {
     }
 
     if (provisionedUserId) {
+      const cleanRequisitionId = String(body.requisition_id || '').trim()
+      const requisition = cleanRequisitionId
+        ? await getHiringRequisitionByIdFromMongo(cleanRequisitionId).catch(() => null)
+        : null
+
       await (supabaseAdmin as any).from('user_profiles').upsert(
         {
           id: provisionedUserId,
@@ -216,6 +227,7 @@ export async function POST(request: NextRequest) {
           designation: offer.role_title || null,
           phone: offer.candidate_phone || null,
           joining_date: offer.joined_date || null,
+          ...(requisition?.department_id ? { department_id: requisition.department_id } : {}),
           ...(parsedDob?.isoDate ? { birthday: parsedDob.isoDate } : {}),
           is_active: true,
         },
@@ -224,6 +236,8 @@ export async function POST(request: NextRequest) {
 
       const initialLevel: AccessLevel = isFounderEmail(officialEmail)
         ? 'founder'
+        : requisition && requisition.target_hierarchy_level >= 1
+        ? 'manager'
         : offer.track.toLowerCase().includes('intern')
         ? 'intern'
         : 'employee'
@@ -244,6 +258,28 @@ export async function POST(request: NextRequest) {
         personalEmail: offer.candidate_email,
         dob: parsedDob?.isoDate ?? null,
       })
+
+      if (requisition) {
+        const interimManagerId = requisition.suggested_manager_id || requisition.requested_by_user_id
+        const interimManagerName =
+          requisition.suggested_manager_name || requisition.requested_by_name
+        await upsertProvisionedHierarchyNode({
+          userId: provisionedUserId,
+          departmentId: requisition.department_id,
+          hierarchyLevel: requisition.target_hierarchy_level,
+          reportsToUserId: interimManagerId,
+          actorId: caller.userId,
+        })
+        await recordHireAgainstRequisitionInMongo({
+          requisitionId: requisition.id,
+          linkedOfferId: offer.id,
+          hiredUserId: provisionedUserId,
+          hiredUserName: cleanName,
+          hiredUserEmail: officialEmail,
+          interimManagerId,
+          interimManagerName,
+        })
+      }
     }
   } catch (err) {
     console.warn('[Official Account] Pre-provision warning:', err)

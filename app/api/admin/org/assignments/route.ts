@@ -64,40 +64,22 @@ export async function PATCH(request: NextRequest) {
     }
   }
 
-  // 2. Update Direct Reporting Manager (priority 1 in user_approvers)
+  // 2. Update Direct Reporting Manager (routed through unified hierarchy engine)
   if (body.manager_id !== undefined) {
-    if (body.manager_id && body.manager_id === body.user_id) {
+    const { setReportingLine } = await import('@/lib/hierarchy-server')
+    const lineRes = await setReportingLine({
+      actorId: caller.userId,
+      actorEmail: caller.email,
+      actorAccessLevel: caller.access.accessLevel,
+      targetUserId: body.user_id,
+      proposedManagerId: body.manager_id || null,
+      enforceLHierarchyRules: false,
+    })
+    if (!lineRes.ok) {
       return NextResponse.json(
-        { error: 'An employee cannot be their own direct manager.' },
-        { status: 400 }
+        { error: lineRes.error || 'Failed to update reporting manager.' },
+        { status: lineRes.status ?? 400 }
       )
-    }
-
-    const { error: delErr } = await supabaseAdmin
-      .from('user_approvers')
-      .delete()
-      .eq('user_id', body.user_id)
-      .eq('priority', 1)
-
-    if (delErr) {
-      return NextResponse.json({ error: delErr.message }, { status: 500 })
-    }
-
-    if (body.manager_id) {
-      await supabaseAdmin
-        .from('user_approvers')
-        .delete()
-        .eq('user_id', body.user_id)
-        .eq('approver_id', body.manager_id)
-
-      const { error: insErr } = await supabaseAdmin.from('user_approvers').insert({
-        user_id: body.user_id,
-        approver_id: body.manager_id,
-        priority: 1,
-      })
-      if (insErr) {
-        return NextResponse.json({ error: insErr.message }, { status: 500 })
-      }
     }
   }
 
@@ -134,5 +116,7 @@ export async function PATCH(request: NextRequest) {
     }
   }
 
+  const { revalidateHierarchyPaths } = await import('@/lib/hierarchy-server')
+  revalidateHierarchyPaths()
   return NextResponse.json({ success: true })
 }

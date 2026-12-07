@@ -101,7 +101,7 @@ LEAVE (Sidebar → Leave):
 - Half-day: choose "Morning Only" or "Afternoon Only" when submitting (counts as 0.5 days)
 - Withdraw: Leave page → find the request (works on pending OR approved) → Withdraw → confirm. Days return to balance instantly. Approver + accounts notified automatically.
 - After withdrawal: request stays visible under the "Withdrawn" tab. Can download a withdrawal record PDF (marked WITHDRAWN — audit reference only).
-- Set approvers: Settings → "Leave Approvers" → search name → add up to 3 → Save
+- Leave approver / Reporting line: Read-only in Settings → "Reporting Line & Leave Approval" (assigned centrally by HR Admin / Founder / L1+ Department Manager in Org Hierarchy; employees cannot choose their own approvers)
 
 TIMESHEETS (Sidebar → Timesheets): Month or custom date range — shows clock times, breaks, hours, status per day
 

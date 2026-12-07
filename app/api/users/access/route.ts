@@ -281,44 +281,26 @@ export async function PATCH(request: NextRequest) {
     }
   }
 
-  // ── 4. Reporting Manager (priority 1 in user_approvers) ────
+  // ── 4. Reporting Manager (routed through unified hierarchy engine) ────
   if (body.managerId !== undefined) {
     if (!canManageOrg(caller.access.accessLevel)) {
       return NextResponse.json({ error: 'Not authorized to update reporting manager.' }, { status: 403 })
     }
-    if (body.managerId && body.managerId === targetUserId) {
-      return NextResponse.json({ error: 'An employee cannot report to themselves.' }, { status: 400 })
-    }
-
-    await supabaseAdmin
-      .from('user_approvers')
-      .delete()
-      .eq('user_id', targetUserId)
-      .eq('priority', 1)
-
-    if (body.managerId) {
-      await supabaseAdmin
-        .from('user_approvers')
-        .delete()
-        .eq('user_id', targetUserId)
-        .eq('approver_id', body.managerId)
-
-      const { error: mgrErr } = await supabaseAdmin.from('user_approvers').insert({
-        user_id: targetUserId,
-        approver_id: body.managerId,
-        priority: 1,
-      })
-      if (mgrErr) return NextResponse.json({ error: mgrErr.message }, { status: 500 })
-    }
-
-    await writeAuditLog({
+    const { setReportingLine } = await import('@/lib/hierarchy-server')
+    const lineRes = await setReportingLine({
       actorId: caller.userId,
       actorEmail: caller.email,
-      action: 'approver_updated',
-      entityTable: 'user_approvers',
-      entityId: targetUserId,
-      afterData: { manager_id: body.managerId || null },
+      actorAccessLevel: caller.access.accessLevel,
+      targetUserId,
+      proposedManagerId: body.managerId || null,
+      enforceLHierarchyRules: false,
     })
+    if (!lineRes.ok) {
+      return NextResponse.json(
+        { error: lineRes.error || 'Failed to update reporting manager.' },
+        { status: lineRes.status ?? 400 }
+      )
+    }
     appliedChanges.push('manager')
   }
 
@@ -476,6 +458,7 @@ export async function PATCH(request: NextRequest) {
     appliedChanges.push('employee_id')
   }
 
+  revalidatePath('/settings')
   revalidatePath('/directory')
   revalidatePath('/hierarchy')
   revalidatePath('/admin/users')

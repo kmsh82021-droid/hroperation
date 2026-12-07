@@ -6,6 +6,7 @@ import { getWorkSchedule } from "@/lib/actions/schedule"
 import { getProfileExtras } from "@/lib/actions/settings"
 import { getEmployeeIdForUserInD1 } from "@/lib/offers-d1"
 import { ACCESS_TIER_DEFINITIONS, canManageOrg } from "@/lib/rbac"
+import { getUserReportingSnapshot } from "@/lib/hierarchy-server"
 
 export const dynamic = "force-dynamic"
 
@@ -19,8 +20,7 @@ export default async function SettingsPage() {
     { data: bdayRow },
     { data: dept },
     { data: loc },
-    { data: approversData },
-    { data: allUsers },
+    reportingSnapshot,
     authAdminRes,
     schedule,
     extras,
@@ -42,19 +42,7 @@ export default async function SettingsPage() {
       ),
     supabaseAdmin.from("departments").select("id, name"),
     supabaseAdmin.from("locations").select("id, name"),
-    // Current user's approvers with their profile info
-    supabaseAdmin
-      .from("user_approvers")
-      .select("approver_id, priority, approver:user_profiles!user_approvers_approver_id_fkey(id, full_name, display_name, job_title:designation)")
-      .eq("user_id", user.id)
-      .order("priority"),
-    // All active users for the approver picker (excluding self)
-    supabaseAdmin
-      .from("user_profiles")
-      .select("id, full_name, display_name, job_title:designation")
-      .eq("is_active", true)
-      .neq("id", user.id)
-      .order("full_name"),
+    getUserReportingSnapshot(user.id),
     supabaseAdmin.auth.admin.getUserById(user.id).catch(() => ({ data: { user: null } })),
     getWorkSchedule(user.id),
     getProfileExtras(user.id),
@@ -65,12 +53,19 @@ export default async function SettingsPage() {
   const userMeta = (authAdminRes?.data?.user?.user_metadata ?? {}) as Record<string, unknown>
   const accessTier = ACCESS_TIER_DEFINITIONS[user.accessLevel]
 
-  const currentApprovers = (approversData ?? []).map((a: any) => ({
-    id: a.approver_id as string,
-    name: (a.approver?.display_name || a.approver?.full_name || "Unknown") as string,
-    job_title: (a.approver?.job_title ?? null) as string | null,
-    priority: a.priority as number,
-  }))
+  const currentApprovers = reportingSnapshot.manager
+    ? [
+        {
+          id: reportingSnapshot.manager.id,
+          name: reportingSnapshot.manager.name,
+          email: reportingSnapshot.manager.email,
+          job_title: reportingSnapshot.manager.designation,
+          hierarchyLevel: reportingSnapshot.manager.hierarchyLevel,
+          isFounder: reportingSnapshot.manager.isFounder,
+          priority: 1,
+        },
+      ]
+    : []
 
   const p: any = dbProfile ?? {}
   const mergedProfile = {
@@ -98,11 +93,12 @@ export default async function SettingsPage() {
       roles={roles}
       accessLabel={accessTier?.label ?? "Employee"}
       employeeId={employeeId}
+      hierarchyLevel={reportingSnapshot.hierarchyLevel}
+      isFounder={reportingSnapshot.isFounder}
       canEditOrgFields={canManageOrg(user.accessLevel)}
       departments={dept ?? []}
       locations={loc ?? []}
       currentApprovers={currentApprovers}
-      allUsers={(allUsers ?? []) as { id: string; full_name: string; display_name: string | null; job_title: string | null }[]}
       schedule={schedule}
     />
   )

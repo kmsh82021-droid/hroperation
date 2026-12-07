@@ -133,44 +133,26 @@ export async function setApprovers(approverIds: string[], targetUserId?: string)
   const ctx = await getServerAccessContext()
   if (!ctx) return { success: false, error: 'Not authenticated' }
 
-  // SECURITY: Employees must NOT be able to pick their own approvers (separation of duties)
+  // Deprecated self-service endpoint: reporting lines are strictly managed via Organization Hierarchy
   if (!canManageOrg(ctx.access.accessLevel)) {
     return {
       success: false,
-      error: 'Reporting managers & leave approvers are managed by HR Admin / Leadership only.',
+      error: 'Reporting managers & leave approvers are managed via the Organization Hierarchy.',
     }
   }
 
   const subjectId = targetUserId?.trim() || ctx.userId
-  if (approverIds.length > 3) return { success: false, error: 'Maximum 3 approvers allowed' }
-  if (approverIds.includes(subjectId)) {
-    return { success: false, error: 'A user cannot be assigned as their own leave approver.' }
-  }
-
-  await supabaseAdmin.from('user_approvers').delete().eq('user_id', subjectId)
-
-  if (approverIds.length > 0) {
-    const inserts = approverIds.map((approverId, idx) => ({
-      user_id: subjectId,
-      approver_id: approverId,
-      priority: idx + 1,
-    }))
-    const { error } = await supabaseAdmin.from('user_approvers').insert(inserts)
-    if (error) return { success: false, error: error.message }
-  }
-
-  await writeAuditLog({
+  const primaryManagerId = approverIds[0]?.trim() || null
+  const { setReportingLine } = await import('@/lib/hierarchy-server')
+  const res = await setReportingLine({
     actorId: ctx.userId,
     actorEmail: ctx.email,
-    action: 'approver_updated',
-    entityTable: 'user_approvers',
-    entityId: subjectId,
-    afterData: { approver_ids: approverIds },
+    actorAccessLevel: ctx.access.accessLevel,
+    targetUserId: subjectId,
+    proposedManagerId: primaryManagerId,
+    enforceLHierarchyRules: false,
   })
-
-  revalidatePath('/settings')
-  revalidatePath('/hierarchy')
-  revalidatePath('/admin/org')
+  if (!res.ok) return { success: false, error: res.error || 'Failed to update reporting manager.' }
   return { success: true }
 }
 
