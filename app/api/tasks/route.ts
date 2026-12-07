@@ -199,8 +199,11 @@ export async function PATCH(request: NextRequest) {
   const now = new Date().toISOString()
 
   if (body.action === 'start') {
-    if (existing.assigned_to !== ctx.userId && !ctx.canManage) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    if (existing.assigned_to !== ctx.userId) {
+      return NextResponse.json(
+        { error: 'Only the assigned employee can start this task.' },
+        { status: 403 }
+      )
     }
     const { data, error } = await sb2
       .from('employee_tasks')
@@ -213,8 +216,11 @@ export async function PATCH(request: NextRequest) {
   }
 
   if (body.action === 'submit') {
-    if (existing.assigned_to !== ctx.userId && !ctx.canManage) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    if (existing.assigned_to !== ctx.userId) {
+      return NextResponse.json(
+        { error: 'Only the assigned employee can submit this task for approval.' },
+        { status: 403 }
+      )
     }
     const { data, error } = await sb2
       .from('employee_tasks')

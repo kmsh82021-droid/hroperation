@@ -649,7 +649,7 @@ export default function TasksPage() {
                     className="flex flex-wrap items-center gap-2 shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    {(isMine || canManage) && t.status === "assigned" && (
+                    {isMine && t.status === "assigned" && (
                       <button
                         type="button"
                         disabled={busyId === t.id}
@@ -661,7 +661,7 @@ export default function TasksPage() {
                       </button>
                     )}
 
-                    {(isMine || canManage) &&
+                    {isMine &&
                       (t.status === "assigned" || t.status === "in_progress") && (
                         <button
                           type="button"
