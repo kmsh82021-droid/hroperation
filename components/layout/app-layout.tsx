@@ -4,7 +4,6 @@ import { AppSidebar } from "@/components/layout/sidebar"
 import { Topbar } from "@/components/layout/topbar"
 import { MobileBottomNav } from "@/components/layout/mobile-nav"
 import { Footer } from "@/components/shared/footer"
-import { ChatBubble } from "@/components/chat/chat-bubble"
 import { OnboardingGate } from "@/components/layout/onboarding-gate"
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
@@ -22,7 +21,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         </div>
         <div className="print:hidden"><MobileBottomNav /></div>
       </div>
-      <ChatBubble />
     </div>
   )
 }
