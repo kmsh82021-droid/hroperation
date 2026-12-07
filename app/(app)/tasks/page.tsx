@@ -14,7 +14,20 @@ import {
   AlertCircle,
   Play,
   Calendar,
+  ChevronDown,
+  ChevronRight,
+  ListTodo,
+  Sparkles,
+  Check,
 } from "lucide-react"
+
+interface SubTaskItem {
+  id: string
+  task_id: string
+  title: string
+  created_at: string
+  expires_at: string
+}
 
 interface TaskItem {
   id: string
@@ -85,13 +98,24 @@ export default function TasksPage() {
   const [proofUrl, setProofUrl] = useState("")
   const [submissionNote, setSubmissionNote] = useState("")
 
+  // Self-assigned Sub-Tasks state (24h auto-expiry on load + animated complete & delete)
+  const [subtasksByTask, setSubtasksByTask] = useState<Record<string, SubTaskItem[]>>({})
+  const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null)
+  const [addingSubtaskFor, setAddingSubtaskFor] = useState<string | null>(null)
+  const [subtaskInput, setSubtaskInput] = useState("")
+  const [savingSubtask, setSavingSubtask] = useState(false)
+  const [completingSubtaskIds, setCompletingSubtaskIds] = useState<Record<string, boolean>>({})
+
   async function loadTasks() {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch("/api/tasks", { cache: "no-store" })
-      const data = await res.json()
-      if (!res.ok) {
+      const [tasksRes, subRes] = await Promise.all([
+        fetch("/api/tasks", { cache: "no-store" }),
+        fetch("/api/subtasks", { cache: "no-store" }).catch(() => null),
+      ])
+      const data = await tasksRes.json()
+      if (!tasksRes.ok) {
         setError(data.error || "Could not load tasks.")
       } else {
         setTasks(data.tasks || [])
@@ -102,11 +126,69 @@ export default function TasksPage() {
           setAssignedTo(data.employees[0].id)
         }
       }
+      if (subRes && subRes.ok) {
+        const subData = await subRes.json().catch(() => ({}))
+        const grouped: Record<string, SubTaskItem[]> = {}
+        for (const s of (subData.subtasks ?? []) as SubTaskItem[]) {
+          if (!grouped[s.task_id]) grouped[s.task_id] = []
+          grouped[s.task_id].push(s)
+        }
+        setSubtasksByTask(grouped)
+      }
     } catch {
       setError("Network error while loading tasks.")
     } finally {
       setLoading(false)
     }
+  }
+
+  async function handleAddSubtask(taskId: string) {
+    const clean = subtaskInput.trim()
+    if (!clean || savingSubtask) return
+    setSavingSubtask(true)
+    try {
+      const res = await fetch("/api/subtasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ task_id: taskId, title: clean }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || !json.subtask) {
+        setError(json.error || "Could not add sub task.")
+        return
+      }
+      setSubtasksByTask((prev) => ({
+        ...prev,
+        [taskId]: [...(prev[taskId] ?? []), json.subtask as SubTaskItem],
+      }))
+      setSubtaskInput("")
+    } catch {
+      setError("Network error while adding sub task.")
+    } finally {
+      setSavingSubtask(false)
+    }
+  }
+
+  async function handleCompleteSubtask(taskId: string, subtaskId: string) {
+    if (completingSubtaskIds[subtaskId]) return
+    setCompletingSubtaskIds((prev) => ({ ...prev, [subtaskId]: true }))
+
+    // Fire backend delete while the completion animation plays
+    fetch(`/api/subtasks?id=${encodeURIComponent(subtaskId)}`, {
+      method: "DELETE",
+    }).catch(() => {})
+
+    setTimeout(() => {
+      setSubtasksByTask((prev) => ({
+        ...prev,
+        [taskId]: (prev[taskId] ?? []).filter((s) => s.id !== subtaskId),
+      }))
+      setCompletingSubtaskIds((prev) => {
+        const next = { ...prev }
+        delete next[subtaskId]
+        return next
+      })
+    }, 650)
   }
 
   useEffect(() => {
@@ -483,16 +565,42 @@ export default function TasksPage() {
             const st = STATUS_STYLES[t.status] || STATUS_STYLES.assigned
             const isOverdue = t.status !== "completed" && t.due_date < today
             const isMine = t.assigned_to === currentUserId
+            const isExpanded = expandedTaskId === t.id
+            const taskSubtasks = subtasksByTask[t.id] ?? []
 
             return (
               <div
                 key={t.id}
-                className="rounded-2xl border border-border bg-card p-4 space-y-3"
+                className="rounded-2xl border border-border bg-card p-4 space-y-3 transition-colors hover:border-border/80"
               >
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() =>
+                    setExpandedTaskId((prev) => (prev === t.id ? null : t.id))
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault()
+                      setExpandedTaskId((prev) => (prev === t.id ? null : t.id))
+                    }
+                  }}
+                  className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between cursor-pointer select-none"
+                >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
+                      {isExpanded ? (
+                        <ChevronDown className="h-4 w-4 text-orange-500 shrink-0" />
+                      ) : (
+                        <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                      )}
                       <span className="font-bold text-foreground">{t.title}</span>
+                      {taskSubtasks.length > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/15 px-2 py-0.5 text-[10px] font-bold text-orange-400">
+                          <ListTodo className="h-3 w-3" />
+                          {taskSubtasks.length} Sub Task{taskSubtasks.length > 1 ? "s" : ""}
+                        </span>
+                      )}
                       <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${st.cls}`}>
                         {st.label}
                       </span>
@@ -537,7 +645,10 @@ export default function TasksPage() {
                   </div>
 
                   {/* Action Buttons */}
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div
+                    className="flex flex-wrap items-center gap-2 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     {(isMine || canManage) && t.status === "assigned" && (
                       <button
                         type="button"
@@ -589,6 +700,126 @@ export default function TasksPage() {
                     )}
                   </div>
                 </div>
+
+                {/* Expandable Self-Assigned Sub-Tasks Section */}
+                {isExpanded && (
+                  <div className="rounded-xl border border-border/70 bg-muted/25 p-3.5 space-y-3 animate-in fade-in slide-in-from-top-1 duration-200">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <ListTodo className="h-4 w-4 text-orange-500" />
+                        <span className="text-xs font-bold text-foreground">
+                          Personal Sub Tasks
+                        </span>
+                        <span className="text-[10px] text-muted-foreground">
+                          (Auto-deleted after 24h or when completed)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingSubtaskFor((prev) => (prev === t.id ? null : t.id))
+                          setSubtaskInput("")
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-orange-500/40 bg-orange-500/10 hover:bg-orange-500/20 px-3 py-1.5 text-xs font-bold text-orange-400 transition-colors cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add Sub Task
+                      </button>
+                    </div>
+
+                    {addingSubtaskFor === t.id && (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={subtaskInput}
+                          onChange={(e) => setSubtaskInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault()
+                              handleAddSubtask(t.id)
+                            }
+                          }}
+                          placeholder="Enter a sub task you are assigning to yourself..."
+                          autoFocus
+                          className="flex-1 h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-orange-500 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingSubtask || !subtaskInput.trim()}
+                          onClick={() => handleAddSubtask(t.id)}
+                          className="h-9 rounded-xl bg-gradient-to-r from-red-600 to-orange-500 px-4 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                        >
+                          {savingSubtask ? "Adding..." : "Add"}
+                        </button>
+                      </div>
+                    )}
+
+                    {taskSubtasks.length === 0 ? (
+                      <p className="text-xs text-muted-foreground italic">
+                        No sub tasks yet. Click &quot;Add Sub Task&quot; to break down your work.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {taskSubtasks.map((sub) => {
+                          const isDone = Boolean(completingSubtaskIds[sub.id])
+                          const hrsLeft = Math.max(
+                            1,
+                            Math.ceil(
+                              (new Date(sub.expires_at).getTime() - Date.now()) / 3600000
+                            )
+                          )
+                          return (
+                            <div
+                              key={sub.id}
+                              className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 transition-all duration-500 ${
+                                isDone
+                                  ? "border-emerald-500/60 bg-emerald-500/15 scale-[0.97] opacity-0 translate-x-4"
+                                  : "border-border/70 bg-background/80 hover:border-border"
+                              }`}
+                            >
+                              <label className="flex items-center gap-2.5 flex-1 min-w-0 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={isDone}
+                                  onChange={() => handleCompleteSubtask(t.id, sub.id)}
+                                  className="sr-only"
+                                />
+                                <span
+                                  className={`h-4 w-4 rounded-md border flex items-center justify-center shrink-0 transition-all duration-300 ${
+                                    isDone
+                                      ? "border-emerald-500 bg-emerald-500 text-white scale-110"
+                                      : "border-muted-foreground/50 bg-background hover:border-orange-500"
+                                  }`}
+                                >
+                                  {isDone && <Check className="h-3 w-3 stroke-[3]" />}
+                                </span>
+                                <span
+                                  className={`text-xs font-medium truncate transition-all duration-300 ${
+                                    isDone
+                                      ? "line-through text-emerald-400"
+                                      : "text-foreground"
+                                  }`}
+                                >
+                                  {sub.title}
+                                </span>
+                              </label>
+                              {isDone ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-400 animate-bounce shrink-0">
+                                  <Sparkles className="h-3 w-3" />
+                                  Completed!
+                                </span>
+                              ) : (
+                                <span className="text-[10px] text-muted-foreground shrink-0">
+                                  {hrsLeft}h left
+                                </span>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Inline Submit Proof Drawer */}
                 {submittingTaskId === t.id && (
