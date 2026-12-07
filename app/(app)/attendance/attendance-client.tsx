@@ -34,9 +34,20 @@ interface Props {
     wfhToday: boolean
     wfhReason: string | null
     wfhType: 'full' | 'half_am' | 'half_pm' | null
+    canBypassVerification?: boolean
+    missingCerts?: string[]
 }
 
-export default function AttendanceClient({ records, todayRecord, userId, wfhToday, wfhReason, wfhType: wfhTypeProp }: Props) {
+export default function AttendanceClient({
+    records,
+    todayRecord,
+    userId,
+    wfhToday,
+    wfhReason,
+    wfhType: wfhTypeProp,
+    canBypassVerification = false,
+    missingCerts = [],
+}: Props) {
     const [currentTime, setCurrentTime] = useState(new Date())
     const [clockedIn, setClockedIn] = useState(!!todayRecord?.clock_in && !todayRecord?.clock_out)
     const [onBreak, setOnBreak] = useState(!!todayRecord?.break_start && !todayRecord?.break_end)
@@ -63,6 +74,7 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
     const [capturedPhotoUrl, setCapturedPhotoUrl] = useState<string | null>(null)
     const [verifying, setVerifying] = useState(false)
     const [verifyError, setVerifyError] = useState<string | null>(null)
+    const [certBlockError, setCertBlockError] = useState<string | null>(null)
 
     const supabase = createClient()
 
@@ -120,6 +132,41 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
             const block = await checkWfhClockInBlock(userId, today)
             if (block) { toast.error(block); return }
 
+            // Mandatory certificate upload check for all non-Founder users
+            if (missingCerts.length > 0) {
+                const msg = `You must upload all required certificates (${missingCerts.join(", ")}) before clocking in.`
+                setCertBlockError(msg)
+                toast.error("Required certificates missing — upload them on Onboarding first.")
+                return
+            }
+
+            // Privileged tiers (Founder, Portal Admin, Director, HR Admin) clock in directly without photo or GPS
+            if (canBypassVerification) {
+                try {
+                    const res = await fetch("/api/attendance/verify-clock-in", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ direct: true }),
+                    })
+                    const json = await res.json().catch(() => ({}))
+                    if (!res.ok) {
+                        if (json.needsCertificates || json.needsOnboarding) {
+                            setCertBlockError(json.error || "Please upload your required certificates first.")
+                        }
+                        toast.error(json.error || "Clock-in failed")
+                        return
+                    }
+                    setCertBlockError(null)
+                    setClockedIn(true)
+                    toast.success("Clocked in successfully!")
+                    router.refresh()
+                } catch {
+                    toast.error("Network error while clocking in.")
+                }
+                return
+            }
+
+            setCertBlockError(null)
             setVerifyError(null)
             setVerifyLoc(null)
             setVerifyLocError(null)
@@ -390,6 +437,31 @@ export default function AttendanceClient({ records, todayRecord, userId, wfhToda
                                 {clockedIn ? (onBreak ? "On Break" : "Clocked In") : "Not Clocked In"}
                             </span>
                         </div>
+
+                        {!clockedIn && !todayRecord?.clock_out && (missingCerts.length > 0 || certBlockError) && (
+                            <div className="w-full rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 space-y-2.5">
+                                <div className="flex items-start gap-2 text-xs text-rose-400">
+                                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                                    <div className="space-y-1">
+                                        <p className="font-semibold text-rose-300">
+                                            Certificates Required Before Clock-In
+                                        </p>
+                                        <p>
+                                            {certBlockError ||
+                                                `Please upload your required certificates (${missingCerts.join(", ")}) before you can mark attendance.`}
+                                        </p>
+                                    </div>
+                                </div>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    className="w-full rounded-xl bg-rose-600 hover:bg-rose-500 text-white"
+                                    onClick={() => router.push("/onboarding")}
+                                >
+                                    Go to Onboarding &amp; Upload Certificates →
+                                </Button>
+                            </div>
+                        )}
 
                         <div className="grid w-full grid-cols-2 gap-3">
                             {!clockedIn && !todayRecord?.clock_out ? (

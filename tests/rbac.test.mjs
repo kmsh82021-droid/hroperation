@@ -23,6 +23,8 @@ import {
   canManageSso,
   canManageItTickets,
   canInspectRestrictedTabs,
+  canBypassClockInVerification,
+  getMissingOnboardingCertificates,
   canReviewLeaveRequest,
   canReviewAttendanceCorrection,
   canResendLeaveNotifications,
@@ -418,8 +420,25 @@ test('leave and correction approval RBAC enforces hr_admin/director/admin/founde
 test('only founder, admin, director, and hr_admin can inspect Onboarding & KYC and Portal Access & Roles tabs', () => {
   for (const allowed of ['founder', 'admin', 'director', 'hr_admin']) {
     assert.equal(canInspectRestrictedTabs(allowed), true)
+    assert.equal(canBypassClockInVerification(allowed), true)
   }
   for (const denied of ['hr_executive', 'accounts', 'it_admin', 'reception', 'manager', 'employee', 'intern']) {
     assert.equal(canInspectRestrictedTabs(denied), false)
+    assert.equal(canBypassClockInVerification(denied), false)
   }
+})
+
+test('only founder is exempt from mandatory onboarding certificates to clock in', () => {
+  assert.deepEqual(getMissingOnboardingCertificates(null, 'founder'), [])
+  assert.equal(getMissingOnboardingCertificates(null, 'admin').length, 6)
+  assert.equal(getMissingOnboardingCertificates(null, 'employee').length, 6)
+  const fullDocs = {
+    tenth: { url: 'https://cdn.example/10.pdf' },
+    twelfth: { url: 'https://cdn.example/12.pdf' },
+    graduation: { url: 'https://cdn.example/grad.pdf' },
+    aadhaar: { purged_at: '2026-12-01T00:00:00Z' },
+    pan: { verified: true },
+    character: { url: 'https://cdn.example/char.pdf' },
+  }
+  assert.deepEqual(getMissingOnboardingCertificates(fullDocs, 'employee'), [])
 })

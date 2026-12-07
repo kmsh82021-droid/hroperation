@@ -786,6 +786,39 @@ export function canInspectRestrictedTabs(level: AccessLevel): boolean {
   return ['founder', 'admin', 'director', 'hr_admin'].includes(level)
 }
 
+export function canBypassClockInVerification(level: AccessLevel): boolean {
+  return ['founder', 'admin', 'director', 'hr_admin'].includes(level)
+}
+
+export const REQUIRED_ONBOARDING_CERTIFICATES: ReadonlyArray<{ key: string; label: string }> = [
+  { key: 'tenth', label: '10th Certificate / Marksheet' },
+  { key: 'twelfth', label: '12th Certificate / Marksheet' },
+  { key: 'graduation', label: 'Graduation / Final Year Certificate' },
+  { key: 'aadhaar', label: 'Aadhaar Card (Proof of ID)' },
+  { key: 'pan', label: 'PAN Card' },
+  { key: 'character', label: 'Character Certificate' },
+]
+
+export function getMissingOnboardingCertificates(
+  documents: Record<string, any> | null | undefined,
+  accessLevel: AccessLevel
+): string[] {
+  // Only Founder / Super Admin is exempt from mandatory certificate uploads
+  if (accessLevel === 'founder') return []
+  const docs = documents && typeof documents === 'object' ? documents : {}
+  const missing: string[] = []
+  for (const slot of REQUIRED_ONBOARDING_CERTIFICATES) {
+    const entry = docs[slot.key]
+    const hasDoc = Boolean(
+      entry &&
+        typeof entry === 'object' &&
+        (entry.url || entry.verified || entry.purged_at)
+    )
+    if (!hasDoc) missing.push(slot.label)
+  }
+  return missing
+}
+
 export function canManageLeaveAllowances(level: AccessLevel): boolean {
   return ['founder', 'admin', 'director', 'accounts', 'hr_admin'].includes(level)
 }

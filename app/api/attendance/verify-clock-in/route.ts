@@ -1,8 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { checkWfhClockInBlock } from '@/lib/actions/attendance'
+import { getServerAccessContext } from '@/lib/rbac-server'
+import {
+  canBypassClockInVerification,
+  getMissingOnboardingCertificates,
+} from '@/lib/rbac'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,25 +32,87 @@ function euclideanDistance(a: number[], b: number[]): number {
 }
 
 export async function POST(request: NextRequest) {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
+  const caller = await getServerAccessContext()
+  if (!caller) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
   const today = new Date().toISOString().split('T')[0]
-  const wfhBlock = await checkWfhClockInBlock(user.id, today)
+  const wfhBlock = await checkWfhClockInBlock(caller.userId, today)
   if (wfhBlock) {
     return NextResponse.json({ error: wfhBlock }, { status: 400 })
   }
 
-  const body = (await request.json()) as {
+  const body = (await request.json().catch(() => ({}))) as {
     lat?: number
     lng?: number
     face_descriptor?: number[]
+    direct?: boolean
+  }
+
+  const isFounder = caller.access.accessLevel === 'founder'
+  const canBypassFaceAndGps = canBypassClockInVerification(caller.access.accessLevel)
+
+  const sb2 = getSupabase2Admin()
+  if (!sb2 && !isFounder) {
+    return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
+  }
+
+  let profile: any = null
+  if (sb2) {
+    const { data: profData, error: profErr } = await sb2
+      .from('employee_onboarding_profiles')
+      .select('work_address, work_lat, work_lng, allowed_radius_m, face_descriptor, terms_accepted, documents')
+      .eq('user_id', caller.userId)
+      .maybeSingle()
+
+    if (profErr && !isFounder) {
+      return NextResponse.json({ error: profErr.message }, { status: 500 })
+    }
+    profile = profData
+  }
+
+  // Mandatory certificate check for ALL users EXCEPT Founder / Super Admin
+  const missingCerts = getMissingOnboardingCertificates(
+    profile?.documents,
+    caller.access.accessLevel
+  )
+  if (missingCerts.length > 0) {
+    return NextResponse.json(
+      {
+        error: `Please upload all required certificates (${missingCerts.join(', ')}) before clocking in.`,
+        needsCertificates: true,
+        missingCertificates: missingCerts,
+      },
+      { status: 403 }
+    )
+  }
+
+  // Privileged tiers (Founder, Portal Admin, Director, HR Admin) clock in directly without photo or GPS
+  if (canBypassFaceAndGps) {
+    const nowIso = new Date().toISOString()
+    const { error: attErr } = await (supabaseAdmin as any)
+      .from('attendance')
+      .upsert(
+        {
+          user_id: caller.userId,
+          work_date: today,
+          clock_in: nowIso,
+          status: 'present',
+          notes: `Direct clock-in (${caller.access.tier.label})`,
+        },
+        { onConflict: 'user_id,work_date' }
+      )
+
+    if (attErr) {
+      return NextResponse.json({ error: attErr.message }, { status: 500 })
+    }
+
+    return NextResponse.json({
+      success: true,
+      clockIn: nowIso,
+      direct: true,
+    })
   }
 
   const lat = Number(body.lat)
@@ -63,22 +129,6 @@ export async function POST(request: NextRequest) {
       { error: 'Live Face ID verification is required to clock in.' },
       { status: 400 }
     )
-  }
-
-  const sb2 = getSupabase2Admin()
-  if (!sb2) {
-    return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
-  }
-
-  // Fetch registered onboarding profile (work location + Face ID vector) from Supabase 2
-  const { data: profile, error: profErr } = await sb2
-    .from('employee_onboarding_profiles')
-    .select('work_address, work_lat, work_lng, allowed_radius_m, face_descriptor, terms_accepted')
-    .eq('user_id', user.id)
-    .maybeSingle()
-
-  if (profErr) {
-    return NextResponse.json({ error: profErr.message }, { status: 500 })
   }
 
   if (!profile || !profile.terms_accepted || !Array.isArray(profile.face_descriptor)) {
@@ -132,7 +182,7 @@ export async function POST(request: NextRequest) {
     .from('attendance')
     .upsert(
       {
-        user_id: user.id,
+        user_id: caller.userId,
         work_date: today,
         clock_in: nowIso,
         status: 'present',
@@ -151,7 +201,7 @@ export async function POST(request: NextRequest) {
       .from('attendance')
       .upsert(
         {
-          user_id: user.id,
+          user_id: caller.userId,
           work_date: today,
           clock_in: nowIso,
           status: 'present',

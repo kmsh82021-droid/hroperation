@@ -21,6 +21,7 @@ import { captureFaceFromVideo, loadFaceApiModels } from "@/lib/face-id"
 import { GeofenceMap } from "@/components/shared/geofence-map"
 import { ProfileChangePanel } from "./profile-change-panel"
 import { toast } from "sonner"
+import { useAuth } from "@/lib/providers"
 
 type DocKey = "tenth" | "twelfth" | "graduation" | "aadhaar" | "pan" | "character"
 type UploadedDocMap = Partial<Record<DocKey, { url: string; name: string }>>
@@ -58,6 +59,7 @@ interface AdminStaffRow {
 
 export default function OnboardingPage() {
   const router = useRouter()
+  const { isFounder } = useAuth()
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
 
@@ -253,7 +255,7 @@ export default function OnboardingPage() {
       toast.error("Please capture your live Face ID photo first.")
       return
     }
-    const missingDocs = ONBOARDING_DOC_SLOTS.filter((slot) => !documents[slot.key]?.url)
+    const missingDocs = isFounder ? [] : ONBOARDING_DOC_SLOTS.filter((slot) => !documents[slot.key]?.url)
     if (missingDocs.length > 0) {
       toast.error(`Please upload all required documents (missing: ${missingDocs[0].label}).`)
       return
@@ -851,7 +853,7 @@ export default function OnboardingPage() {
               !termsAccepted ||
               !faceDescriptor ||
               workLat === null ||
-              ONBOARDING_DOC_SLOTS.some((s) => !documents[s.key]?.url)
+              (!isFounder && ONBOARDING_DOC_SLOTS.some((s) => !documents[s.key]?.url))
             }
             className="w-full h-12 rounded-2xl bg-gradient-to-r from-red-600 to-orange-500 hover:opacity-95 text-sm font-extrabold text-white shadow-lg disabled:opacity-50 transition-opacity cursor-pointer"
           >
