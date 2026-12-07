@@ -1,43 +1,58 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
+import { getServerAccessContext } from '@/lib/rbac-server'
 
-const MANAGER_ROLES = new Set(['admin', 'director', 'manager'])
+async function getTaskAuthContext() {
+  const caller = await getServerAccessContext()
+  if (!caller) return null
 
-async function getAuthContext() {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  const { data: approverRows } = await supabaseAdmin
+    .from('user_approvers')
+    .select('user_id, approver_id')
 
-  if (!user) return null
+  const directReporteeIds = new Set<string>()
+  const approversByUserId = new Map<string, Set<string>>()
+  for (const row of approverRows ?? []) {
+    const uid = String((row as any).user_id)
+    const aid = String((row as any).approver_id)
+    if (!approversByUserId.has(uid)) approversByUserId.set(uid, new Set())
+    approversByUserId.get(uid)!.add(aid)
+    if (aid === caller.userId) directReporteeIds.add(uid)
+  }
 
-  const [{ data: profile }, { data: roleRows }] = await Promise.all([
-    supabaseAdmin
-      .from('user_profiles')
-      .select('id, email, full_name, display_name, is_active')
-      .eq('id', user.id)
-      .maybeSingle(),
-    supabaseAdmin.from('user_roles').select('role').eq('user_id', user.id),
-  ])
-
-  const roles = (roleRows || []).map((r: { role: string }) => String(r.role).toLowerCase())
-  const canManage = roles.some((r) => MANAGER_ROLES.has(r))
-  const isAdmin = roles.includes('admin')
+  const level = caller.access.accessLevel
+  const isGlobalExec = ['founder', 'admin', 'director'].includes(level)
+  const canManage =
+    isGlobalExec || level === 'hr_admin' || level === 'manager' || directReporteeIds.size > 0
 
   return {
-    userId: user.id,
-    email: profile?.email || user.email || '',
-    name: profile?.display_name || profile?.full_name || user.email?.split('@')[0] || 'User',
-    roles,
+    userId: caller.userId,
+    email: caller.email,
+    name: caller.displayName,
+    accessLevel: level,
+    isGlobalExec,
     canManage,
-    isAdmin,
+    directReporteeIds,
+    approversByUserId,
   }
 }
 
+function canApproveForEmployee(
+  ctx: NonNullable<Awaited<ReturnType<typeof getTaskAuthContext>>>,
+  assigneeId: string
+): boolean {
+  const approvers = ctx.approversByUserId.get(assigneeId)
+  if (approvers && approvers.size > 0) {
+    // Strict: ONLY the employee's direct reporting manager(s) can approve
+    return approvers.has(ctx.userId)
+  }
+  // Fallback only if no direct manager is assigned yet in user_approvers
+  return ctx.isGlobalExec
+}
+
 export async function GET(request: NextRequest) {
-  const ctx = await getAuthContext()
+  const ctx = await getTaskAuthContext()
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const sb2 = getSupabase2Admin()
@@ -51,10 +66,19 @@ export async function GET(request: NextRequest) {
   const url = new URL(request.url)
   const scope = url.searchParams.get('scope') || (ctx.canManage ? 'all' : 'mine')
 
-  let query = sb2.from('employee_tasks').select('*').order('due_date', { ascending: true }).order('created_at', { ascending: false })
+  let query = sb2
+    .from('employee_tasks')
+    .select('*')
+    .order('due_date', { ascending: true })
+    .order('created_at', { ascending: false })
 
-  if (!ctx.canManage || scope === 'mine') {
+  if (scope === 'mine' || !ctx.canManage) {
     query = query.eq('assigned_to', ctx.userId)
+  } else if (!ctx.isGlobalExec) {
+    // Non-executive managers/HR Admins can ONLY see their own tasks + their direct reportees
+    // (never tasks from other departments or other managers' teams)
+    const allowedIds = Array.from(new Set([ctx.userId, ...ctx.directReporteeIds]))
+    query = query.in('assigned_to', allowedIds)
   }
 
   const { data: tasks, error } = await query.limit(300)
@@ -78,15 +102,26 @@ export async function GET(request: NextRequest) {
       .eq('is_active', true)
       .order('full_name', { ascending: true })
 
-    employees = (profiles || []).map((p) => ({
+    const visibleProfiles = ctx.isGlobalExec
+      ? profiles ?? []
+      : (profiles ?? []).filter(
+          (p) => p.id === ctx.userId || ctx.directReporteeIds.has(p.id)
+        )
+
+    employees = visibleProfiles.map((p) => ({
       id: p.id,
       name: p.display_name || p.full_name || p.email,
       email: p.email,
     }))
   }
 
+  const enrichedTasks = (tasks ?? []).map((t: any) => ({
+    ...t,
+    can_approve: canApproveForEmployee(ctx, t.assigned_to),
+  }))
+
   return NextResponse.json({
-    tasks: tasks || [],
+    tasks: enrichedTasks,
     employees,
     canManage: ctx.canManage,
     currentUserId: ctx.userId,
@@ -94,7 +129,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const ctx = await getAuthContext()
+  const ctx = await getTaskAuthContext()
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   if (!ctx.canManage) {
     return NextResponse.json({ error: 'Only Founder / Admin / Managers can assign tasks.' }, { status: 403 })
@@ -121,6 +156,17 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: 'Title, assignee, start date, and close date are required.' },
       { status: 400 }
+    )
+  }
+
+  if (
+    !ctx.isGlobalExec &&
+    body.assigned_to !== ctx.userId &&
+    !ctx.directReporteeIds.has(body.assigned_to)
+  ) {
+    return NextResponse.json(
+      { error: 'You can only assign tasks to your direct reportees.' },
+      { status: 403 }
     )
   }
 
@@ -161,12 +207,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
 
-  // Zero emails sent — notification renders automatically inside the employee's Notifications tab!
   return NextResponse.json({ success: true, task: data })
 }
 
 export async function PATCH(request: NextRequest) {
-  const ctx = await getAuthContext()
+  const ctx = await getTaskAuthContext()
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const sb2 = getSupabase2Admin()
@@ -239,9 +284,9 @@ export async function PATCH(request: NextRequest) {
   }
 
   if (body.action === 'approve') {
-    if (!ctx.canManage) {
+    if (!canApproveForEmployee(ctx, existing.assigned_to)) {
       return NextResponse.json(
-        { error: 'Only Admin / Founder / Manager can approve task completion.' },
+        { error: "Only the employee's direct reporting manager can approve this task." },
         { status: 403 }
       )
     }
@@ -263,8 +308,11 @@ export async function PATCH(request: NextRequest) {
   }
 
   if (body.action === 'send_back') {
-    if (!ctx.canManage) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    if (!canApproveForEmployee(ctx, existing.assigned_to)) {
+      return NextResponse.json(
+        { error: "Only the employee's direct reporting manager can send back this task." },
+        { status: 403 }
+      )
     }
     const { data, error } = await sb2
       .from('employee_tasks')
@@ -284,7 +332,7 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const ctx = await getAuthContext()
+  const ctx = await getTaskAuthContext()
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   if (!ctx.canManage) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
@@ -294,8 +342,22 @@ export async function DELETE(request: NextRequest) {
   const id = new URL(request.url).searchParams.get('id')?.trim()
   if (!id) return NextResponse.json({ error: 'Missing task id' }, { status: 400 })
 
+  const { data: existing } = await sb2
+    .from('employee_tasks')
+    .select('assigned_to, assigned_by')
+    .eq('id', id)
+    .maybeSingle()
+
+  if (
+    existing &&
+    !ctx.isGlobalExec &&
+    existing.assigned_by !== ctx.userId &&
+    !ctx.directReporteeIds.has(existing.assigned_to)
+  ) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  }
+
   const { error } = await sb2.from('employee_tasks').delete().eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-
   return NextResponse.json({ success: true })
 }

@@ -48,6 +48,7 @@ interface TaskItem {
   proof_url: string | null
   review_note: string | null
   created_at: string
+  can_approve?: boolean
 }
 
 interface EmployeeOption {
@@ -675,7 +676,7 @@ export default function TasksPage() {
                         </button>
                       )}
 
-                    {canManage && t.status === "submitted" && (
+                    {t.can_approve && t.status === "submitted" && (
                       <button
                         type="button"
                         disabled={busyId === t.id}
