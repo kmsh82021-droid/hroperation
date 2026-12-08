@@ -8,6 +8,8 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Download,
+  FileText,
   Flag,
   IndianRupee,
   Loader2,
@@ -43,9 +45,14 @@ interface MisconductRecord {
   assigned_hr_email?: string | null
   flagged_by_manager_name?: string | null
   flagged_at?: string | null
+  misconduct_type?: string
   misconduct_logged: true
   consecutive_absent_days: number
   absent_dates: string[]
+  incident_summary?: string | null
+  evidence_url?: string | null
+  employee_reply_summary?: string | null
+  inquiry_findings?: string | null
   status: MisconductStatus
   employee_scn_sent_at: string | null
   manager_alert_count: number
@@ -60,6 +67,8 @@ interface OffboardingCase {
   user_id: string
   employee_name: string
   employee_email: string
+  role_title?: string | null
+  track?: "fulltime" | "internship"
   department_name: string | null
   manager_id: string | null
   manager_name: string | null
@@ -89,6 +98,9 @@ interface OffboardingCase {
     earned_wages_inr: number
     unavailed_earned_leave_days: number
     leave_encashment_inr: number
+    notice_pay_in_lieu_inr?: number
+    retrenchment_compensation_inr?: number
+    gratuity_inr?: number
     notice_shortfall_deduction_inr: number
     unreturned_assets_count?: number
     unreturned_asset_value_inr?: number
@@ -175,6 +187,20 @@ export default function AbscondingPage() {
   const [redeployDept, setRedeployDept] = useState<Record<string, string>>({})
   const [redeployMgr, setRedeployMgr] = useState<Record<string, string>>({})
   const [payoutRefs, setPayoutRefs] = useState<Record<string, string>>({})
+
+  // HR Disciplinary SCN & Employer Separation forms
+  const [scnUserId, setScnUserId] = useState("")
+  const [scnType, setScnType] = useState("policy_breach")
+  const [scnSummary, setScnSummary] = useState("")
+  const [scnEvidence, setScnEvidence] = useState("")
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
+  const [findingsDrafts, setFindingsDrafts] = useState<Record<string, string>>({})
+
+  const [sepUserId, setSepUserId] = useState("")
+  const [sepMode, setSepMode] = useState<
+    "discharge_with_notice" | "discharge_pay_in_lieu" | "probation_exit" | "retrenchment"
+  >("discharge_pay_in_lieu")
+  const [sepLwd, setSepLwd] = useState("")
 
   const loadData = useCallback(async () => {
     setLoading(true)
@@ -422,9 +448,148 @@ export default function AbscondingPage() {
           {/* TAB 2: HR DECISION QUEUE */}
           {tab === "hr_queue" && (
             <div className="space-y-4">
+              {isHr && (data?.staffHrAssignments ?? []).length > 0 && (
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {/* Card 1: Issue Disciplinary Show-Cause Notice (Natural Justice) */}
+                  <div className="rounded-xl border border-amber-500/30 bg-slate-900/75 p-4 space-y-3">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                      <FileText className="h-4 w-4" />
+                      Issue Disciplinary Show-Cause Notice (48h Reply Window)
+                    </h3>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <select
+                        value={scnUserId}
+                        onChange={(e) => setScnUserId(e.target.value)}
+                        className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                      >
+                        <option value="">Select Employee...</option>
+                        {(data?.staffHrAssignments ?? []).map((s) => (
+                          <option key={s.userId} value={s.userId}>
+                            {s.name} ({s.email})
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={scnType}
+                        onChange={(e) => setScnType(e.target.value)}
+                        className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                      >
+                        <option value="theft_fraud">Theft / Financial Fraud</option>
+                        <option value="code_data_leak">Source Code / Data Leak (NDA Breach)</option>
+                        <option value="fake_attendance">Falsified Face ID / Credentials</option>
+                        <option value="insubordination">Willful Insubordination</option>
+                        <option value="policy_breach">Serious Policy / POSH Breach</option>
+                      </select>
+                    </div>
+                    <input
+                      type="text"
+                      value={scnSummary}
+                      onChange={(e) => setScnSummary(e.target.value)}
+                      placeholder="Incident summary & specific policy/clause breached..."
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                    />
+                    <input
+                      type="text"
+                      value={scnEvidence}
+                      onChange={(e) => setScnEvidence(e.target.value)}
+                      placeholder="Optional evidence URL / audit log reference..."
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                    />
+                    <button
+                      disabled={!scnUserId || !scnSummary.trim() || busyKey === "create-scn"}
+                      onClick={() => {
+                        postAction(
+                          {
+                            action: "hr_create_disciplinary_scn",
+                            targetUserId: scnUserId,
+                            misconductType: scnType,
+                            incidentSummary: scnSummary,
+                            evidenceUrl: scnEvidence,
+                          },
+                          "create-scn",
+                          "Show-Cause Notice issued and emailed to employee (48h reply window)."
+                        )
+                        setScnSummary("")
+                        setScnEvidence("")
+                      }}
+                      className="w-full rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+                    >
+                      Send Show-Cause Notice &amp; Open Inquiry Case
+                    </button>
+                  </div>
+
+                  {/* Card 2: Normal Discharge / Probation Non-Confirmation / Retrenchment */}
+                  <div className="rounded-xl border border-indigo-500/30 bg-slate-900/75 p-4 space-y-3">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
+                      <UserX className="h-4 w-4" />
+                      Statutory Discharge / Probation Exit / Retrenchment
+                    </h3>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <select
+                        value={sepUserId}
+                        onChange={(e) => setSepUserId(e.target.value)}
+                        className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                      >
+                        <option value="">Select Employee...</option>
+                        {(data?.staffHrAssignments ?? []).map((s) => (
+                          <option key={s.userId} value={s.userId}>
+                            {s.name} ({s.email})
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={sepMode}
+                        onChange={(e) => setSepMode(e.target.value as any)}
+                        className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                      >
+                        <option value="discharge_pay_in_lieu">Immediate Discharge (+30d Notice Pay)</option>
+                        <option value="discharge_with_notice">30-Day Working Notice Discharge</option>
+                        <option value="probation_exit">Probation / Intern Exit (15d Notice/Pay)</option>
+                        <option value="retrenchment">Retrenchment (+Notice Pay +15d/yr Comp)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Last Working Day (leave blank for statutory default)
+                      </label>
+                      <input
+                        type="date"
+                        value={sepLwd}
+                        onChange={(e) => setSepLwd(e.target.value)}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                      />
+                    </div>
+                    <button
+                      disabled={!sepUserId || busyKey === "init-sep"}
+                      onClick={() => {
+                        if (
+                          !window.confirm(
+                            "Initiate statutory separation & unified offboarding (with UP Shops Act §19 notice pay / IR Code retrenchment calculation)?"
+                          )
+                        )
+                          return
+                        postAction(
+                          {
+                            action: "hr_initiate_separation",
+                            targetUserId: sepUserId,
+                            separationMode: sepMode,
+                            ...(sepLwd ? { lastWorkingDay: sepLwd } : {}),
+                          },
+                          "init-sep",
+                          "Separation & Offboarding Case initiated with statutory notice/retrenchment F&F."
+                        )
+                      }}
+                      className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                    >
+                      Initiate Statutory Separation &amp; Offboarding
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {hrQueueCases.length === 0 ? (
                 <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
-                  No manager-flagged absconding cases awaiting HR decision.
+                  No manager-flagged absconding or disciplinary SCN cases awaiting HR decision.
                 </div>
               ) : (
                 hrQueueCases.map((rec) => {
@@ -442,7 +607,9 @@ export default function AbscondingPage() {
                             Flagged by {rec.flagged_by_manager_name || rec.manager_name || "Manager"}
                           </span>
                           <span className="rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-300">
-                            {rec.consecutive_absent_days} Absent Days
+                            {rec.misconduct_type && rec.misconduct_type !== "absconding_7_plus_days"
+                              ? `Disciplinary SCN: ${rec.misconduct_type.replace(/_/g, " ")}`
+                              : `${rec.consecutive_absent_days} Absent Days`}
                           </span>
                         </div>
                         <h3 className="mt-1 text-base font-semibold text-slate-100">
@@ -453,7 +620,62 @@ export default function AbscondingPage() {
                           Assigned HR: <span className="text-emerald-300">{rec.assigned_hr_name || "Founder / HR"}</span>
                           {rec.resolution_note ? ` · ${rec.resolution_note}` : ""}
                         </p>
+                        {rec.inquiry_findings && (
+                          <p className="mt-1 text-xs text-emerald-300">
+                            ✓ Inquiry Recorded: {rec.inquiry_findings}
+                          </p>
+                        )}
                       </div>
+
+                      {isHr &&
+                        rec.misconduct_type &&
+                        rec.misconduct_type !== "absconding_7_plus_days" && (
+                          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5 space-y-2">
+                            <p className="text-xs font-bold text-amber-300">
+                              Natural Justice Step: Record Employee Reply &amp; Inquiry Findings (Required Before 0-Notice Termination)
+                            </p>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <input
+                                type="text"
+                                value={replyDrafts[rec.id] ?? rec.employee_reply_summary ?? ""}
+                                onChange={(e) =>
+                                  setReplyDrafts((p) => ({ ...p, [rec.id]: e.target.value }))
+                                }
+                                placeholder="Employee reply summary (or 'No reply in 48h')..."
+                                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                              />
+                              <input
+                                type="text"
+                                value={findingsDrafts[rec.id] ?? rec.inquiry_findings ?? ""}
+                                onChange={(e) =>
+                                  setFindingsDrafts((p) => ({ ...p, [rec.id]: e.target.value }))
+                                }
+                                placeholder="Recorded inquiry findings..."
+                                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                              />
+                            </div>
+                            <button
+                              disabled={busyKey === `inq:${rec.id}`}
+                              onClick={() =>
+                                postAction(
+                                  {
+                                    caseId: rec.id,
+                                    action: "hr_record_inquiry",
+                                    employeeReplySummary:
+                                      replyDrafts[rec.id] ?? rec.employee_reply_summary ?? "",
+                                    inquiryFindings:
+                                      findingsDrafts[rec.id] ?? rec.inquiry_findings ?? "",
+                                  },
+                                  `inq:${rec.id}`,
+                                  "Recorded employee reply & inquiry findings."
+                                )
+                              }
+                              className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500"
+                            >
+                              Save Inquiry Findings
+                            </button>
+                          </div>
+                        )}
 
                       {!isHr ? (
                         <p className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-400">
@@ -633,6 +855,53 @@ export default function AbscondingPage() {
                             <span className="text-slate-200">{c.kt_deadline}</span>
                           </p>
                         </div>
+
+                        {/* Downloadable Legal Exit PDFs */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <a
+                            href={`/api/offboarding/pdf?offboardingId=${encodeURIComponent(c.id)}&type=fnf_statement`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                          >
+                            <Download className="h-3 w-3" />
+                            F&amp;F Statement PDF
+                          </a>
+                          {c.separation_type === "absconding_misconduct" ||
+                          c.separation_type === "termination" ? (
+                            <a
+                              href={`/api/offboarding/pdf?offboardingId=${encodeURIComponent(c.id)}&type=termination_order`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/20"
+                            >
+                              <Download className="h-3 w-3" />
+                              Termination Order PDF
+                            </a>
+                          ) : null}
+                          {c.separation_type !== "absconding_misconduct" &&
+                            (c.track === "internship" ? (
+                              <a
+                                href={`/api/offboarding/pdf?offboardingId=${encodeURIComponent(c.id)}&type=internship_certificate`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-blue-500/40 bg-blue-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-blue-300 hover:bg-blue-500/20"
+                              >
+                                <Download className="h-3 w-3" />
+                                Internship Certificate PDF
+                              </a>
+                            ) : (
+                              <a
+                                href={`/api/offboarding/pdf?offboardingId=${encodeURIComponent(c.id)}&type=relieving_experience`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/20"
+                              >
+                                <Download className="h-3 w-3" />
+                                Relieving &amp; Experience PDF
+                              </a>
+                            ))}
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -729,6 +998,24 @@ export default function AbscondingPage() {
                               <span>Leave Encashment ({c.fnf.unavailed_earned_leave_days}d):</span>
                               <span>₹{c.fnf.leave_encashment_inr.toLocaleString("en-IN")}</span>
                             </div>
+                            {(c.fnf.notice_pay_in_lieu_inr ?? 0) > 0 && (
+                              <div className="flex justify-between text-emerald-300">
+                                <span>Notice Pay in Lieu (§19):</span>
+                                <span>+₹{(c.fnf.notice_pay_in_lieu_inr ?? 0).toLocaleString("en-IN")}</span>
+                              </div>
+                            )}
+                            {(c.fnf.retrenchment_compensation_inr ?? 0) > 0 && (
+                              <div className="flex justify-between text-emerald-300">
+                                <span>Retrenchment Comp (15d/yr):</span>
+                                <span>+₹{(c.fnf.retrenchment_compensation_inr ?? 0).toLocaleString("en-IN")}</span>
+                              </div>
+                            )}
+                            {(c.fnf.gratuity_inr ?? 0) > 0 && (
+                              <div className="flex justify-between text-emerald-300">
+                                <span>Statutory Gratuity:</span>
+                                <span>+₹{(c.fnf.gratuity_inr ?? 0).toLocaleString("en-IN")}</span>
+                              </div>
+                            )}
                             {c.fnf.notice_shortfall_deduction_inr > 0 && (
                               <div className="flex justify-between text-rose-300">
                                 <span>Notice Shortfall (≤15d cap):</span>

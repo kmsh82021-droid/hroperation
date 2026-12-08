@@ -20,6 +20,7 @@ import {
   Sparkles,
   Check,
 } from "lucide-react"
+import { DailyTasksPanel } from "@/components/tasks/daily-tasks-panel"
 
 interface SubTaskItem {
   id: string
@@ -106,8 +107,10 @@ export default function TasksPage() {
   const [subtaskInput, setSubtaskInput] = useState("")
   const [savingSubtask, setSavingSubtask] = useState(false)
   const [completingSubtaskIds, setCompletingSubtaskIds] = useState<Record<string, boolean>>({})
+  const [dailyRefreshSignal, setDailyRefreshSignal] = useState(0)
 
   async function loadTasks() {
+    setDailyRefreshSignal((n) => n + 1)
     setLoading(true)
     setError(null)
     try {
@@ -322,6 +325,9 @@ export default function TasksPage() {
           <span>{error}</span>
         </div>
       )}
+
+      {/* Daily Work Subtasks, Tomorrow's Plan & Manager Daily Task Approvals */}
+      <DailyTasksPanel refreshSignal={dailyRefreshSignal} />
 
       {/* Admin / Manager: Pending Approval Queue */}
       {canManage && pendingApprovals.length > 0 && (

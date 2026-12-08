@@ -154,6 +154,9 @@ export default function AttendanceClient({
                             setCertBlockError(json.error || "Please upload your required certificates first.")
                         }
                         toast.error(json.error || "Clock-in failed")
+                        if (json.needsTeamTaskReview) {
+                            router.push("/tasks")
+                        }
                         return
                     }
                     setCertBlockError(null)
@@ -257,6 +260,12 @@ export default function AttendanceClient({
                     router.push("/onboarding")
                     return
                 }
+                if (data.needsTeamTaskReview) {
+                    closeVerifyModal()
+                    toast.error(data.error)
+                    router.push("/tasks")
+                    return
+                }
                 setVerifyError(data.error || "Verification failed.")
                 toast.error(data.error || "Verification failed.")
                 return
@@ -275,38 +284,24 @@ export default function AttendanceClient({
 
     const handleClockOut = () => {
         startTransition(async () => {
-            const now = new Date()
-            const nowIso = now.toISOString()
-
-            // Fetch the current record to compute total_hours accurately
-            const { data: rec } = await supabase
-                .from("attendance")
-                .select("clock_in, break_start, break_end")
-                .eq("user_id", userId)
-                .eq("work_date", today)
-                .single()
-
-            let totalHours = 0
-            if (rec?.clock_in) {
-                const inMs = new Date(rec.clock_in).getTime()
-                const outMs = now.getTime()
-                let workedMs = outMs - inMs
-                if (rec.break_start && rec.break_end) {
-                    workedMs -= new Date(rec.break_end).getTime() - new Date(rec.break_start).getTime()
-                }
-                totalHours = Math.max(0, workedMs / (1000 * 60 * 60))
-            }
-
-            const { error } = await supabase.from("attendance")
-                .update({
-                    clock_out: nowIso,
-                    status: "present",
-                    total_hours: parseFloat(totalHours.toFixed(2)),
+            try {
+                const res = await fetch("/api/attendance/clock-out", {
+                    method: "POST",
                 })
-                .eq("user_id", userId).eq("work_date", today)
-            if (error) { toast.error(error.message); return }
-            setClockedIn(false)
-            toast.success("Clocked out!")
+                const data = await res.json().catch(() => ({}))
+                if (!res.ok) {
+                    toast.error(data.error || "Could not clock out.")
+                    if (data.needsTomorrowTasks) {
+                        router.push("/tasks")
+                    }
+                    return
+                }
+                setClockedIn(false)
+                toast.success("Clocked out!")
+                router.refresh()
+            } catch {
+                toast.error("Network error while clocking out.")
+            }
         })
     }
 

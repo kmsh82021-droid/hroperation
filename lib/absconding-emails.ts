@@ -339,3 +339,114 @@ export async function sendItHeadOffboardingAssetCollectionEmail(params: {
     html,
   })
 }
+
+export async function sendDisciplinaryShowCauseEmail(params: {
+  employeeEmail: string
+  personalEmail?: string | null
+  employeeName: string
+  caseCode: string
+  misconductType: string
+  incidentSummary: string
+  evidenceUrl?: string | null
+  replyWindowHours?: number
+}): Promise<{ success: boolean; error?: string }> {
+  const recipients = [params.employeeEmail, params.personalEmail].filter(
+    (e): e is string => Boolean(e && e.trim())
+  )
+  if (recipients.length === 0) return { success: false, error: 'No recipient email.' }
+
+  const portalUrl = getPortalBaseUrl()
+  const hours = params.replyWindowHours || 48
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; padding: 20px; color: #1e293b;">
+      <div style="background: #991b1b; color: #ffffff; padding: 14px 18px; border-radius: 8px 8px 0 0;">
+        <h2 style="margin: 0; font-size: 17px;">SHOW-CAUSE NOTICE: Disciplinary Inquiry</h2>
+        <p style="margin: 4px 0 0; font-size: 12px; opacity: 0.9;">Case Reference: ${escapeHtml(params.caseCode)} · Category: ${escapeHtml(params.misconductType)}</p>
+      </div>
+      <div style="border: 1px solid #cbd5e1; border-top: none; padding: 18px; border-radius: 0 0 8px 8px; font-size: 13px; line-height: 1.6;">
+        <p>Dear ${escapeHtml(params.employeeName)},</p>
+        <p>
+          In accordance with principles of natural justice and your employment/engagement terms, you are hereby called upon to submit your written explanation regarding the following reported incident:
+        </p>
+        <div style="background: #fef2f2; border-left: 4px solid #dc2626; padding: 12px; color: #7f1d1d;">
+          <strong>Incident Particulars:</strong><br/>
+          ${escapeHtml(params.incidentSummary)}
+          ${params.evidenceUrl ? `<br/><strong>Evidence Reference:</strong> ${escapeHtml(params.evidenceUrl)}` : ''}
+        </div>
+        <p>
+          Please submit your formal written reply to HR (<a href="mailto:contact@zivicnexus.com">contact@zivicnexus.com</a>) within <strong>${hours} hours</strong> of receiving this notice, explaining why disciplinary action (up to termination without notice) should not be taken. If no response is received within ${hours} hours, inquiry findings will be recorded ex-parte on the basis of available records.
+        </p>
+        <p style="margin-top: 14px;">
+          <a href="${escapeHtml(portalUrl)}" style="background: #1e293b; color: #fff; text-decoration: none; padding: 9px 15px; border-radius: 6px; font-size: 12px; display: inline-block;">
+            Open Zivic Nexus Staff Portal
+          </a>
+        </p>
+      </div>
+    </div>
+  `
+
+  return sendEmail({
+    to: recipients,
+    subject: `[Show-Cause Notice ${params.caseCode}] Written Explanation Required Within ${hours} Hours`,
+    html,
+  })
+}
+
+export async function sendSeparationOffboardingEmail(params: {
+  employeeEmail: string
+  personalEmail?: string | null
+  employeeName: string
+  offboardingCode: string
+  separationType: string
+  lastWorkingDay: string
+  assetReturnDeadline: string
+  ktDeadline: string
+  fnfLegalDeadline: string
+  assignedAssetsNote: string
+  netPayableInr: number
+  noticePayInLieuInr?: number
+  retrenchmentCompensationInr?: number
+}): Promise<{ success: boolean; error?: string }> {
+  const recipients = [params.employeeEmail, params.personalEmail].filter(
+    (e): e is string => Boolean(e && e.trim())
+  )
+  if (recipients.length === 0) return { success: false, error: 'No recipient email.' }
+
+  const portalUrl = getPortalBaseUrl()
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; padding: 20px; color: #1e293b;">
+      <div style="background: #0f172a; color: #ffffff; padding: 14px 18px; border-radius: 8px 8px 0 0;">
+        <h2 style="margin: 0; font-size: 17px;">Separation &amp; Offboarding Schedule — Zivic Nexus</h2>
+        <p style="margin: 4px 0 0; font-size: 12px; opacity: 0.9;">Reference: ${escapeHtml(params.offboardingCode)} (${escapeHtml(params.separationType)})</p>
+      </div>
+      <div style="border: 1px solid #cbd5e1; border-top: none; padding: 18px; border-radius: 0 0 8px 8px; font-size: 13px; line-height: 1.6;">
+        <p>Dear ${escapeHtml(params.employeeName)},</p>
+        <p>Your offboarding case has been initiated with the following mandatory clearance milestones:</p>
+        <ul>
+          <li><strong>Last Working Day:</strong> ${escapeHtml(params.lastWorkingDay)}</li>
+          <li><strong>Mandatory Knowledge Transfer (KT) Approval Due:</strong> ${escapeHtml(params.ktDeadline)} (must be verified and approved by your Reporting Manager)</li>
+          <li><strong>Company IT Asset Return Deadline:</strong> ${escapeHtml(params.assetReturnDeadline)} (${escapeHtml(params.assignedAssetsNote)})</li>
+          <li><strong>Statutory 2-Working-Day F&amp;F Settlement Target:</strong> ${escapeHtml(params.fnfLegalDeadline)} (Code on Wages §17(2))</li>
+        </ul>
+        <p style="background: #ecfdf5; border-left: 4px solid #10b981; padding: 10px 12px;">
+          <strong>Automated Net F&amp;F Estimate:</strong> &#8377;${Math.round(params.netPayableInr).toLocaleString('en-IN')}
+          ${params.noticePayInLieuInr ? ` (includes &#8377;${Math.round(params.noticePayInLieuInr).toLocaleString('en-IN')} Notice Pay in Lieu per UP Shops Act §19)` : ''}
+          ${params.retrenchmentCompensationInr ? ` (includes &#8377;${Math.round(params.retrenchmentCompensationInr).toLocaleString('en-IN')} Retrenchment Compensation)` : ''}
+        </p>
+        <p style="margin-top: 14px;">
+          <a href="${escapeHtml(portalUrl)}" style="background: #ea580c; color: #fff; text-decoration: none; padding: 9px 15px; border-radius: 6px; font-size: 12px; font-weight: bold; display: inline-block;">
+            Open Zivic Nexus Staff Portal
+          </a>
+        </p>
+      </div>
+    </div>
+  `
+
+  return sendEmail({
+    to: recipients,
+    subject: `[Offboarding ${params.offboardingCode}] Separation Clearances, Mandatory KT & F&F Schedule`,
+    html,
+  })
+}

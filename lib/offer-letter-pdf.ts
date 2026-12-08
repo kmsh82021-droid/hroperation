@@ -1258,12 +1258,17 @@ export async function generateOfferLetterPdf(
     doc.text('Annual (INR)', tblX + col1W + col2W, y + 7.5, { width: col3W - 8, align: 'right' })
     y += 24
 
+    const basicMonthly = Math.round(monthlySalary * 0.5)
+    const allowanceMonthly = Math.max(0, monthlySalary - basicMonthly)
+    const basicAnnual = basicMonthly * 12
+    const allowanceAnnual = Math.max(0, annualSalary - basicAnnual)
+
     const compRows: Array<{ label: string; monthly: string; annual: string; bold?: boolean; bg?: string }> = isUnpaid
       ? [
           { label: '1. Monthly Internship Stipend', monthly: 'Rs. 0/-', annual: 'Rs. 0/-' },
           { label: '2. Student / Intern Fee Charged (AICTE Policy)', monthly: 'Rs. 0/- (Free)', annual: 'Rs. 0/- (Free)' },
           { label: `3. Standard Work Schedule (${workingDays} days/mo, ${dailyHours} hrs/day)`, monthly: `${workingDays} Days`, annual: duration || 'Per Tenure' },
-          { label: '4. Internship Completion Certificate & Mentorship', monthly: 'Included', annual: 'Included' },
+          { label: '4. Structured Mentorship & Internship Completion Certificate', monthly: 'Included', annual: 'Included' },
           { label: '5. Performance-Based Paid Conversion / PPO Review', monthly: 'Merit-Based', annual: 'Merit-Based' },
           {
             label: 'Total Stipend / Monetary Engagement',
@@ -1273,49 +1278,94 @@ export async function generateOfferLetterPdf(
             bg: '#E2E8F0',
           },
         ]
-      : [
-          {
-            label: `1. Fixed Monthly ${isInternship ? 'Stipend' : 'Salary'} (Base Pay)`,
-            monthly: formatInr(monthlySalary),
-            annual: formatInr(annualSalary),
-          },
-          {
-            label: `2. Standard Working Days per Month`,
-            monthly: `${workingDays} Days`,
-            annual: `${workingDays * 12} Days`,
-          },
-          {
-            label: `3. Daily Target Working Hours (100% Full-Day Pay)`,
-            monthly: `${dailyHours} Hrs / Day`,
-            annual: `${dailyHours} Hrs / Day`,
-          },
-          {
-            label: '4. Daily Full-Pay Grade (Monthly / Working Days)',
-            monthly: `Rs. ${dailyPay.toLocaleString('en-IN')} / day`,
-            annual: 'Pro-Rata Basis',
-          },
-          {
-            label: '5. Pro-Rata Hourly Rate (Daily Grade / Target Hours)',
-            monthly: `Rs. ${hourlyPay.toLocaleString('en-IN')} / hr`,
-            annual: 'Pro-Rata Basis',
-          },
-          {
-            label: '6. Manager-Approved Paid Leaves (Counted as Full Day Pay)',
-            monthly: 'Included',
-            annual: `${totalLeaves} Days`,
-          },
-          {
-            label: `Total Cost to Company (${isInternship ? 'Stipend' : 'Fixed CTC'})`,
-            monthly: formatInr(monthlySalary),
-            annual: formatInr(annualSalary),
-            bold: true,
-            bg: '#E2E8F0',
-          },
-        ]
+      : isInternship
+        ? [
+            {
+              label: '1. Fixed Monthly Internship Stipend (Training Allowance)',
+              monthly: formatInr(monthlySalary),
+              annual: formatInr(annualSalary),
+            },
+            {
+              label: '2. Standard Training Days per Month',
+              monthly: `${workingDays} Days`,
+              annual: `${workingDays * 12} Days`,
+            },
+            {
+              label: '3. Daily Target Training Hours (100% Full-Day Stipend)',
+              monthly: `${dailyHours} Hrs / Day`,
+              annual: `${dailyHours} Hrs / Day`,
+            },
+            {
+              label: '4. Daily Stipend Grade (Monthly / Working Days)',
+              monthly: `Rs. ${dailyPay.toLocaleString('en-IN')} / day`,
+              annual: 'Pro-Rata Basis',
+            },
+            {
+              label: '5. Pro-Rata Hourly Rate (Daily Grade / Target Hours)',
+              monthly: `Rs. ${hourlyPay.toLocaleString('en-IN')} / hr`,
+              annual: 'Pro-Rata Basis',
+            },
+            {
+              label: '6. Manager-Approved Paid Leaves & Structured Mentorship',
+              monthly: 'Included',
+              annual: `${totalLeaves} Days`,
+            },
+            {
+              label: 'Total Cost to Company (Internship Stipend)',
+              monthly: formatInr(monthlySalary),
+              annual: formatInr(annualSalary),
+              bold: true,
+              bg: '#E2E8F0',
+            },
+          ]
+        : [
+            {
+              label: '1a. Basic Wage + DA (50% Statutory Base — Code on Wages §2(y))',
+              monthly: formatInr(basicMonthly),
+              annual: formatInr(basicAnnual),
+            },
+            {
+              label: '1b. Special & Operational Allowances (50% of Fixed Pay)',
+              monthly: formatInr(allowanceMonthly),
+              annual: formatInr(allowanceAnnual),
+            },
+            {
+              label: '2. Standard Working Days per Month',
+              monthly: `${workingDays} Days`,
+              annual: `${workingDays * 12} Days`,
+            },
+            {
+              label: '3. Daily Target Working Hours (100% Full-Day Pay)',
+              monthly: `${dailyHours} Hrs / Day`,
+              annual: `${dailyHours} Hrs / Day`,
+            },
+            {
+              label: '4. Daily Full-Pay Grade (Monthly / Working Days)',
+              monthly: `Rs. ${dailyPay.toLocaleString('en-IN')} / day`,
+              annual: 'Pro-Rata Basis',
+            },
+            {
+              label: '5. Pro-Rata Hourly Rate (Daily Grade / Target Hours)',
+              monthly: `Rs. ${hourlyPay.toLocaleString('en-IN')} / hr`,
+              annual: 'Pro-Rata Basis',
+            },
+            {
+              label: '6. Manager-Approved Paid Leaves (Counted as Full Day Pay)',
+              monthly: 'Included',
+              annual: `${totalLeaves} Days`,
+            },
+            {
+              label: 'Total Cost to Company (Fixed CTC)',
+              monthly: formatInr(monthlySalary),
+              annual: formatInr(annualSalary),
+              bold: true,
+              bg: '#E2E8F0',
+            },
+          ]
 
     for (let i = 0; i < compRows.length; i++) {
       const row = compRows[i]
-      const rowH = 24
+      const rowH = compRows.length >= 8 ? 22 : 24
       const bg = row.bg || (i % 2 === 1 ? ROW_ALT : '#FFFFFF')
       doc.rect(tblX, y, tblW, rowH).fill(bg)
       doc.rect(tblX, y, col1W, rowH).lineWidth(0.5).strokeColor(BORDER).stroke()
@@ -1398,7 +1448,9 @@ export async function generateOfferLetterPdf(
       `2. Daily Pay Grade & Pro-Rata Policy: Completing ${dailyHours} verified work hours on a working day earns 100% of that day's pay grade. Partial hours without approved leave are paid strictly pro-rata to verified hours worked.`,
       '3. Approved Leave Pay: Only leaves formally approved by your Direct Reporting Manager (highlighted in Green on the Leave Calendar) qualify for paid leave credit within your allowed quota.',
       '4. Confidentiality of Compensation: Your remuneration package is strictly personal and confidential and must not be disclosed to colleagues or third parties.',
-      '5. Statutory Compliance: Any applicable taxes, TDS, or statutory deductions shall be governed by prevailing laws of India.',
+      isInternship
+        ? '5. Structured Training & Statutory Compliance: Stipend (if applicable) is a learning/training allowance subject to applicable TDS; interns receive structured mentorship and an Internship Completion Certificate upon clean completion.'
+        : `5. Probation & Statutory Wage Structure: Full-time appointments carry an initial 90-day probation period (15-day notice during probation; ${Math.max(30, noticeDays)}-day notice post-confirmation). Basic Wage + DA is maintained at >= 50% of fixed remuneration in compliance with the Code on Wages, 2019 §2(y), subject to applicable taxes/statutory deductions.`,
     ]
     for (const note of notes) {
       doc.font('Helvetica').fontSize(8.5).fillColor(SLATE_TEXT).text(note, M_L, y, {
@@ -1498,10 +1550,14 @@ export async function generateOfferLetterPdf(
       },
       {
         num: '2.',
-        title: 'DUTIES, EXCLUSIVITY & CONFLICT OF INTEREST',
+        title: isInternship
+          ? 'STRUCTURED LEARNING, MENTORSHIP, DUTIES & CONFLICT OF INTEREST'
+          : 'PROBATION, DUTIES, EXCLUSIVITY & CONFLICT OF INTEREST',
         paragraphs: [
-          'You agree to perform all assigned duties, responsibilities, and deliverables efficiently, diligently, and to the best of your ability, in full compliance with Zivic Nexus policies and directives from your Reporting Manager and the Proprietor.',
-          'During your working hours and active tenure with Zivic Nexus, you shall not take up any competing employment, freelance contract, advisory role, or business activity that conflicts with the interests of Zivic Nexus, its clients, or its marketplace vendors without prior written approval from the Proprietor.',
+          isInternship
+            ? 'Structured Educational & Skill-Development Objective: This internship engagement is primarily designed to provide structured hands-on industry training, live project exposure, and supervised mentorship under your assigned Reporting Manager, culminating in a formal Internship Completion Certificate upon satisfactory completion.'
+            : 'Initial Probation Period: Full-time employees serve an initial ninety (90) day probation period from the Date of Joining, during which performance, conduct, and attendance are evaluated prior to confirmation.',
+          'You agree to perform all assigned duties, responsibilities, and deliverables efficiently, diligently, and to the best of your ability, in full compliance with Zivic Nexus policies and directives from your Reporting Manager and the Proprietor. During your working hours and active tenure with Zivic Nexus, you shall not take up any competing employment, freelance contract, or business activity that conflicts with the interests of Zivic Nexus, its clients, or its marketplace vendors without prior written approval from the Proprietor.',
         ],
       },
       {
@@ -1532,16 +1588,19 @@ export async function generateOfferLetterPdf(
         num: '6.',
         title: 'WORK HOURS, ATTENDANCE & ABSENTEEISM',
         paragraphs: [
-          `Your standard schedule is ${workTimings} (${dailyHours} target hours/day). Consistent attendance and daily task updates in the Zivic Nexus Staff Portal are mandatory.`,
-          'If you absent yourself without approved leave or remain absent beyond granted leave for seven (7) consecutive working days without a written explanation satisfactory to Management, you shall be deemed to have voluntarily abandoned your engagement without notice.',
+          `Your standard schedule is ${workTimings} (${dailyHours} target hours/day). Consistent verified attendance (Clock-In and Clock-Out) and daily task updates in the Zivic Nexus Staff Portal are mandatory.`,
+          'If you remain absent without approved leave for consecutive working days, Zivic Nexus shall issue written Absconding / Return-to-Work notices to your registered email. Failure to report back or submit a satisfactory written explanation within the stipulated notice window shall constitute voluntary abandonment of engagement and trigger formal offboarding in accordance with principles of natural justice.',
         ],
       },
       {
         num: '7.',
-        title: `MANDATORY NOTICE PERIOD (${noticeDays} DAYS) & TERMINATION`,
+        title: `MANDATORY NOTICE PERIOD (${isInternship ? '15 DAYS' : `${Math.max(30, noticeDays)} DAYS CONFIRMED / 15 DAYS PROBATION`}), TERMINATION & 2-DAY F&F`,
         paragraphs: [
-          `Either party may terminate this engagement without cause by providing ${noticeDays} Days written notice via the Zivic Nexus Staff Portal Resignation module or official email. In the event of your resignation, Zivic Nexus reserves the sole right to relieve you earlier than the stipulated ${noticeDays}-day notice period without any pay in lieu of the unserved period.`,
-          'Termination for Misconduct: Your services may be terminated immediately without notice or pay in lieu thereof for gross misconduct, data theft, unauthorized disclosure of confidential information, dishonesty, harassment, insubordination, or persistent non-performance after warning. Proper knowledge transfer and handover of all ongoing tasks are mandatory for clearance, final settlement, and experience/internship certification.',
+          isInternship
+            ? 'Separation & Notice (Internship): Either party may conclude this internship prior to its end date by providing fifteen (15) days written notice via the Zivic Nexus Staff Portal Resignation module or official email (or pay in lieu thereof where applicable, unless mutually waived in writing by both parties).'
+            : `Separation & Statutory Notice (UP Shops & Commercial Establishments Act, 1962 §19–20): Either party may terminate employment without cause by providing ${Math.max(30, noticeDays)} Days written notice post-confirmation (15 Days during the initial 90-day probation period) via the Zivic Nexus Staff Portal Resignation module or official email. If Zivic Nexus elects to relieve you earlier than your notice period, wages in lieu of the unserved notice period shall be paid unless early release without notice pay is mutually agreed in writing. Conversely, any deduction from unpaid wages for employee unserved notice shortfall shall strictly not exceed fifteen (15) days' wages (§20).`,
+          'Termination for Grave Misconduct (Natural Justice): Services may be terminated without notice or pay in lieu thereof for proven grave misconduct (including theft, fraud, unauthorized source-code/data disclosure, falsified credentials/attendance, POSH violation, or willful insubordination) strictly after issuing a written Show-Cause Notice, affording an opportunity to reply, and recording inquiry findings.',
+          'Mandatory Knowledge Transfer (KT), IT Asset Return & 2-Working-Day F&F Settlement: Manager-approved Knowledge Transfer (KT) and return of all assigned IT hardware assets to the Information Technology Department prior to your Last Working Day are mandatory; the full replacement/repair cost of any unreturned or damaged IT asset shall be recovered from Full & Final (F&F) dues. Earned wages due shall be settled within two (2) working days of separation (Code on Wages, 2019 §17(2)), along with statutory encashment of unavailed Earned Leave (UP Shops Act §10(7)).',
         ],
       },
       {
@@ -1553,9 +1612,9 @@ export async function generateOfferLetterPdf(
       },
       {
         num: '9.',
-        title: 'NON-SOLICITATION, NON-DISPARAGEMENT & MEDIA POLICY',
+        title: 'NON-SOLICITATION, LAWFUL TRADE MOBILITY & MEDIA POLICY',
         paragraphs: [
-          'During your tenure and for twelve (12) months following separation, you shall not directly or indirectly solicit or induce any Zivic Nexus employee, intern, client, or marketplace vendor to leave or discontinue business with Zivic Nexus.',
+          'During your tenure and for twelve (12) months following separation, you shall not directly or indirectly solicit or induce any Zivic Nexus employee, intern, client, or marketplace vendor to leave or discontinue business with Zivic Nexus. In compliance with Section 27 of the Indian Contract Act, 1872, nothing in this agreement imposes a post-separation restraint on lawful employment or profession, subject strictly to your perpetual Non-Disclosure (Clause 3) and Intellectual Property (Clause 4) obligations.',
           'You shall not make derogatory or defamatory statements about Zivic Nexus, its team, clients, or partners, nor interact with press/media or publish official statements on behalf of Zivic Nexus without express prior written consent from the Proprietor.',
         ],
       },

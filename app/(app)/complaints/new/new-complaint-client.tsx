@@ -13,7 +13,7 @@ import { toast } from "sonner"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 
-const CATEGORIES = ["Facilities", "HR", "Management", "IT", "Conduct", "Safety", "Other"]
+const CATEGORIES = ["Facilities", "HR", "Management", "IT", "Conduct", "Safety", "POSH", "Other"]
 const SEVERITIES = [
   { value: "low", label: "Low" },
   { value: "medium", label: "Medium" },
@@ -100,9 +100,18 @@ export default function NewComplaintClient({ users, currentUserId }: Props) {
               <Select value={category} onValueChange={setCategory}>
                 <SelectTrigger className="rounded-xl"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {CATEGORIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                  {CATEGORIES.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {c === "POSH" ? "POSH (Confidential ICC Only — POSH Act §16)" : c}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
+              {category === "POSH" && (
+                <p className="text-[11px] text-amber-500 font-medium">
+                  Strictly confidential under POSH Act 2013 §16–17: visible only to you and designated POSH ICC members (hidden from regular Admins/Managers).
+                </p>
+              )}
             </div>
             <div className="space-y-2">
               <Label>Severity</Label>

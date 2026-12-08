@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { AlertTriangle, Plus, ShieldAlert } from "lucide-react"
 import Link from "next/link"
 import { getServerAccessContext } from "@/lib/rbac-server"
-import { canManageOrg } from "@/lib/rbac"
+import { canManageOrg, hasPermission, isFounderEmail } from "@/lib/rbac"
 import { listComplaintsFromMongo } from "@/lib/feedback-complaints-mongo"
 import { ComplaintsListClient } from "./complaints-list-client"
 
@@ -15,9 +15,14 @@ export default async function ComplaintsPage() {
   if (!caller) redirect("/login")
 
   const isPrivileged = canManageOrg(caller.access.accessLevel)
+  const hasPoshIcc =
+    caller.access.accessLevel === "founder" ||
+    isFounderEmail(caller.email) ||
+    hasPermission(caller.access, "posh_icc")
   const complaints = await listComplaintsFromMongo({
     viewerId: caller.userId,
     isPrivileged,
+    hasPoshIcc,
   }).catch(() => [])
 
   return (

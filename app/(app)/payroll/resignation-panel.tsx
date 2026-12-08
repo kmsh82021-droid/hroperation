@@ -53,6 +53,12 @@ export function ResignationPanel({
   const [submitting, setSubmitting] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [lwdOverrides, setLwdOverrides] = useState<Record<string, string>>({})
+  const [noticeModes, setNoticeModes] = useState<
+    Record<
+      string,
+      "standard_notice" | "mutual_waiver" | "employer_early_release" | "employee_shortfall"
+    >
+  >({})
 
   async function load() {
     setLoading(true)
@@ -124,6 +130,7 @@ export function ResignationPanel({
           id,
           action,
           ...(lwd ? { approved_last_working_day: lwd } : {}),
+          ...(noticeModes[id] ? { notice_mode: noticeModes[id] } : {}),
         }),
       })
       const data = await res.json()
@@ -191,6 +198,24 @@ export function ResignationPanel({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {(r.status === "pending" || (r.status === "approved" && isAdmin)) && (
+                      <select
+                        value={noticeModes[r.id] || "standard_notice"}
+                        onChange={(e) =>
+                          setNoticeModes((prev) => ({
+                            ...prev,
+                            [r.id]: e.target.value as any,
+                          }))
+                        }
+                        title="UP Shops Act §19–20 Notice Adjustment Mode"
+                        className="h-8 rounded-lg border border-border bg-background px-2 text-xs"
+                      >
+                        <option value="standard_notice">Full Notice Served (0 Adj)</option>
+                        <option value="mutual_waiver">Mutual Early Waiver (0 Adj)</option>
+                        <option value="employer_early_release">Employer Early Release (+Notice Pay)</option>
+                        <option value="employee_shortfall">Employee Shortfall (−≤15d Cap)</option>
+                      </select>
+                    )}
                     {r.status === "pending" && (
                       <>
                         <input
@@ -223,7 +248,7 @@ export function ResignationPanel({
                         className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 px-3 py-1.5 text-xs font-bold text-red-400 cursor-pointer"
                       >
                         <UserX className="h-3.5 w-3.5" />
-                        Complete Offboarding
+                        Start Offboarding &amp; F&amp;F
                       </button>
                     )}
                   </div>

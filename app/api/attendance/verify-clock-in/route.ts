@@ -2,12 +2,22 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { checkWfhClockInBlock } from '@/lib/actions/attendance'
-import { getServerAccessContext } from '@/lib/rbac-server'
+import { getServerAccessContext, listAllStaffAccessMap } from '@/lib/rbac-server'
 import {
   canBypassClockInVerification,
   getMissingOnboardingCertificates,
+  isFounderEmail,
 } from '@/lib/rbac'
 import { getOnboardingAddressApprovalFromD1 } from '@/lib/it-assets-d1'
+import { getMongoDb } from '@/lib/mongodb'
+import { getIstDateString } from '@/lib/payroll'
+import { loadAllHierarchyNodes } from '@/lib/hierarchy-server'
+import { addUtcDays } from '@/lib/absconding-engine'
+import {
+  evaluateManagerClockInGate,
+  isSubjectToDailyTaskRules,
+} from '@/lib/efficiency-engine'
+import type { SubTaskDoc } from '@/app/api/subtasks/route'
 
 export const dynamic = 'force-dynamic'
 
@@ -123,6 +133,121 @@ export async function POST(request: NextRequest) {
         },
         { status: 403 }
       )
+    }
+
+    // Manager Clock-In Gate: Manager cannot clock in if any IC / L1 / L2 direct reportee
+    // has unreviewed planned daily tasks or unverified daily task completions on attended past days.
+    const { data: directReportRows } = await supabaseAdmin
+      .from('user_approvers')
+      .select('user_id')
+      .eq('approver_id', caller.userId)
+
+    const rawReporteeIds = ((directReportRows ?? []) as Array<{ user_id: string }>).map(
+      (r) => r.user_id
+    )
+    if (rawReporteeIds.length > 0) {
+      const [hierarchyState, staffAccess] = await Promise.all([
+        loadAllHierarchyNodes(),
+        listAllStaffAccessMap(),
+      ])
+      const eligibleReportees = rawReporteeIds.filter((uid) => {
+        const node = hierarchyState.nodesByUser.get(uid)
+        const prof = hierarchyState.profilesByUser.get(uid)
+        const acc = staffAccess.accessByUserId.get(uid)?.accessLevel ?? 'employee'
+        if (!prof?.is_active) return false
+        return isSubjectToDailyTaskRules({
+          hierarchyLevel: node?.hierarchyLevel ?? 0,
+          accessLevel: acc,
+          isFounder: isFounderEmail(prof.email),
+        })
+      })
+
+      if (eligibleReportees.length > 0) {
+        const todayIst = getIstDateString()
+        const yesterdayIst = addUtcDays(todayIst, -1)
+        const lookback7 = addUtcDays(todayIst, -7)
+        const db = await getMongoDb()
+
+        const [{ data: repAttRows }, repSubTasks] = await Promise.all([
+          supabaseAdmin
+            .from('attendance')
+            .select('user_id, work_date, clock_in, clock_out')
+            .in('user_id', eligibleReportees)
+            .gte('work_date', lookback7)
+            .lt('work_date', todayIst),
+          db
+            .collection<SubTaskDoc>('hr_sub_tasks')
+            .find(
+              {
+                user_id: { $in: eligibleReportees },
+                target_date: { $gte: lookback7 },
+              },
+              { projection: { _id: 0 } }
+            )
+            .toArray(),
+        ])
+
+        const attendedUserDates = new Set<string>()
+        for (const r of (repAttRows ?? []) as Array<{
+          user_id: string
+          work_date: string
+          clock_in: string | null
+          clock_out: string | null
+        }>) {
+          if (r.clock_in && r.clock_out) {
+            attendedUserDates.add(`${r.user_id}::${r.work_date}`)
+          }
+        }
+
+        const unapprovedReporteeTasks: Array<{
+          employeeName: string
+          targetDate: string
+          reason: 'pending_plan_approval' | 'pending_completion_verification'
+        }> = []
+
+        for (const t of repSubTasks) {
+          const prof = hierarchyState.profilesByUser.get(t.user_id)
+          const empName = prof
+            ? prof.display_name || prof.full_name || prof.email
+            : t.user_name || 'Employee'
+          const tDate = t.target_date || t.created_at.slice(0, 10)
+          const planStatus = t.plan_approval_status || 'pending'
+
+          if (planStatus === 'pending' && tDate >= yesterdayIst) {
+            unapprovedReporteeTasks.push({
+              employeeName: empName,
+              targetDate: tDate,
+              reason: 'pending_plan_approval',
+            })
+          } else if (
+            tDate < todayIst &&
+            planStatus === 'approved' &&
+            (t.completion_verified === null || t.completion_verified === undefined) &&
+            attendedUserDates.has(`${t.user_id}::${tDate}`)
+          ) {
+            unapprovedReporteeTasks.push({
+              employeeName: empName,
+              targetDate: tDate,
+              reason: 'pending_completion_verification',
+            })
+          }
+        }
+
+        const mgrGate = evaluateManagerClockInGate({
+          isFounder,
+          accessLevel: caller.access.accessLevel,
+          unapprovedReporteeTasks,
+        })
+        if (!mgrGate.allowed) {
+          return NextResponse.json(
+            {
+              error: mgrGate.reason,
+              needsTeamTaskReview: true,
+            },
+            { status: 403 }
+          )
+        }
+      }
     }
   }
 

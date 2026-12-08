@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { getServerAccessContext } from '@/lib/rbac-server'
-import { canManageOrg } from '@/lib/rbac'
+import { canManageOrg, hasPermission, isFounderEmail } from '@/lib/rbac'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import {
   type ComplaintSeverity,
@@ -22,11 +22,16 @@ export async function GET() {
 
   try {
     const isPrivileged = canManageOrg(caller.access.accessLevel)
+    const hasPoshIcc =
+      caller.access.accessLevel === 'founder' ||
+      isFounderEmail(caller.email) ||
+      hasPermission(caller.access, 'posh_icc')
     const complaints = await listComplaintsFromMongo({
       viewerId: caller.userId,
       isPrivileged,
+      hasPoshIcc,
     })
-    return NextResponse.json({ complaints, isPrivileged })
+    return NextResponse.json({ complaints, isPrivileged, hasPoshIcc })
   } catch (err: any) {
     return NextResponse.json(
       { error: err?.message || 'Failed to load complaints from MongoDB.' },
@@ -128,11 +133,16 @@ export async function PATCH(request: NextRequest) {
   }
 
   try {
+    const hasPoshIcc =
+      caller.access.accessLevel === 'founder' ||
+      isFounderEmail(caller.email) ||
+      hasPermission(caller.access, 'posh_icc')
     const updated = await updateComplaintStatusInMongo({
       complaintId,
       actorId: caller.userId,
       actorName: caller.displayName,
       isPrivileged: canManageOrg(caller.access.accessLevel),
+      hasPoshIcc,
       status,
       resolutionNote: body.resolution_note,
     })

@@ -27,14 +27,23 @@ interface LeaderboardRow {
   userId: string
   name: string
   email: string
+  hierarchyBadge?: string
+  usesDailySubtasks?: boolean
+  presentDaysCount?: number
+  hasAttendanceToCalculate?: boolean
   assigned: number
   completed: number
   assignedWeight: number
   completedWeight: number
+  assignedTaskEfficiency?: number | null
+  dailyTasksTotal?: number
+  dailyTasksApproved?: number
+  dailyTaskEfficiency?: number | null
   pendingReview: number
   inProgress: number
   missed: number
   efficiency: number
+  efficiencyStatus?: "calculated" | "no_attendance"
 }
 
 interface DailyPoint {
@@ -100,7 +109,9 @@ export default function PerformanceBoardPage() {
     fetchBoard(month)
   }, [month])
 
-  const topThree = leaderboard.filter((r) => r.assigned > 0).slice(0, 3)
+  const topThree = leaderboard
+    .filter((r) => r.hasAttendanceToCalculate !== false && (r.assigned > 0 || (r.dailyTasksTotal ?? 0) > 0))
+    .slice(0, 3)
 
   return (
     <div className="space-y-6 p-4 sm:p-6 max-w-7xl mx-auto">
@@ -112,7 +123,8 @@ export default function PerformanceBoardPage() {
             Live Monthly Performance Board
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Weighted efficiency leaderboard: <strong>E = (Completed Weight / Assigned Weight) × 100%</strong>
+            Attendance-gated efficiency (requires Clock-In &amp; Clock-Out):{" "}
+            <strong>Duration-Scaled Assigned Tasks + Manager-Verified Daily Subtasks (IC / L1 / L2)</strong>
           </p>
         </div>
 
@@ -267,12 +279,13 @@ export default function PerformanceBoardPage() {
               <tr>
                 <th className="px-4 py-3 font-semibold">#</th>
                 <th className="px-4 py-3 font-semibold">Employee</th>
+                <th className="px-4 py-3 font-semibold text-center">Present Days</th>
                 <th className="px-4 py-3 font-semibold text-center">Assigned</th>
                 <th className="px-4 py-3 font-semibold text-center">Completed</th>
                 <th className="px-4 py-3 font-semibold text-center">Weight Pts</th>
-                <th className="px-4 py-3 font-semibold text-center">Pending Review</th>
+                <th className="px-4 py-3 font-semibold text-center">Daily Subtasks</th>
                 <th className="px-4 py-3 font-semibold text-center">Overdue</th>
-                <th className="px-4 py-3 font-semibold">Weighted Efficiency (E)</th>
+                <th className="px-4 py-3 font-semibold">Attendance-Gated Efficiency</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -280,33 +293,57 @@ export default function PerformanceBoardPage() {
                 <tr key={r.userId} className="hover:bg-muted/20">
                   <td className="px-4 py-3 font-bold text-muted-foreground">{i + 1}</td>
                   <td className="px-4 py-3">
-                    <div className="font-semibold text-foreground">{r.name}</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-semibold text-foreground">{r.name}</span>
+                      {r.hierarchyBadge && (
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground">
+                          {r.hierarchyBadge}
+                        </span>
+                      )}
+                    </div>
                     <div className="text-xs text-muted-foreground">{r.email}</div>
+                  </td>
+                  <td className="px-4 py-3 text-center font-bold tabular-nums">
+                    {r.presentDaysCount ?? 0}d
                   </td>
                   <td className="px-4 py-3 text-center font-bold">{r.assigned}</td>
                   <td className="px-4 py-3 text-center font-bold text-emerald-500">{r.completed}</td>
                   <td className="px-4 py-3 text-center font-bold text-violet-400 tabular-nums">
                     {r.completedWeight} / {r.assignedWeight}
                   </td>
-                  <td className="px-4 py-3 text-center font-semibold text-amber-500">
-                    {r.pendingReview}
+                  <td className="px-4 py-3 text-center text-xs font-semibold tabular-nums">
+                    {r.usesDailySubtasks ? (
+                      <span className="text-blue-400">
+                        {r.dailyTasksApproved ?? 0} / {r.dailyTasksTotal ?? 0}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">Exempt (L3+/Exec)</span>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-center font-semibold text-red-500">{r.missed}</td>
-                  <td className="px-4 py-3 min-w-[200px]">
-                    <div className="flex items-center gap-3">
-                      <div className="flex-1 h-2.5 rounded-full bg-muted overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{
-                            width: `${Math.min(100, r.efficiency)}%`,
-                            backgroundColor: getBarColor(r.efficiency),
-                          }}
-                        />
-                      </div>
-                      <span className="w-12 text-right font-extrabold tabular-nums">
-                        {r.assigned > 0 ? `${r.efficiency}%` : "—"}
+                  <td className="px-4 py-3 min-w-[210px]">
+                    {r.hasAttendanceToCalculate === false ? (
+                      <span className="inline-flex items-center rounded-full bg-slate-500/15 px-2.5 py-1 text-xs font-bold text-muted-foreground">
+                        N/A (No Attendance)
                       </span>
-                    </div>
+                    ) : (
+                      <div className="flex items-center gap-3">
+                        <div className="flex-1 h-2.5 rounded-full bg-muted overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${Math.min(100, r.efficiency)}%`,
+                              backgroundColor: getBarColor(r.efficiency),
+                            }}
+                          />
+                        </div>
+                        <span className="w-12 text-right font-extrabold tabular-nums">
+                          {r.assigned > 0 || (r.dailyTasksTotal ?? 0) > 0
+                            ? `${r.efficiency}%`
+                            : "—"}
+                        </span>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}

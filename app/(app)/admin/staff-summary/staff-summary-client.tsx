@@ -87,9 +87,21 @@ export function StaffSummaryClient({ summary, from, to, workingDaysInPeriod, ban
                     <h1 className="text-3xl font-extrabold text-foreground tracking-tight sm:text-4xl">Staff Summary</h1>
                     <p className="text-base font-medium text-muted-foreground mt-1">Days worked and leave taken per employee</p>
                 </div>
-                <Button onClick={exportExcel} className="gap-2 shrink-0">
-                    <Download className="h-4 w-4" />Export Excel
-                </Button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Button variant="outline" asChild className="gap-2">
+                        <a
+                            href={`/api/payroll/statutory-register?from=${encodeURIComponent(from)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            <Download className="h-4 w-4" />
+                            Statutory Wage &amp; Muster CSV (§50)
+                        </a>
+                    </Button>
+                    <Button onClick={exportExcel} className="gap-2">
+                        <Download className="h-4 w-4" />Export Excel
+                    </Button>
+                </div>
             </div>
 
             {/* Date filter */}

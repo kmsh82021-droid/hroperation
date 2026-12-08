@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
-import { getIstDateString } from '@/lib/payroll'
+import { getIstDateString, round2 } from '@/lib/payroll'
 import { getServerAccessContext, resolveTargetUserAccess } from '@/lib/rbac-server'
 import { canManageOrg, canToggleTargetActive } from '@/lib/rbac'
+import { initiateUnifiedOffboardingPipeline } from '@/lib/offboarding-fnf-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -199,6 +200,7 @@ export async function PATCH(request: NextRequest) {
     id?: string
     action?: 'approve' | 'withdraw' | 'complete_offboarding'
     approved_last_working_day?: string
+    notice_mode?: 'standard_notice' | 'mutual_waiver' | 'employer_early_release' | 'employee_shortfall'
     review_note?: string
   }
 
@@ -253,6 +255,7 @@ export async function PATCH(request: NextRequest) {
       body.approved_last_working_day && /^\d{4}-\d{2}-\d{2}$/.test(body.approved_last_working_day)
         ? body.approved_last_working_day
         : row.calculated_last_working_day
+    const modeNote = body.notice_mode ? `[Notice Mode: ${body.notice_mode}] ` : ''
     await sb2
       .from('employee_resignations')
       .update({
@@ -260,7 +263,7 @@ export async function PATCH(request: NextRequest) {
         approved_last_working_day: lwd,
         reviewed_by: ctx.userId,
         reviewed_by_name: ctx.name,
-        review_note: body.review_note?.trim() || null,
+        review_note: `${modeNote}${body.review_note?.trim() || ''}`.trim() || null,
         reviewed_at: now,
       })
       .eq('id', body.id)
@@ -281,6 +284,93 @@ export async function PATCH(request: NextRequest) {
     if (!activeCheck.allowed) {
       return NextResponse.json({ error: activeCheck.reason ?? 'Forbidden.' }, { status: 403 })
     }
+
+    const effectiveLwd =
+      (body.approved_last_working_day && /^\d{4}-\d{2}-\d{2}$/.test(body.approved_last_working_day)
+        ? body.approved_last_working_day
+        : row.approved_last_working_day || row.calculated_last_working_day) || getIstDateString()
+
+    // Determine UP Shops Act §19–20 notice adjustment based on notice_mode
+    const savedModeMatch = String(row.review_note || '').match(/\[Notice Mode:\s*([a-z_]+)\]/i)
+    const noticeMode =
+      body.notice_mode ||
+      (savedModeMatch?.[1] as
+        | 'standard_notice'
+        | 'mutual_waiver'
+        | 'employer_early_release'
+        | 'employee_shortfall'
+        | undefined) ||
+      'standard_notice'
+
+    const unservedDays = Math.max(
+      0,
+      Math.round(
+        (Date.parse(`${row.calculated_last_working_day}T00:00:00Z`) -
+          Date.parse(`${effectiveLwd}T00:00:00Z`)) /
+          86_400_000
+      )
+    )
+
+    let noticePayInLieuDays = 0
+    let noticeShortfallDeductionInr = 0
+
+    if (noticeMode === 'employer_early_release' && unservedDays > 0) {
+      noticePayInLieuDays = unservedDays
+    } else if (noticeMode === 'employee_shortfall' && unservedDays > 0) {
+      const { data: assignRow } = await sb2
+        .from('employee_job_assignments')
+        .select('monthly_salary, stipend_amount, working_days_per_month')
+        .eq('employee_email', row.employee_email)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      const sal = Number((assignRow as any)?.monthly_salary ?? (assignRow as any)?.stipend_amount ?? 0)
+      const wDays = Number((assignRow as any)?.working_days_per_month ?? 26) || 26
+      const dRate = wDays > 0 ? sal / wDays : 0
+      noticeShortfallDeductionInr = round2(Math.min(15, unservedDays) * dRate)
+    }
+
+    const [{ data: empProf }, { data: mgrProf }] = await Promise.all([
+      supabaseAdmin
+        .from('user_profiles')
+        .select('department_id')
+        .eq('id', row.user_id)
+        .maybeSingle(),
+      row.manager_id
+        ? supabaseAdmin
+            .from('user_profiles')
+            .select('display_name, full_name, email')
+            .eq('id', row.manager_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+    ])
+    const deptRes = empProf?.department_id
+      ? await supabaseAdmin
+          .from('departments')
+          .select('name')
+          .eq('id', empProf.department_id)
+          .maybeSingle()
+      : { data: null }
+
+    const { offboarding } = await initiateUnifiedOffboardingPipeline({
+      userId: row.user_id,
+      employeeName: row.employee_name,
+      employeeEmail: row.employee_email,
+      departmentName: (deptRes.data as any)?.name ?? null,
+      managerId: row.manager_id ?? null,
+      managerName: mgrProf
+        ? (mgrProf as any).display_name || (mgrProf as any).full_name || (mgrProf as any).email
+        : null,
+      actorUserId: ctx.userId,
+      actorDisplayName: ctx.name,
+      separationType: 'resignation',
+      lastWorkingDay: effectiveLwd,
+      noticePayInLieuDays,
+      noticeShortfallDeductionInr,
+      includeGratuityIfEligible: true,
+      sendGenericOffboardingEmail: true,
+    })
+
     await sb2
       .from('employee_resignations')
       .update({ status: 'completed', reviewed_by: ctx.userId, reviewed_by_name: ctx.name, reviewed_at: now })
@@ -293,7 +383,7 @@ export async function PATCH(request: NextRequest) {
       .from('user_profiles')
       .update({ is_active: false })
       .eq('id', row.user_id)
-    return NextResponse.json({ success: true, status: 'completed' })
+    return NextResponse.json({ success: true, status: 'completed', offboarding })
   }
 
   return NextResponse.json({ error: 'Unsupported action.' }, { status: 400 })

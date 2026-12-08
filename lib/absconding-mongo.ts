@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { getMongoDb } from '@/lib/mongodb'
 
+export type MisconductType =
+  | 'absconding_7_plus_days'
+  | 'theft_fraud'
+  | 'code_data_leak'
+  | 'fake_attendance'
+  | 'insubordination'
+  | 'policy_breach'
+
 export type MisconductCaseStatus =
   | 'open'
   | 'manager_flagged_absconding'
@@ -29,12 +37,18 @@ export interface MisconductRecordDoc {
   flagged_by_manager_name?: string | null
   flagged_at?: string | null
   offboarding_case_id?: string | null
-  misconduct_type: 'absconding_7_plus_days'
+  misconduct_type: MisconductType
   misconduct_logged: true
   severity: 'serious'
   consecutive_absent_days: number
   absent_dates: string[]
   streak_start_date: string | null
+  incident_summary?: string | null
+  evidence_url?: string | null
+  employee_reply_summary?: string | null
+  inquiry_findings?: string | null
+  inquiry_recorded_at?: string | null
+  inquiry_recorded_by_name?: string | null
   status: MisconductCaseStatus
   employee_scn_sent_at: string | null
   manager_alert_count: number
@@ -64,6 +78,9 @@ export interface OffboardingFnfSummary {
   earned_wages_inr: number
   unavailed_earned_leave_days: number
   leave_encashment_inr: number
+  notice_pay_in_lieu_inr?: number
+  retrenchment_compensation_inr?: number
+  gratuity_inr?: number
   notice_shortfall_deduction_inr: number
   unreturned_assets_count?: number
   unreturned_asset_value_inr?: number
@@ -83,12 +100,15 @@ export interface OffboardingCaseDoc {
   user_id: string
   employee_name: string
   employee_email: string
+  role_title?: string | null
+  track?: 'fulltime' | 'internship'
+  joined_date?: string | null
   department_name: string | null
   manager_id: string | null
   manager_name: string | null
   assigned_hr_id: string | null
   assigned_hr_name: string | null
-  separation_type: 'absconding_misconduct' | 'termination' | 'resignation'
+  separation_type: 'absconding_misconduct' | 'termination' | 'resignation' | 'retrenchment' | 'probation_exit'
   last_working_day: string
   asset_return_deadline: string
   kt_deadline: string
@@ -369,17 +389,116 @@ export async function resolveMisconductCaseInMongo(params: {
   return res ?? null
 }
 
+export async function createDisciplinaryMisconductCaseInMongo(input: {
+  userId: string
+  employeeName: string
+  employeeEmail: string
+  personalEmail: string | null
+  departmentId: string | null
+  departmentName: string | null
+  managerId: string | null
+  managerName: string | null
+  managerEmail: string | null
+  assignedHrUserId: string | null
+  assignedHrName: string | null
+  assignedHrEmail: string | null
+  misconductType: Exclude<MisconductType, 'absconding_7_plus_days'>
+  incidentSummary: string
+  evidenceUrl?: string | null
+  actorId: string
+  actorName: string
+}): Promise<MisconductRecordDoc> {
+  await ensureMisconductIndexes()
+  const db = await getMongoDb()
+  const now = new Date().toISOString()
+  const doc: MisconductRecordDoc = {
+    id: randomUUID(),
+    case_code: await nextSequenceCode('misconduct_case_seq', 'MISC'),
+    user_id: input.userId,
+    employee_name: input.employeeName,
+    employee_email: input.employeeEmail,
+    personal_email: input.personalEmail,
+    department_id: input.departmentId,
+    department_name: input.departmentName,
+    manager_id: input.managerId,
+    manager_name: input.managerName,
+    manager_email: input.managerEmail,
+    assigned_hr_user_id: input.assignedHrUserId,
+    assigned_hr_name: input.assignedHrName,
+    assigned_hr_email: input.assignedHrEmail,
+    flagged_by_manager_id: input.actorId,
+    flagged_by_manager_name: input.actorName,
+    flagged_at: now,
+    offboarding_case_id: null,
+    misconduct_type: input.misconductType,
+    misconduct_logged: true,
+    severity: 'serious',
+    consecutive_absent_days: 0,
+    absent_dates: [],
+    streak_start_date: null,
+    incident_summary: input.incidentSummary,
+    evidence_url: input.evidenceUrl ?? null,
+    employee_reply_summary: null,
+    inquiry_findings: null,
+    inquiry_recorded_at: null,
+    inquiry_recorded_by_name: null,
+    status: 'manager_flagged_absconding',
+    employee_scn_sent_at: now,
+    manager_alert_count: 0,
+    last_manager_alert_date: null,
+    last_manager_alert_at: null,
+    resolution_note: `Disciplinary Show-Cause Notice issued by ${input.actorName}: ${input.incidentSummary}`,
+    resolved_by_user_id: null,
+    resolved_by_name: null,
+    resolved_at: null,
+    created_at: now,
+    updated_at: now,
+  }
+  await db.collection<MisconductRecordDoc>('hr_misconduct_records').insertOne(doc as any)
+  return doc
+}
+
+export async function recordMisconductInquiryInMongo(params: {
+  caseId: string
+  employeeReplySummary: string
+  inquiryFindings: string
+  recordedByName: string
+}): Promise<MisconductRecordDoc | null> {
+  await ensureMisconductIndexes()
+  const db = await getMongoDb()
+  const now = new Date().toISOString()
+  const res = await db
+    .collection<MisconductRecordDoc>('hr_misconduct_records')
+    .findOneAndUpdate(
+      { id: params.caseId },
+      {
+        $set: {
+          employee_reply_summary: params.employeeReplySummary,
+          inquiry_findings: params.inquiryFindings,
+          inquiry_recorded_at: now,
+          inquiry_recorded_by_name: params.recordedByName,
+          updated_at: now,
+        },
+      },
+      { returnDocument: 'after', projection: { _id: 0 } }
+    )
+  return res ?? null
+}
+
 export async function createOffboardingCaseInMongo(input: {
   misconductCaseId: string | null
   userId: string
   employeeName: string
   employeeEmail: string
+  roleTitle?: string | null
+  track?: 'fulltime' | 'internship'
+  joinedDate?: string | null
   departmentName: string | null
   managerId: string | null
   managerName: string | null
   assignedHrId: string | null
   assignedHrName: string | null
-  separationType: 'absconding_misconduct' | 'termination' | 'resignation'
+  separationType: 'absconding_misconduct' | 'termination' | 'resignation' | 'retrenchment' | 'probation_exit'
   lastWorkingDay: string
   assetReturnDeadline: string
   ktDeadline: string
@@ -397,6 +516,9 @@ export async function createOffboardingCaseInMongo(input: {
     user_id: input.userId,
     employee_name: input.employeeName,
     employee_email: input.employeeEmail,
+    role_title: input.roleTitle ?? null,
+    track: input.track ?? 'fulltime',
+    joined_date: input.joinedDate ?? null,
     department_name: input.departmentName,
     manager_id: input.managerId,
     manager_name: input.managerName,

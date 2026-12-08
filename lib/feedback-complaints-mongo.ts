@@ -112,25 +112,42 @@ export async function createComplaintInMongo(input: {
   return doc
 }
 
+export function isPoshComplaintCategory(category: string | null | undefined): boolean {
+  const c = String(category || '').trim().toLowerCase()
+  return c === 'posh' || c === 'sexual_harassment' || /\bposh\b|sexual[_\s-]*harassment/i.test(c)
+}
+
 export async function listComplaintsFromMongo(params: {
   viewerId: string
   isPrivileged: boolean
+  hasPoshIcc?: boolean
 }): Promise<Array<Omit<HrComplaintDoc, 'submitter_id' | 'submitter_email'> & { is_own: boolean }>> {
   await ensureIndexes()
   const db = await getMongoDb()
 
-  const query = params.isPrivileged
-    ? {}
-    : {
-        $or: [{ submitter_id: params.viewerId }, { recipient_id: params.viewerId }],
-      }
+  const query =
+    params.isPrivileged || params.hasPoshIcc
+      ? {}
+      : {
+          $or: [{ submitter_id: params.viewerId }, { recipient_id: params.viewerId }],
+        }
 
-  const rows = await db
+  const rawRows = await db
     .collection<HrComplaintDoc>('hr_complaints')
     .find(query, { projection: { _id: 0 } })
     .sort({ created_at: -1 })
     .limit(200)
     .toArray()
+
+  // POSH Act 2013 §16-17 statutory confidentiality filter:
+  // POSH complaints are strictly isolated to the complainant themselves or authorized POSH ICC members (plus Founder).
+  const rows = rawRows.filter((row) => {
+    if (isPoshComplaintCategory(row.category)) {
+      return row.submitter_id === params.viewerId || Boolean(params.hasPoshIcc)
+    }
+    if (params.isPrivileged) return true
+    return row.submitter_id === params.viewerId || row.recipient_id === params.viewerId
+  })
 
   return rows.map((row) => {
     const isOwn = row.submitter_id === params.viewerId
@@ -162,6 +179,7 @@ export async function updateComplaintStatusInMongo(params: {
   actorId: string
   actorName: string
   isPrivileged: boolean
+  hasPoshIcc?: boolean
   status: ComplaintStatus
   resolutionNote?: string | null
 }): Promise<HrComplaintDoc | null> {
@@ -172,7 +190,11 @@ export async function updateComplaintStatusInMongo(params: {
     .findOne({ complaint_id: params.complaintId }, { projection: { _id: 0 } })
 
   if (!existing) return null
-  if (!params.isPrivileged && existing.recipient_id !== params.actorId) {
+  if (isPoshComplaintCategory(existing.category)) {
+    if (!params.hasPoshIcc) {
+      throw new Error('FORBIDDEN')
+    }
+  } else if (!params.isPrivileged && existing.recipient_id !== params.actorId) {
     throw new Error('FORBIDDEN')
   }
 

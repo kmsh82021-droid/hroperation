@@ -6,173 +6,38 @@ import { writeAuditLog } from '@/lib/audit'
 import { canManageOrg, canToggleTargetActive, canUpdateApplicantStage, isFounderEmail } from '@/lib/rbac'
 import { getServerAccessContext, resolveTargetUserAccess } from '@/lib/rbac-server'
 import {
-  computeMonthlyPayroll,
-  deriveWeeklyOffDays,
   getIstDateString,
   round2,
 } from '@/lib/payroll'
-import { addUtcDays, getWeekdayCode } from '@/lib/absconding-engine'
+import { addUtcDays } from '@/lib/absconding-engine'
 import {
   loadAllHierarchyNodes,
   loadAssignedHrMap,
   resolveAssignedHrPartner,
   setReportingLine,
 } from '@/lib/hierarchy-server'
-import { getEmployeeItAssetsFromD1, resolveItDepartmentHead } from '@/lib/it-assets-d1'
 import { formatHierarchyShortBadge, isFounderNode } from '@/lib/hierarchy-engine'
 import {
-  createOffboardingCaseInMongo,
+  createDisciplinaryMisconductCaseInMongo,
   flagAbscondingByManagerInMongo,
   getMisconductRecordByIdFromMongo,
   getOffboardingCaseByIdFromMongo,
   listMisconductRecordsFromMongo,
   listOffboardingCasesFromMongo,
+  recordMisconductInquiryInMongo,
   resolveMisconductCaseInMongo,
   updateOffboardingCaseInMongo,
+  type MisconductType,
 } from '@/lib/absconding-mongo'
 import {
   sendAbscondingTerminationEmail,
+  sendDisciplinaryShowCauseEmail,
   sendHrAbscondingEscalationEmail,
-  sendItHeadOffboardingAssetCollectionEmail,
   sendRedeploymentNoticeEmail,
 } from '@/lib/absconding-emails'
+import { initiateUnifiedOffboardingPipeline } from '@/lib/offboarding-fnf-server'
 
 export const dynamic = 'force-dynamic'
-
-function addWorkingDaysSkippingSunday(isoDate: string, workingDays: number): string {
-  let cursor = isoDate
-  let added = 0
-  while (added < workingDays) {
-    cursor = addUtcDays(cursor, 1)
-    if (getWeekdayCode(cursor) !== 'sun') {
-      added++
-    }
-  }
-  return cursor
-}
-
-async function computeAutomatedFnf(params: {
-  userId: string
-  employeeEmail: string
-  lastWorkingDay: string
-  noticeShortfallDeductionInr?: number
-  unreturnedAssetsCount?: number
-  unreturnedAssetValueInr?: number
-}) {
-  const {
-    userId,
-    employeeEmail,
-    lastWorkingDay,
-    noticeShortfallDeductionInr = 0,
-    unreturnedAssetsCount = 0,
-    unreturnedAssetValueInr = 0,
-  } = params
-  const sb2 = getSupabase2Admin()
-  const [yStr, mStr] = lastWorkingDay.split('-')
-  const year = Number(yStr)
-  const month = Number(mStr)
-  const monthStart = `${yStr}-${mStr}-01`
-
-  const [assignmentRes, attRes, leavesRes, wfhRes, balRes] = await Promise.all([
-    sb2
-      ? sb2
-          .from('employee_job_assignments')
-          .select('*')
-          .eq('employee_email', employeeEmail)
-          .order('updated_at', { ascending: false })
-          .limit(1)
-          .maybeSingle()
-      : Promise.resolve({ data: null }),
-    supabaseAdmin
-      .from('attendance')
-      .select('work_date, clock_in, clock_out, break_start, break_end, total_hours, status, notes')
-      .eq('user_id', userId)
-      .gte('work_date', monthStart)
-      .lte('work_date', lastWorkingDay),
-    (supabaseAdmin as any)
-      .from('leave_requests')
-      .select('id, start_date, end_date, leave_type, day_type, days_count, status')
-      .eq('user_id', userId)
-      .gte('end_date', monthStart)
-      .lte('start_date', lastWorkingDay),
-    (supabaseAdmin as any)
-      .from('wfh_records')
-      .select('wfh_date, wfh_type')
-      .eq('user_id', userId)
-      .gte('wfh_date', monthStart)
-      .lte('wfh_date', lastWorkingDay),
-    supabaseAdmin
-      .from('leave_balances')
-      .select('leave_type, total, used')
-      .eq('user_id', userId)
-      .eq('year', year),
-  ])
-
-  const assignment: any = assignmentRes?.data ?? null
-  const monthlySalary = Number(assignment?.monthly_salary ?? assignment?.stipend_amount ?? 0)
-  const workingDaysPerMonth = Number(assignment?.working_days_per_month ?? 26) || 26
-  const dailyRate = workingDaysPerMonth > 0 ? round2(monthlySalary / workingDaysPerMonth) : 0
-
-  let earnedWagesInr = 0
-  let workedDaysCurrentMonth = 0
-
-  if (monthlySalary > 0) {
-    const payroll = computeMonthlyPayroll({
-      year,
-      month,
-      today: lastWorkingDay,
-      monthlySalary,
-      dailyTargetHours: Number(assignment?.daily_target_hours ?? 9) || 9,
-      workingDaysPerMonth,
-      weeklyOffDays: deriveWeeklyOffDays(workingDaysPerMonth, assignment?.work_timings),
-      joinedDate: assignment?.joined_date ?? null,
-      attendanceRecords: (attRes.data ?? []) as any[],
-      leaveRequests: (leavesRes.data ?? []) as any[],
-      wfhRecords: (wfhRes.data ?? []) as any[],
-    })
-    earnedWagesInr = round2(payroll.summary.totalEarnedPay)
-    workedDaysCurrentMonth = round2(
-      payroll.summary.fullDaysCompleted + payroll.summary.partialDaysCount
-    )
-  }
-
-  const annualBal = (balRes.data ?? []).find((b: any) => b.leave_type === 'annual') as
-    | { total: number; used: number }
-    | undefined
-  const unavailedEarnedLeaveDays = annualBal
-    ? Math.max(0, round2(Number(annualBal.total ?? 0) - Number(annualBal.used ?? 0)))
-    : 0
-  const leaveEncashmentInr = round2(unavailedEarnedLeaveDays * dailyRate)
-
-  // Legal cap on employee notice shortfall deduction: max 15 days' wages (UP Shops Act §20)
-  const maxShortfallCap = round2(15 * dailyRate)
-  const safeShortfall = Math.min(Math.max(0, round2(noticeShortfallDeductionInr)), maxShortfallCap)
-  const safeAssetValue = Math.max(0, round2(unreturnedAssetValueInr))
-  const totalCredits = round2(earnedWagesInr + leaveEncashmentInr)
-  const totalDeductions = round2(safeShortfall + safeAssetValue)
-  const netPayableInr = Math.max(0, round2(totalCredits - totalDeductions))
-  const recoveryBalanceInr = Math.max(0, round2(totalDeductions - totalCredits))
-
-  return {
-    monthly_salary_inr: round2(monthlySalary),
-    working_days_per_month: workingDaysPerMonth,
-    daily_rate_inr: dailyRate,
-    worked_days_current_month: workedDaysCurrentMonth,
-    earned_wages_inr: earnedWagesInr,
-    unavailed_earned_leave_days: unavailedEarnedLeaveDays,
-    leave_encashment_inr: leaveEncashmentInr,
-    notice_shortfall_deduction_inr: safeShortfall,
-    unreturned_assets_count: unreturnedAssetsCount,
-    unreturned_asset_value_inr: safeAssetValue,
-    unreturned_asset_deduction_inr: safeAssetValue,
-    other_deductions_inr: 0,
-    net_payable_inr: netPayableInr,
-    recovery_balance_inr: recoveryBalanceInr,
-    fnf_status: 'calculated' as const,
-    fnf_paid_at: null,
-    fnf_payout_ref: null,
-  }
-}
 
 export async function GET() {
   const caller = await getServerAccessContext()
@@ -299,12 +164,24 @@ export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => ({}))) as {
     caseId?: string
     offboardingCaseId?: string
+    targetUserId?: string
     action?:
       | 'manager_flag_absconding'
+      | 'hr_create_disciplinary_scn'
+      | 'hr_record_inquiry'
+      | 'hr_initiate_separation'
       | 'hr_fire_offboard'
       | 'hr_redeploy'
       | 'approve_kt'
       | 'update_offboarding'
+    misconductType?: Exclude<MisconductType, 'absconding_7_plus_days'>
+    incidentSummary?: string
+    evidenceUrl?: string
+    employeeReplySummary?: string
+    inquiryFindings?: string
+    separationMode?: 'discharge_with_notice' | 'discharge_pay_in_lieu' | 'probation_exit' | 'retrenchment'
+    lastWorkingDay?: string
+    noticePayInLieuDays?: number
     notes?: string
     assetReturnDeadline?: string
     ktDeadline?: string
@@ -427,6 +304,21 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Termination & offboarding already initiated.' }, { status: 400 })
     }
 
+    // Natural Justice Guardrail: Non-absconding disciplinary misconduct cases MUST have
+    // Show-Cause Notice issued + Employee Reply / Inquiry Findings recorded before 0-notice termination.
+    if (
+      record.misconduct_type !== 'absconding_7_plus_days' &&
+      (!record.employee_scn_sent_at || !record.inquiry_findings)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'Statutory Natural Justice Guardrail: You must first issue a Show-Cause Notice and record Employee Reply & Inquiry Findings before confirming 0-notice misconduct termination.',
+        },
+        { status: 400 }
+      )
+    }
+
     const targetAccess = await resolveTargetUserAccess(record.user_id, record.employee_email)
     const activeCheck = canToggleTargetActive({
       actorLevel: caller.access.accessLevel,
@@ -443,29 +335,6 @@ export async function POST(request: NextRequest) {
 
     const todayIst = getIstDateString()
     const nowIso = new Date().toISOString()
-    const assetReturnDeadline = body.assetReturnDeadline?.trim() || addUtcDays(todayIst, 3)
-    const ktDeadline = body.ktDeadline?.trim() || addUtcDays(todayIst, 3)
-    const fnfLegalDeadline = addWorkingDaysSkippingSunday(todayIst, 2)
-    const d1Assets = await getEmployeeItAssetsFromD1(record.user_id).catch(() => null)
-    const unreturnedAssets = (d1Assets?.assets ?? []).filter((a) => !a.returned)
-    const unreturnedAssetValueInr = round2(
-      unreturnedAssets.reduce((sum, a) => sum + (Number(a.cost_inr) || 0), 0)
-    )
-    const autoAssetsText =
-      unreturnedAssets.length > 0
-        ? unreturnedAssets
-            .map(
-              (a) =>
-                `${a.title}${a.description ? ` (${a.description})` : ''} — ₹${Math.round(
-                  a.cost_inr || 0
-                ).toLocaleString('en-IN')}`
-            )
-            .join('; ')
-        : d1Assets
-        ? '0 Company IT Assets Assigned'
-        : 'Company laptop, charger, ID card, and all company files/credentials'
-
-    const assignedAssetsNote = body.assignedAssetsNote?.trim() || autoAssetsText
 
     // 1. Deactivate portal access & revoke active sessions
     await supabaseAdmin
@@ -483,38 +352,33 @@ export async function POST(request: NextRequest) {
         .eq('employee_email', record.employee_email)
     }
 
-    // 3. Auto-calculate F&F (including automatic deduction for unreturned IT assets)
-    const fnf = await computeAutomatedFnf({
-      userId: record.user_id,
-      employeeEmail: record.employee_email,
-      lastWorkingDay: todayIst,
-      noticeShortfallDeductionInr: Number(body.noticeShortfallDeductionInr ?? 0),
-      unreturnedAssetsCount: unreturnedAssets.length,
-      unreturnedAssetValueInr,
-    })
-
-    // 4. Create Offboarding Case (with Mandatory KT Approval + Asset Checklist + 2-Day F&F)
-    const assignedHr = await resolveAssignedHrPartner(record.user_id)
-    const offboarding = await createOffboardingCaseInMongo({
+    // 3. Unified Offboarding Pipeline (Automated F&F + Asset Deduction + IT Head Alert)
+    const { offboarding } = await initiateUnifiedOffboardingPipeline({
       misconductCaseId: record.id,
       userId: record.user_id,
       employeeName: record.employee_name,
       employeeEmail: record.employee_email,
+      personalEmail: record.personal_email,
       departmentName: record.department_name,
       managerId: record.manager_id,
       managerName: record.manager_name,
-      assignedHrId: assignedHr?.id ?? caller.userId,
-      assignedHrName: assignedHr?.name ?? caller.displayName,
-      separationType: 'absconding_misconduct',
+      actorUserId: caller.userId,
+      actorDisplayName: caller.displayName,
+      separationType:
+        record.misconduct_type === 'absconding_7_plus_days'
+          ? 'absconding_misconduct'
+          : 'termination',
       lastWorkingDay: todayIst,
-      assetReturnDeadline,
-      ktDeadline,
-      fnfLegalDeadline,
-      assignedAssetsNote,
-      fnf,
+      assetReturnDeadline: body.assetReturnDeadline?.trim() || addUtcDays(todayIst, 3),
+      ktDeadline: body.ktDeadline?.trim() || addUtcDays(todayIst, 3),
+      assignedAssetsNoteOverride: body.assignedAssetsNote,
+      noticeShortfallDeductionInr: Number(body.noticeShortfallDeductionInr ?? 0),
+      includeGratuityIfEligible: false,
+      sendGenericOffboardingEmail: false,
     })
+    const fnf = offboarding.fnf
 
-    // 5. Mark Misconduct Case as absconded_terminated
+    // 4. Mark Misconduct Case as absconded_terminated
     const updated = await resolveMisconductCaseInMongo({
       caseId: record.id,
       status: 'absconded_terminated',
@@ -526,7 +390,7 @@ export async function POST(request: NextRequest) {
       offboardingCaseId: offboarding.id,
     })
 
-    // 6. Email employee with Termination Order + Asset Return Deadline + Mandatory KT + Automated F&F
+    // 5. Email employee with Termination Order + Asset Return Deadline + Mandatory KT + Automated F&F
     await sendAbscondingTerminationEmail({
       employeeEmail: record.employee_email,
       personalEmail: record.personal_email,
@@ -535,38 +399,15 @@ export async function POST(request: NextRequest) {
       offboardingCode: offboarding.offboarding_code,
       consecutiveAbsentDays: record.consecutive_absent_days,
       terminatedByName: caller.displayName,
-      assetReturnDeadline,
-      ktDeadline,
-      fnfLegalDeadline,
-      assignedAssetsNote,
+      assetReturnDeadline: offboarding.asset_return_deadline,
+      ktDeadline: offboarding.kt_deadline,
+      fnfLegalDeadline: offboarding.fnf_legal_deadline,
+      assignedAssetsNote: offboarding.assigned_assets_note,
       earnedWagesInr: fnf.earned_wages_inr,
       leaveEncashmentInr: fnf.leave_encashment_inr,
       unreturnedAssetDeductionInr: fnf.unreturned_asset_deduction_inr,
       netPayableInr: fnf.net_payable_inr,
     }).catch(() => {})
-
-    // 7. Dynamically notify Head of "Information Technology" Department ONLY if employee has unreturned IT assets
-    if (unreturnedAssets.length > 0) {
-      try {
-        const itHead = await resolveItDepartmentHead()
-        if (itHead?.email) {
-          await sendItHeadOffboardingAssetCollectionEmail({
-            itHeadEmail: itHead.email,
-            itHeadName: itHead.name,
-            employeeName: record.employee_name,
-            employeeEmail: record.employee_email,
-            departmentName: record.department_name,
-            offboardingCode: offboarding.offboarding_code,
-            terminationDate: todayIst,
-            assetReturnDeadline,
-            unreturnedAssets,
-            totalAssetValueInr: unreturnedAssetValueInr,
-          }).catch(() => {})
-        }
-      } catch {
-        // Non-fatal
-      }
-    }
 
     await writeAuditLog({
       actorId: caller.userId,
@@ -578,7 +419,7 @@ export async function POST(request: NextRequest) {
         offboarding_code: offboarding.offboarding_code,
         misconduct_case_code: record.case_code,
         net_payable_inr: fnf.net_payable_inr,
-        fnf_legal_deadline: fnfLegalDeadline,
+        fnf_legal_deadline: offboarding.fnf_legal_deadline,
       },
     }).catch(() => {})
 
@@ -742,7 +583,11 @@ export async function POST(request: NextRequest) {
     const nextAssetDeduction = nextChecklist.assets_returned ? 0 : baseAssetValue
 
     const totalCredits = round2(
-      offCase.fnf.earned_wages_inr + offCase.fnf.leave_encashment_inr
+      offCase.fnf.earned_wages_inr +
+        offCase.fnf.leave_encashment_inr +
+        Number(offCase.fnf.notice_pay_in_lieu_inr ?? 0) +
+        Number(offCase.fnf.retrenchment_compensation_inr ?? 0) +
+        Number(offCase.fnf.gratuity_inr ?? 0)
     )
     const totalDeductions = round2(nextShortfall + nextAssetDeduction + nextOtherDed)
     const nextNet = Math.max(0, round2(totalCredits - totalDeductions))
@@ -776,6 +621,231 @@ export async function POST(request: NextRequest) {
     })
 
     return NextResponse.json({ success: true, offboarding: updated })
+  }
+
+  // ── 6. HR Action: Issue Non-Absconding Disciplinary Show-Cause Notice (Natural Justice) ──
+  if (body.action === 'hr_create_disciplinary_scn') {
+    if (!isHrAuthority) {
+      return NextResponse.json(
+        { error: 'Only HR / Founder can issue a formal Disciplinary Show-Cause Notice.' },
+        { status: 403 }
+      )
+    }
+    const targetUserId = String(body.targetUserId || '').trim()
+    const misconductType = (body.misconductType || 'policy_breach') as Exclude<
+      MisconductType,
+      'absconding_7_plus_days'
+    >
+    const incidentSummary = String(body.incidentSummary || '').trim()
+    if (!targetUserId || !incidentSummary) {
+      return NextResponse.json(
+        { error: 'targetUserId and incidentSummary are required.' },
+        { status: 400 }
+      )
+    }
+
+    const [{ data: emp }, { data: mgrLink }] = await Promise.all([
+      supabaseAdmin
+        .from('user_profiles')
+        .select('id, email, full_name, display_name, department_id')
+        .eq('id', targetUserId)
+        .maybeSingle(),
+      supabaseAdmin
+        .from('user_approvers')
+        .select('approver_id')
+        .eq('user_id', targetUserId)
+        .limit(1)
+        .maybeSingle(),
+    ])
+    if (!emp) return NextResponse.json({ error: 'Employee not found.' }, { status: 404 })
+
+    const [deptRes, mgrRes, assignedHr] = await Promise.all([
+      emp.department_id
+        ? supabaseAdmin.from('departments').select('name').eq('id', emp.department_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+      mgrLink?.approver_id
+        ? supabaseAdmin
+            .from('user_profiles')
+            .select('id, email, full_name, display_name')
+            .eq('id', mgrLink.approver_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+      resolveAssignedHrPartner(targetUserId),
+    ])
+
+    const empName = emp.display_name || emp.full_name || emp.email
+    const mgr = mgrRes.data as any
+    const record = await createDisciplinaryMisconductCaseInMongo({
+      userId: emp.id,
+      employeeName: empName,
+      employeeEmail: emp.email,
+      personalEmail: null,
+      departmentId: emp.department_id,
+      departmentName: (deptRes.data as any)?.name ?? null,
+      managerId: mgr?.id ?? null,
+      managerName: mgr ? mgr.display_name || mgr.full_name || mgr.email : null,
+      managerEmail: mgr?.email ?? null,
+      assignedHrUserId: assignedHr?.id ?? caller.userId,
+      assignedHrName: assignedHr?.name ?? caller.displayName,
+      assignedHrEmail: assignedHr?.email ?? caller.email,
+      misconductType,
+      incidentSummary,
+      evidenceUrl: body.evidenceUrl?.trim() || null,
+      actorId: caller.userId,
+      actorName: caller.displayName,
+    })
+
+    await sendDisciplinaryShowCauseEmail({
+      employeeEmail: emp.email,
+      employeeName: empName,
+      caseCode: record.case_code,
+      misconductType,
+      incidentSummary,
+      evidenceUrl: body.evidenceUrl?.trim() || null,
+      replyWindowHours: 48,
+    }).catch(() => {})
+
+    return NextResponse.json({ success: true, record })
+  }
+
+  // ── 7. HR Action: Record Employee Reply & Domestic Inquiry Findings ──
+  if (body.action === 'hr_record_inquiry') {
+    if (!isHrAuthority) {
+      return NextResponse.json(
+        { error: 'Only HR / Founder can record inquiry findings.' },
+        { status: 403 }
+      )
+    }
+    const caseId = String(body.caseId || '').trim()
+    const reply = String(body.employeeReplySummary || '').trim()
+    const findings = String(body.inquiryFindings || '').trim()
+    if (!caseId || !findings) {
+      return NextResponse.json(
+        { error: 'caseId and inquiryFindings are required.' },
+        { status: 400 }
+      )
+    }
+    const updated = await recordMisconductInquiryInMongo({
+      caseId,
+      employeeReplySummary: reply || 'No reply received within stipulated Show-Cause window (ex-parte).',
+      inquiryFindings: findings,
+      recordedByName: caller.displayName,
+    })
+    if (!updated) return NextResponse.json({ error: 'Case not found.' }, { status: 404 })
+    return NextResponse.json({ success: true, record: updated })
+  }
+
+  // ── 8. HR Action: Normal Discharge / Probation Non-Confirmation / Retrenchment ──
+  if (body.action === 'hr_initiate_separation') {
+    if (!isHrAuthority) {
+      return NextResponse.json(
+        { error: 'Only HR / Founder can initiate employer separation.' },
+        { status: 403 }
+      )
+    }
+    const targetUserId = String(body.targetUserId || '').trim()
+    if (!targetUserId) {
+      return NextResponse.json({ error: 'targetUserId is required.' }, { status: 400 })
+    }
+
+    const { data: emp } = await supabaseAdmin
+      .from('user_profiles')
+      .select('id, email, full_name, display_name, department_id')
+      .eq('id', targetUserId)
+      .maybeSingle()
+    if (!emp) return NextResponse.json({ error: 'Employee not found.' }, { status: 404 })
+
+    const targetAccess = await resolveTargetUserAccess(emp.id, emp.email)
+    const activeCheck = canToggleTargetActive({
+      actorLevel: caller.access.accessLevel,
+      targetCurrentLevel: targetAccess.access.accessLevel,
+      isSelf: emp.id === caller.userId,
+      targetEmail: emp.email,
+    })
+    if (!activeCheck.allowed) {
+      return NextResponse.json({ error: activeCheck.reason || 'Forbidden.' }, { status: 403 })
+    }
+
+    const [{ data: mgrLink }, deptRes] = await Promise.all([
+      supabaseAdmin
+        .from('user_approvers')
+        .select('approver_id')
+        .eq('user_id', emp.id)
+        .limit(1)
+        .maybeSingle(),
+      emp.department_id
+        ? supabaseAdmin.from('departments').select('name').eq('id', emp.department_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ])
+    const mgrRes = mgrLink?.approver_id
+      ? await supabaseAdmin
+          .from('user_profiles')
+          .select('id, email, full_name, display_name')
+          .eq('id', mgrLink.approver_id)
+          .maybeSingle()
+      : { data: null }
+    const mgr = mgrRes.data as any
+
+    const todayIst = getIstDateString()
+    const mode = body.separationMode || 'discharge_pay_in_lieu'
+    const isProbation = mode === 'probation_exit'
+    const isRetrenchment = mode === 'retrenchment'
+    const statutoryNoticeDays = isProbation ? 15 : 30
+
+    const lwd =
+      body.lastWorkingDay && /^\d{4}-\d{2}-\d{2}$/.test(body.lastWorkingDay)
+        ? body.lastWorkingDay
+        : mode === 'discharge_with_notice'
+        ? addUtcDays(todayIst, statutoryNoticeDays)
+        : todayIst
+
+    const servedDays = Math.max(
+      0,
+      Math.round(
+        (Date.parse(`${lwd}T00:00:00Z`) - Date.parse(`${todayIst}T00:00:00Z`)) / 86_400_000
+      )
+    )
+    const defaultNoticePayDays = Math.max(0, statutoryNoticeDays - servedDays)
+    const noticePayInLieuDays =
+      body.noticePayInLieuDays !== undefined
+        ? Math.max(0, Number(body.noticePayInLieuDays))
+        : defaultNoticePayDays
+
+    if (lwd <= todayIst) {
+      const nowIso = new Date().toISOString()
+      await supabaseAdmin.from('user_profiles').update({ is_active: false }).eq('id', emp.id)
+      const sb2 = getSupabase2Admin()
+      if (sb2) {
+        await sb2
+          .from('employee_job_assignments')
+          .update({ status: 'ended', updated_at: nowIso })
+          .eq('employee_email', emp.email)
+      }
+    }
+
+    const empName = emp.display_name || emp.full_name || emp.email
+    const { offboarding } = await initiateUnifiedOffboardingPipeline({
+      userId: emp.id,
+      employeeName: empName,
+      employeeEmail: emp.email,
+      departmentName: (deptRes.data as any)?.name ?? null,
+      managerId: mgr?.id ?? null,
+      managerName: mgr ? mgr.display_name || mgr.full_name || mgr.email : null,
+      actorUserId: caller.userId,
+      actorDisplayName: caller.displayName,
+      separationType: isRetrenchment
+        ? 'retrenchment'
+        : isProbation
+        ? 'probation_exit'
+        : 'termination',
+      lastWorkingDay: lwd,
+      noticePayInLieuDays,
+      isRetrenchment,
+      includeGratuityIfEligible: true,
+      sendGenericOffboardingEmail: true,
+    })
+
+    return NextResponse.json({ success: true, offboarding })
   }
 
   return NextResponse.json({ error: 'Unsupported action.' }, { status: 400 })

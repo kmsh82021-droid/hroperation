@@ -2,6 +2,17 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
+import { getMongoDb } from '@/lib/mongodb'
+import { listAllStaffAccessMap } from '@/lib/rbac-server'
+import { isFounderEmail } from '@/lib/rbac'
+import { loadAllHierarchyNodes } from '@/lib/hierarchy-server'
+import {
+  computeUserEfficiency,
+  getCompletedAttendanceDates,
+  isSubjectToDailyTaskRules,
+} from '@/lib/efficiency-engine'
+import { formatHierarchyShortBadge } from '@/lib/hierarchy-engine'
+import type { SubTaskDoc } from '@/app/api/subtasks/route'
 
 export async function GET(request: NextRequest) {
   const supabase = await createClient()
@@ -28,7 +39,16 @@ export async function GET(request: NextRequest) {
   const monthEnd = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
   const todayStr = now.toISOString().split('T')[0]
 
-  const [{ data: profiles }, { data: tasks, error: tasksErr }] = await Promise.all([
+  const db = await getMongoDb()
+
+  const [
+    { data: profiles },
+    { data: tasks, error: tasksErr },
+    { data: attRows },
+    subTasksArr,
+    hierarchyState,
+    staffAccess,
+  ] = await Promise.all([
     supabaseAdmin
       .from('user_profiles')
       .select('id, email, full_name, display_name, is_active')
@@ -36,8 +56,23 @@ export async function GET(request: NextRequest) {
     sb2
       .from('employee_tasks')
       .select('*')
-      .gte('due_date', monthStart)
-      .lte('due_date', monthEnd),
+      .lte('start_date', monthEnd)
+      .gte('due_date', monthStart),
+    supabaseAdmin
+      .from('attendance')
+      .select('user_id, work_date, clock_in, clock_out')
+      .gte('work_date', monthStart)
+      .lte('work_date', monthEnd),
+    db
+      .collection<SubTaskDoc>('hr_sub_tasks')
+      .find(
+        { target_date: { $gte: monthStart, $lte: monthEnd } },
+        { projection: { _id: 0 } }
+      )
+      .toArray()
+      .catch(() => [] as SubTaskDoc[]),
+    loadAllHierarchyNodes(),
+    listAllStaffAccessMap(),
   ])
 
   if (tasksErr) {
@@ -45,102 +80,114 @@ export async function GET(request: NextRequest) {
       {
         error:
           tasksErr.code === 'PGRST205'
-            ? 'employee_tasks table not created yet in Supabase 2. Run supabase/migrations/20261202_supabase2_employee_tasks.sql in Supabase 2 SQL Editor.'
+            ? 'employee_tasks table not created yet in Supabase 2.'
             : tasksErr.message,
       },
       { status: 500 }
     )
   }
 
-  const allTasks = tasks || []
-  const getTaskWeight = (t: { weight?: number | null }) => {
-    const w = Number(t.weight)
-    return Number.isFinite(w) && w >= 1 && w <= 10 ? w : 5
+  const allTasks = (tasks || []) as any[]
+  const allAtt = (attRows || []) as Array<{
+    user_id: string
+    work_date: string
+    clock_in: string | null
+    clock_out: string | null
+  }>
+
+  const attByUser = new Map<string, typeof allAtt>()
+  for (const a of allAtt) {
+    if (!attByUser.has(a.user_id)) attByUser.set(a.user_id, [])
+    attByUser.get(a.user_id)!.push(a)
   }
 
-  const byUser = new Map<
-    string,
-    {
-      userId: string
-      name: string
-      email: string
-      assigned: number
-      completed: number
-      assignedWeight: number
-      completedWeight: number
-      pendingReview: number
-      inProgress: number
-      missed: number
-      efficiency: number
-    }
-  >()
+  const tasksByUser = new Map<string, any[]>()
+  for (const t of allTasks) {
+    if (!tasksByUser.has(t.assigned_to)) tasksByUser.set(t.assigned_to, [])
+    tasksByUser.get(t.assigned_to)!.push(t)
+  }
 
-  for (const p of profiles || []) {
-    byUser.set(p.id, {
+  const subByUser = new Map<string, SubTaskDoc[]>()
+  for (const s of subTasksArr) {
+    if (!subByUser.has(s.user_id)) subByUser.set(s.user_id, [])
+    subByUser.get(s.user_id)!.push(s)
+  }
+
+  const leaderboard = (profiles || []).map((p: any) => {
+    const userTasks = tasksByUser.get(p.id) ?? []
+    const userAtt = attByUser.get(p.id) ?? []
+    const userSub = subByUser.get(p.id) ?? []
+    const node = hierarchyState.nodesByUser.get(p.id)
+    const hLevel = node?.hierarchyLevel ?? 0
+    const isFounder = isFounderEmail(p.email) || Boolean(node?.isFounder)
+    const accLevel = staffAccess.accessByUserId.get(p.id)?.accessLevel ?? 'employee'
+
+    const eff = computeUserEfficiency({
+      hierarchyLevel: hLevel,
+      accessLevel: accLevel,
+      isFounder,
+      attendanceRows: userAtt,
+      assignedTasks: userTasks,
+      dailySubTasks: userSub.map((s) => ({
+        id: s.id,
+        target_date: s.target_date || s.created_at.slice(0, 10),
+        plan_approval_status: s.plan_approval_status || 'approved',
+        completion_verified: s.completion_verified ?? null,
+      })),
+    })
+
+    const completed = userTasks.filter((t) => t.status === 'completed').length
+    const pendingReview = userTasks.filter((t) => t.status === 'submitted').length
+    const missed = userTasks.filter(
+      (t) => t.status !== 'completed' && t.status !== 'submitted' && t.due_date < todayStr
+    ).length
+    const inProgress = Math.max(0, userTasks.length - completed - pendingReview - missed)
+
+    return {
       userId: p.id,
       name: p.display_name || p.full_name || p.email.split('@')[0],
       email: p.email,
-      assigned: 0,
-      completed: 0,
-      assignedWeight: 0,
-      completedWeight: 0,
-      pendingReview: 0,
-      inProgress: 0,
-      missed: 0,
-      efficiency: 0,
-    })
-  }
-
-  for (const t of allTasks) {
-    if (!byUser.has(t.assigned_to)) {
-      byUser.set(t.assigned_to, {
-        userId: t.assigned_to,
-        name: t.assigned_to_name || t.assigned_to_email?.split('@')[0] || 'Employee',
-        email: t.assigned_to_email || '',
-        assigned: 0,
-        completed: 0,
-        assignedWeight: 0,
-        completedWeight: 0,
-        pendingReview: 0,
-        inProgress: 0,
-        missed: 0,
-        efficiency: 0,
-      })
+      hierarchyBadge: formatHierarchyShortBadge(hLevel, isFounder),
+      usesDailySubtasks: isSubjectToDailyTaskRules({
+        hierarchyLevel: hLevel,
+        accessLevel: accLevel,
+        isFounder,
+      }),
+      presentDaysCount: eff.presentDaysCount,
+      hasAttendanceToCalculate: eff.hasAttendanceToCalculate,
+      assigned: userTasks.length,
+      completed,
+      assignedWeight: eff.assignedTaskPointsPossible,
+      completedWeight: eff.assignedTaskPointsEarned,
+      assignedTaskEfficiency: eff.assignedTaskEfficiency,
+      dailyTasksTotal: eff.dailyTasksTotalOnPresentDays,
+      dailyTasksApproved: eff.dailyTasksApprovedCompleted,
+      dailyTaskEfficiency: eff.dailyTaskEfficiency,
+      pendingReview,
+      inProgress,
+      missed,
+      efficiency: eff.overallEfficiency ?? 0,
+      efficiencyStatus: eff.hasAttendanceToCalculate ? 'calculated' : 'no_attendance',
     }
+  })
 
-    const w = getTaskWeight(t)
-    const row = byUser.get(t.assigned_to)!
-    row.assigned += 1
-    row.assignedWeight += w
-    if (t.status === 'completed') {
-      row.completed += 1
-      row.completedWeight += w
-    } else if (t.status === 'submitted') {
-      row.pendingReview += 1
-    } else if (t.due_date < todayStr) {
-      row.missed += 1
-    } else {
-      row.inProgress += 1
+  leaderboard.sort(
+    (a, b) =>
+      Number(b.hasAttendanceToCalculate) - Number(a.hasAttendanceToCalculate) ||
+      b.efficiency - a.efficiency ||
+      b.completedWeight - a.completedWeight ||
+      a.name.localeCompare(b.name)
+  )
+
+  // Daily series strictly across days where at least 1 employee had completed attendance (clock_in && clock_out)
+  const presentUsersByDate = new Map<string, Set<string>>()
+  for (const [uid, rows] of attByUser.entries()) {
+    for (const d of getCompletedAttendanceDates(rows)) {
+      if (!presentUsersByDate.has(d)) presentUsersByDate.set(d, new Set())
+      presentUsersByDate.get(d)!.add(uid)
     }
   }
 
-  const leaderboard = Array.from(byUser.values())
-    .map((r) => ({
-      ...r,
-      efficiency:
-        r.assignedWeight > 0
-          ? Math.round((r.completedWeight / r.assignedWeight) * 1000) / 10
-          : 0,
-    }))
-    .sort(
-      (a, b) =>
-        b.efficiency - a.efficiency ||
-        b.completedWeight - a.completedWeight ||
-        b.completed - a.completed ||
-        a.name.localeCompare(b.name)
-    )
-
-  // Daily weighted trend series for the month (assigned due that day vs completed)
   const dailySeries: Array<{
     day: string
     assigned: number
@@ -149,17 +196,27 @@ export async function GET(request: NextRequest) {
     completedWeight: number
     efficiency: number
   }> = []
+
   let cumAssignedWeight = 0
   let cumCompletedWeight = 0
+
   for (let d = 1; d <= lastDay; d++) {
     const dateKey = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-    const dayTasks = allTasks.filter((t) => t.due_date === dateKey)
+    const presentSet = presentUsersByDate.get(dateKey) ?? new Set<string>()
+    const dayTasks = allTasks.filter(
+      (t) => presentSet.has(t.assigned_to) && (t.start_date || t.due_date) <= dateKey && t.due_date >= dateKey
+    )
     const dayCompletedTasks = dayTasks.filter((t) => t.status === 'completed')
-    const dayAssignedW = dayTasks.reduce((sum, t) => sum + getTaskWeight(t), 0)
-    const dayCompletedW = dayCompletedTasks.reduce((sum, t) => sum + getTaskWeight(t), 0)
+    const getW = (t: any) => {
+      const w = Number(t.weight)
+      return Number.isFinite(w) && w >= 1 && w <= 10 ? w : 5
+    }
+    const dayAssignedW = dayTasks.reduce((s, t) => s + getW(t), 0)
+    const dayCompletedW = dayCompletedTasks.reduce((s, t) => s + getW(t), 0)
     cumAssignedWeight += dayAssignedW
     cumCompletedWeight += dayCompletedW
-    if (dateKey <= todayStr || dayTasks.length > 0) {
+
+    if (dateKey <= todayStr) {
       dailySeries.push({
         day: `${d}`,
         assigned: dayTasks.length,
@@ -172,24 +229,21 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const totalAssigned = allTasks.length
-  const totalCompleted = allTasks.filter((t) => t.status === 'completed').length
-  const totalAssignedWeight = allTasks.reduce((sum, t) => sum + getTaskWeight(t), 0)
-  const totalCompletedWeight = allTasks
-    .filter((t) => t.status === 'completed')
-    .reduce((sum, t) => sum + getTaskWeight(t), 0)
+  const eligibleRows = leaderboard.filter((r) => r.hasAttendanceToCalculate && r.efficiency > 0)
   const teamEfficiency =
-    totalAssignedWeight > 0
-      ? Math.round((totalCompletedWeight / totalAssignedWeight) * 1000) / 10
+    eligibleRows.length > 0
+      ? Math.round(
+          (eligibleRows.reduce((s, r) => s + r.efficiency, 0) / eligibleRows.length) * 10
+        ) / 10
       : 0
 
   return NextResponse.json({
     month: `${year}-${String(month).padStart(2, '0')}`,
     summary: {
-      totalAssigned,
-      totalCompleted,
-      totalAssignedWeight,
-      totalCompletedWeight,
+      totalAssigned: allTasks.length,
+      totalCompleted: allTasks.filter((t) => t.status === 'completed').length,
+      totalAssignedWeight: leaderboard.reduce((s, r) => s + r.assignedWeight, 0),
+      totalCompletedWeight: leaderboard.reduce((s, r) => s + r.completedWeight, 0),
       teamEfficiency,
       pendingReview: allTasks.filter((t) => t.status === 'submitted').length,
     },
