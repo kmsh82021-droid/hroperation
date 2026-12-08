@@ -62,6 +62,13 @@ interface Props {
     departments: { id: string; name: string }[]
     locations: { id: string; name: string }[]
     currentApprovers: Approver[]
+    assignedHr?: {
+        id: string
+        name: string
+        email: string
+        designation: string | null
+        isFallbackFounder: boolean
+    } | null
     allUsers?: { id: string; full_name: string; display_name: string | null; job_title: string | null }[]
     schedule: WorkSchedule | null
 }
@@ -111,7 +118,7 @@ function FieldRow({ label, value }: { label: string; value: React.ReactNode }) {
     )
 }
 
-export default function SettingsClient({ profile, roles, accessLabel, employeeId, hierarchyLevel = 0, isFounder = false, canEditOrgFields = false, departments, locations, currentApprovers, schedule }: Props) {
+export default function SettingsClient({ profile, roles, accessLabel, employeeId, hierarchyLevel = 0, isFounder = false, canEditOrgFields = false, departments, locations, currentApprovers, assignedHr = null, schedule }: Props) {
     const { theme, setTheme } = useTheme()
     const { refreshProfile } = useAuth()
     const router = useRouter()
@@ -506,6 +513,28 @@ export default function SettingsClient({ profile, roles, accessLabel, employeeId
                                     ) : (
                                         <span className="text-amber-500 text-xs font-medium">
                                             Not assigned — managed by HR / Department Manager
+                                        </span>
+                                    )
+                                }
+                            />
+                            <FieldRow
+                                label="Assigned HR"
+                                value={
+                                    assignedHr ? (
+                                        <span className="inline-flex flex-col items-end">
+                                            <span className="inline-flex items-center gap-1.5">
+                                                <span>{assignedHr.name}</span>
+                                                <span className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.2 text-[10px] font-mono font-bold text-emerald-400">
+                                                    {assignedHr.isFallbackFounder ? "HR (Founder)" : "HR"}
+                                                </span>
+                                            </span>
+                                            <span className="text-[11px] text-muted-foreground">
+                                                {assignedHr.email}
+                                            </span>
+                                        </span>
+                                    ) : (
+                                        <span className="text-amber-500 text-xs font-medium">
+                                            Managed by HR Department
                                         </span>
                                     )
                                 }

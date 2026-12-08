@@ -24,6 +24,7 @@ export interface OrgHierarchyDoc {
   department_id: string | null
   hierarchy_level: number
   reports_to_user_id: string | null
+  assigned_hr_user_id?: string | null
   promoted_by_user_id: string | null
   promoted_at: string | null
   updated_at: string
@@ -258,9 +259,155 @@ export async function loadAllHierarchyNodes(): Promise<{
   return { nodesByUser, profilesByUser }
 }
 
+export interface AssignedHrSnapshot {
+  id: string
+  name: string
+  email: string
+  designation: string | null
+  isFallbackFounder: boolean
+}
+
+export async function loadAssignedHrMap(): Promise<Map<string, string | null>> {
+  const map = new Map<string, string | null>()
+  try {
+    await ensureHierarchyIndexes()
+    const db = await getMongoDb()
+    const docs = await db
+      .collection<OrgHierarchyDoc>('hr_org_hierarchy_nodes')
+      .find({}, { projection: { _id: 0, user_id: 1, assigned_hr_user_id: 1 } })
+      .toArray()
+    for (const d of docs) {
+      map.set(d.user_id, d.assigned_hr_user_id ?? null)
+    }
+  } catch {
+    // Non-fatal
+  }
+  return map
+}
+
+export async function resolveAssignedHrPartner(
+  targetUserId: string
+): Promise<AssignedHrSnapshot | null> {
+  const [{ profilesByUser }, hrMap] = await Promise.all([
+    loadAllHierarchyNodes(),
+    loadAssignedHrMap(),
+  ])
+  const explicitHrId = hrMap.get(targetUserId) ?? null
+  const explicitProfile = explicitHrId ? profilesByUser.get(explicitHrId) : null
+  if (explicitHrId && explicitProfile && explicitProfile.is_active) {
+    return {
+      id: explicitHrId,
+      name: explicitProfile.display_name || explicitProfile.full_name || explicitProfile.email,
+      email: explicitProfile.email,
+      designation: explicitProfile.designation,
+      isFallbackFounder: false,
+    }
+  }
+
+  for (const p of profilesByUser.values()) {
+    if (p.is_active && isFounderEmail(p.email)) {
+      return {
+        id: p.id,
+        name: p.display_name || p.full_name || p.email,
+        email: p.email,
+        designation: p.designation || 'Founder / HR',
+        isFallbackFounder: true,
+      }
+    }
+  }
+  return null
+}
+
+export async function setAssignedHrPartner(params: {
+  actorId: string
+  actorEmail: string
+  actorAccessLevel: AccessLevel
+  targetUserId: string
+  hrUserId: string | null
+}): Promise<{ ok: boolean; error?: string; status?: number }> {
+  const { actorId, actorEmail, actorAccessLevel, targetUserId, hrUserId } = params
+  const { profilesByUser } = await loadAllHierarchyNodes()
+
+  // Only Founder, Admin, Director, HR Admin, HR Executive, or Human Resources department members can assign HR partners
+  const actorProfile = profilesByUser.get(actorId)
+  let actorInHrDept = false
+  if (actorProfile?.department_id) {
+    const { data: deptRow } = await supabaseAdmin
+      .from('departments')
+      .select('name')
+      .eq('id', actorProfile.department_id)
+      .maybeSingle()
+    if (deptRow?.name && /human\s*resources|\bhr\b/i.test(deptRow.name)) {
+      actorInHrDept = true
+    }
+  }
+
+  const canAssignHr =
+    ['founder', 'admin', 'director', 'hr_admin', 'hr_executive'].includes(actorAccessLevel) ||
+    isFounderEmail(actorEmail) ||
+    actorInHrDept
+
+  if (!canAssignHr) {
+    return {
+      ok: false,
+      error: 'Only Founder or HR Department staff can assign HR Partners to employees.',
+      status: 403,
+    }
+  }
+
+  if (!profilesByUser.has(targetUserId)) {
+    return { ok: false, error: 'Target employee not found.', status: 404 }
+  }
+  if (hrUserId && !profilesByUser.has(hrUserId)) {
+    return { ok: false, error: 'Selected HR Partner not found.', status: 404 }
+  }
+  if (hrUserId && hrUserId === targetUserId && !isFounderEmail(actorEmail)) {
+    return { ok: false, error: 'An employee cannot be their own HR Partner.', status: 400 }
+  }
+
+  const nowIso = new Date().toISOString()
+  await ensureHierarchyIndexes()
+  const db = await getMongoDb()
+  await db.collection<OrgHierarchyDoc>('hr_org_hierarchy_nodes').updateOne(
+    { user_id: targetUserId },
+    {
+      $set: {
+        assigned_hr_user_id: hrUserId,
+        updated_at: nowIso,
+      },
+      $setOnInsert: {
+        user_id: targetUserId,
+        department_id: profilesByUser.get(targetUserId)?.department_id ?? null,
+        hierarchy_level: 0,
+        reports_to_user_id: null,
+        promoted_by_user_id: null,
+        promoted_at: null,
+      },
+    },
+    { upsert: true }
+  )
+
+  await writeAuditLog({
+    actorId,
+    actorEmail,
+    action: 'user_updated',
+    entityTable: 'hr_org_hierarchy_nodes',
+    entityId: targetUserId,
+    afterData: { assigned_hr_user_id: hrUserId },
+  }).catch(() => {})
+
+  revalidateHierarchyPaths()
+  try {
+    revalidatePath('/absconding')
+  } catch {
+    // Non-fatal
+  }
+  return { ok: true }
+}
+
 /**
- * Convenience reader for a single user's hierarchy level & direct reporting manager
- * (used by `/settings`, `/directory/[userId]`, and `/api/users/inspect`).
+ * Convenience reader for a single user's hierarchy level, direct reporting manager,
+ * and mandatory Assigned HR Partner (used by `/settings`, `/directory/[userId]`, and `/api/users/inspect`).
  */
 export async function getUserReportingSnapshot(userId: string): Promise<{
   hierarchyLevel: number
@@ -274,11 +421,15 @@ export async function getUserReportingSnapshot(userId: string): Promise<{
     hierarchyLevel: number
     isFounder: boolean
   } | null
+  assignedHr: AssignedHrSnapshot | null
 }> {
-  const { nodesByUser, profilesByUser } = await loadAllHierarchyNodes()
+  const [{ nodesByUser, profilesByUser }, assignedHr] = await Promise.all([
+    loadAllHierarchyNodes(),
+    resolveAssignedHrPartner(userId),
+  ])
   const node = nodesByUser.get(userId)
   if (!node) {
-    return { hierarchyLevel: 0, isFounder: false, departmentId: null, manager: null }
+    return { hierarchyLevel: 0, isFounder: false, departmentId: null, manager: null, assignedHr }
   }
 
   const mgrId = node.reportsToUserId
@@ -300,6 +451,7 @@ export async function getUserReportingSnapshot(userId: string): Promise<{
             isFounder: Boolean(mgrNode?.isFounder),
           }
         : null,
+    assignedHr,
   }
 }
 

@@ -261,6 +261,11 @@ export async function GET(request: Request) {
       continue
     }
 
+    // Stop daily manager alerts once manager has already escalated to HR
+    if (existingOpen?.status === 'manager_flagged_absconding') {
+      continue
+    }
+
     // Day 8+ (missed 7+ consecutive scheduled working days)
     flaggedCount++
     const managerId = directManagerByUser.get(emp.id) ?? fallbackAdminProfile?.id ?? null

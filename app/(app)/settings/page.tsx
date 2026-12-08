@@ -99,6 +99,7 @@ export default async function SettingsPage() {
       departments={dept ?? []}
       locations={loc ?? []}
       currentApprovers={currentApprovers}
+      assignedHr={reportingSnapshot.assignedHr}
       schedule={schedule}
     />
   )
