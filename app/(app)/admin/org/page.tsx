@@ -8,6 +8,7 @@ import { createDepartment, deleteDepartment, createLocation, deleteLocation } fr
 import { getSupabase2Admin } from "@/lib/supabase/admin2"
 import { parseSalaryFromText } from "@/lib/payroll"
 import DeptHeadSelect from "./dept-head-select"
+import { OrgAddButton } from "./org-submit-button"
 import { TeamManagerAssignments, type StaffAssignmentRow, type CareerRoleOption } from "./team-manager-assignments"
 import {
   getDepartmentHeadMap,
@@ -175,9 +176,7 @@ export default async function AdminOrgPage() {
             <form action={createDepartment} className="flex gap-2 pt-1">
               <Input name="name" placeholder="Department name" className="rounded-xl h-9 text-sm" required />
               <Input name="description" placeholder="Description (optional)" className="rounded-xl h-9 text-sm" />
-              <Button type="submit" size="sm" className="rounded-xl gap-1 shrink-0">
-                <Plus className="h-3.5 w-3.5" />Add
-              </Button>
+              <OrgAddButton label="Add" />
             </form>
           </CardContent>
         </Card>

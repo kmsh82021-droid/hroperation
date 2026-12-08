@@ -18,7 +18,7 @@ import {
   resolveAssignedHrPartner,
   setReportingLine,
 } from '@/lib/hierarchy-server'
-import { getEmployeeItAssetsFromD1 } from '@/lib/it-assets-d1'
+import { getEmployeeItAssetsFromD1, resolveItDepartmentHead } from '@/lib/it-assets-d1'
 import { formatHierarchyShortBadge, isFounderNode } from '@/lib/hierarchy-engine'
 import {
   createOffboardingCaseInMongo,
@@ -33,6 +33,7 @@ import {
 import {
   sendAbscondingTerminationEmail,
   sendHrAbscondingEscalationEmail,
+  sendItHeadOffboardingAssetCollectionEmail,
   sendRedeploymentNoticeEmail,
 } from '@/lib/absconding-emails'
 
@@ -55,8 +56,17 @@ async function computeAutomatedFnf(params: {
   employeeEmail: string
   lastWorkingDay: string
   noticeShortfallDeductionInr?: number
+  unreturnedAssetsCount?: number
+  unreturnedAssetValueInr?: number
 }) {
-  const { userId, employeeEmail, lastWorkingDay, noticeShortfallDeductionInr = 0 } = params
+  const {
+    userId,
+    employeeEmail,
+    lastWorkingDay,
+    noticeShortfallDeductionInr = 0,
+    unreturnedAssetsCount = 0,
+    unreturnedAssetValueInr = 0,
+  } = params
   const sb2 = getSupabase2Admin()
   const [yStr, mStr] = lastWorkingDay.split('-')
   const year = Number(yStr)
@@ -137,7 +147,11 @@ async function computeAutomatedFnf(params: {
   // Legal cap on employee notice shortfall deduction: max 15 days' wages (UP Shops Act §20)
   const maxShortfallCap = round2(15 * dailyRate)
   const safeShortfall = Math.min(Math.max(0, round2(noticeShortfallDeductionInr)), maxShortfallCap)
-  const netPayableInr = Math.max(0, round2(earnedWagesInr + leaveEncashmentInr - safeShortfall))
+  const safeAssetValue = Math.max(0, round2(unreturnedAssetValueInr))
+  const totalCredits = round2(earnedWagesInr + leaveEncashmentInr)
+  const totalDeductions = round2(safeShortfall + safeAssetValue)
+  const netPayableInr = Math.max(0, round2(totalCredits - totalDeductions))
+  const recoveryBalanceInr = Math.max(0, round2(totalDeductions - totalCredits))
 
   return {
     monthly_salary_inr: round2(monthlySalary),
@@ -148,8 +162,12 @@ async function computeAutomatedFnf(params: {
     unavailed_earned_leave_days: unavailedEarnedLeaveDays,
     leave_encashment_inr: leaveEncashmentInr,
     notice_shortfall_deduction_inr: safeShortfall,
+    unreturned_assets_count: unreturnedAssetsCount,
+    unreturned_asset_value_inr: safeAssetValue,
+    unreturned_asset_deduction_inr: safeAssetValue,
     other_deductions_inr: 0,
     net_payable_inr: netPayableInr,
+    recovery_balance_inr: recoveryBalanceInr,
     fnf_status: 'calculated' as const,
     fnf_paid_at: null,
     fnf_payout_ref: null,
@@ -430,6 +448,9 @@ export async function POST(request: NextRequest) {
     const fnfLegalDeadline = addWorkingDaysSkippingSunday(todayIst, 2)
     const d1Assets = await getEmployeeItAssetsFromD1(record.user_id).catch(() => null)
     const unreturnedAssets = (d1Assets?.assets ?? []).filter((a) => !a.returned)
+    const unreturnedAssetValueInr = round2(
+      unreturnedAssets.reduce((sum, a) => sum + (Number(a.cost_inr) || 0), 0)
+    )
     const autoAssetsText =
       unreturnedAssets.length > 0
         ? unreturnedAssets
@@ -462,12 +483,14 @@ export async function POST(request: NextRequest) {
         .eq('employee_email', record.employee_email)
     }
 
-    // 3. Auto-calculate F&F
+    // 3. Auto-calculate F&F (including automatic deduction for unreturned IT assets)
     const fnf = await computeAutomatedFnf({
       userId: record.user_id,
       employeeEmail: record.employee_email,
       lastWorkingDay: todayIst,
       noticeShortfallDeductionInr: Number(body.noticeShortfallDeductionInr ?? 0),
+      unreturnedAssetsCount: unreturnedAssets.length,
+      unreturnedAssetValueInr,
     })
 
     // 4. Create Offboarding Case (with Mandatory KT Approval + Asset Checklist + 2-Day F&F)
@@ -518,8 +541,32 @@ export async function POST(request: NextRequest) {
       assignedAssetsNote,
       earnedWagesInr: fnf.earned_wages_inr,
       leaveEncashmentInr: fnf.leave_encashment_inr,
+      unreturnedAssetDeductionInr: fnf.unreturned_asset_deduction_inr,
       netPayableInr: fnf.net_payable_inr,
     }).catch(() => {})
+
+    // 7. Dynamically notify Head of "Information Technology" Department ONLY if employee has unreturned IT assets
+    if (unreturnedAssets.length > 0) {
+      try {
+        const itHead = await resolveItDepartmentHead()
+        if (itHead?.email) {
+          await sendItHeadOffboardingAssetCollectionEmail({
+            itHeadEmail: itHead.email,
+            itHeadName: itHead.name,
+            employeeName: record.employee_name,
+            employeeEmail: record.employee_email,
+            departmentName: record.department_name,
+            offboardingCode: offboarding.offboarding_code,
+            terminationDate: todayIst,
+            assetReturnDeadline,
+            unreturnedAssets,
+            totalAssetValueInr: unreturnedAssetValueInr,
+          }).catch(() => {})
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
 
     await writeAuditLog({
       actorId: caller.userId,
@@ -690,22 +737,25 @@ export async function POST(request: NextRequest) {
         ? Math.max(0, round2(Number(body.otherDeductionsInr)))
         : offCase.fnf.other_deductions_inr
 
-    const nextNet = Math.max(
-      0,
-      round2(
-        offCase.fnf.earned_wages_inr +
-          offCase.fnf.leave_encashment_inr -
-          nextShortfall -
-          nextOtherDed
-      )
+    // Automatically waive unreturned IT asset deduction once IT/HR marks assets_returned = true
+    const baseAssetValue = Number(offCase.fnf.unreturned_asset_value_inr ?? 0)
+    const nextAssetDeduction = nextChecklist.assets_returned ? 0 : baseAssetValue
+
+    const totalCredits = round2(
+      offCase.fnf.earned_wages_inr + offCase.fnf.leave_encashment_inr
     )
+    const totalDeductions = round2(nextShortfall + nextAssetDeduction + nextOtherDed)
+    const nextNet = Math.max(0, round2(totalCredits - totalDeductions))
+    const nextRecovery = Math.max(0, round2(totalDeductions - totalCredits))
 
     const nextFnfStatus = body.fnfStatus ?? offCase.fnf.fnf_status
     const nextFnf = {
       ...offCase.fnf,
       notice_shortfall_deduction_inr: nextShortfall,
+      unreturned_asset_deduction_inr: nextAssetDeduction,
       other_deductions_inr: nextOtherDed,
       net_payable_inr: nextNet,
+      recovery_balance_inr: nextRecovery,
       fnf_status: nextFnfStatus,
       fnf_paid_at:
         nextFnfStatus === 'paid' && !offCase.fnf.fnf_paid_at

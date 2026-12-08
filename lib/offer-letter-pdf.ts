@@ -639,7 +639,7 @@ export async function generateOfferLetterPdf(
               itAsset.costInr && itAsset.costInr > 0
                 ? ` | Asset Value: Rs. ${Math.round(itAsset.costInr).toLocaleString('en-IN')}`
                 : ''
-            }. Mandatory Responsibility Clause: All company assets remain Zivic Nexus property and are your full personal responsibility; mandatory 100% full-cost recovery applies in case of theft, loss, or damage. Also complete Staff Portal (${PORTAL_URL}) Face ID, Work Address (requires Manager approval for attendance), and 6 pre-boarding documents.`
+            }. Mandatory Responsibility Clause: All company assets remain Zivic Nexus property and are your full personal responsibility; mandatory 100% full-cost recovery applies in case of theft, loss, or damage, and if any assigned IT asset is not collected/returned to the Information Technology Department prior to offboarding, the full asset amount shall be automatically deducted from your Full & Final (F&F) settlement (with any remaining balance legally recoverable). Also complete Staff Portal (${PORTAL_URL}) Face ID, Work Address (requires Manager approval for attendance), and 6 pre-boarding documents.`
           : `Company IT Assets Assigned: 0 (No company IT hardware required for this role). Log in to the Zivic Nexus Staff Portal (${PORTAL_URL}), enroll your Face ID and verified work location (requires Manager approval before marking attendance), and upload your 6 pre-boarding documents (10th, 12th, Graduation/College ID, Aadhaar, PAN, and Character Certificate).`,
       },
       {

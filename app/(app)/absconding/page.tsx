@@ -90,8 +90,12 @@ interface OffboardingCase {
     unavailed_earned_leave_days: number
     leave_encashment_inr: number
     notice_shortfall_deduction_inr: number
+    unreturned_assets_count?: number
+    unreturned_asset_value_inr?: number
+    unreturned_asset_deduction_inr?: number
     other_deductions_inr: number
     net_payable_inr: number
+    recovery_balance_inr?: number
     fnf_status: "calculated" | "paid"
     fnf_paid_at: string | null
     fnf_payout_ref: string | null
@@ -713,6 +717,10 @@ export default function AbscondingPage() {
                             Automated F&amp;F Settlement
                           </p>
                           <div className="space-y-1 text-xs text-slate-300">
+                            <div className="flex justify-between text-[11px] text-slate-400">
+                              <span>Monthly Pay / Daily Rate:</span>
+                              <span>₹{c.fnf.monthly_salary_inr.toLocaleString("en-IN")} (₹{c.fnf.daily_rate_inr}/d)</span>
+                            </div>
                             <div className="flex justify-between">
                               <span>Earned Wages ({c.fnf.worked_days_current_month}d):</span>
                               <span>₹{c.fnf.earned_wages_inr.toLocaleString("en-IN")}</span>
@@ -723,14 +731,26 @@ export default function AbscondingPage() {
                             </div>
                             {c.fnf.notice_shortfall_deduction_inr > 0 && (
                               <div className="flex justify-between text-rose-300">
-                                <span>Notice Shortfall:</span>
+                                <span>Notice Shortfall (≤15d cap):</span>
                                 <span>−₹{c.fnf.notice_shortfall_deduction_inr.toLocaleString("en-IN")}</span>
+                              </div>
+                            )}
+                            {(c.fnf.unreturned_asset_deduction_inr ?? 0) > 0 && (
+                              <div className="flex justify-between text-rose-300 font-medium">
+                                <span>Unreturned IT Asset ({c.fnf.unreturned_assets_count ?? 1}):</span>
+                                <span>−₹{(c.fnf.unreturned_asset_deduction_inr ?? 0).toLocaleString("en-IN")}</span>
                               </div>
                             )}
                             <div className="flex justify-between border-t border-emerald-500/20 pt-1 font-bold text-emerald-200">
                               <span>Net Payable:</span>
                               <span>₹{c.fnf.net_payable_inr.toLocaleString("en-IN")}</span>
                             </div>
+                            {(c.fnf.recovery_balance_inr ?? 0) > 0 && (
+                              <div className="flex justify-between text-amber-300 font-semibold">
+                                <span>Balance Recoverable from Employee:</span>
+                                <span>₹{(c.fnf.recovery_balance_inr ?? 0).toLocaleString("en-IN")}</span>
+                              </div>
+                            )}
                           </div>
 
                           {c.fnf.fnf_status === "paid" ? (

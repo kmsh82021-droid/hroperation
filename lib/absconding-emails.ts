@@ -172,6 +172,7 @@ export async function sendAbscondingTerminationEmail(params: {
   assignedAssetsNote: string
   earnedWagesInr: number
   leaveEncashmentInr: number
+  unreturnedAssetDeductionInr?: number
   netPayableInr: number
 }): Promise<{ success: boolean; error?: string }> {
   const recipients = [params.employeeEmail, params.personalEmail].filter(
@@ -208,6 +209,11 @@ export async function sendAbscondingTerminationEmail(params: {
           <ul style="margin: 0; padding-left: 18px;">
             <li>Earned Wages (current cycle worked days): <strong>&#8377;${params.earnedWagesInr.toLocaleString('en-IN')}</strong></li>
             <li>Unavailed Earned Leave Encashment: <strong>&#8377;${params.leaveEncashmentInr.toLocaleString('en-IN')}</strong></li>
+            ${
+              params.unreturnedAssetDeductionInr && params.unreturnedAssetDeductionInr > 0
+                ? `<li style="color:#991b1b;">Unreturned Company IT Asset Deduction (waived automatically once IT confirms return): <strong>&minus;&#8377;${params.unreturnedAssetDeductionInr.toLocaleString('en-IN')}</strong></li>`
+                : ''
+            }
             <li>Estimated Net F&amp;F Payable: <strong>&#8377;${params.netPayableInr.toLocaleString('en-IN')}</strong></li>
             <li><strong>Statutory Payout Deadline (2 Working Days):</strong> ${escapeHtml(params.fnfLegalDeadline)} (per Code on Wages &sect;17(2))</li>
           </ul>
@@ -271,6 +277,65 @@ export async function sendRedeploymentNoticeEmail(params: {
   return sendEmail({
     to: recipients,
     subject: `[HR Redeployment ${params.caseCode}] Updated Department / Reporting Manager`,
+    html,
+  })
+}
+
+export async function sendItHeadOffboardingAssetCollectionEmail(params: {
+  itHeadEmail: string
+  itHeadName: string
+  employeeName: string
+  employeeEmail: string
+  departmentName: string | null
+  offboardingCode: string
+  terminationDate: string
+  assetReturnDeadline: string
+  unreturnedAssets: Array<{ title: string; description?: string; cost_inr: number; issued_date?: string }>
+  totalAssetValueInr: number
+}): Promise<{ success: boolean; error?: string }> {
+  const portalUrl = getPortalBaseUrl()
+  const assetListHtml = params.unreturnedAssets
+    .map(
+      (a) =>
+        `<li><strong>${escapeHtml(a.title)}</strong>${a.description ? ` — ${escapeHtml(a.description)}` : ''} (Cost: <strong>&#8377;${Math.round(a.cost_inr || 0).toLocaleString('en-IN')}</strong>${a.issued_date ? `, Issued: ${escapeHtml(a.issued_date)}` : ''})</li>`
+    )
+    .join('')
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; padding: 20px; color: #1e293b;">
+      <div style="background: #0f172a; color: #ffffff; padding: 14px 18px; border-radius: 8px 8px 0 0;">
+        <h2 style="margin: 0; font-size: 17px;">IT Action Required: Collect Company Assets — Offboarding Initiated</h2>
+        <p style="margin: 4px 0 0; font-size: 12px; opacity: 0.9;">Offboarding Reference: ${escapeHtml(params.offboardingCode)}</p>
+      </div>
+      <div style="border: 1px solid #cbd5e1; border-top: none; padding: 18px; border-radius: 0 0 8px 8px; font-size: 13px; line-height: 1.6;">
+        <p>Hi ${escapeHtml(params.itHeadName)},</p>
+        <p>
+          Offboarding / termination has been initiated for <strong>${escapeHtml(params.employeeName)}</strong> (${escapeHtml(params.employeeEmail)}${
+            params.departmentName ? ` · ${escapeHtml(params.departmentName)}` : ''
+          }).
+        </p>
+        <p style="background: #fff7ed; border-left: 4px solid #ea580c; padding: 10px 12px;">
+          <strong>Termination Date:</strong> ${escapeHtml(params.terminationDate)}<br/>
+          <strong>Asset Collection Final Deadline:</strong> ${escapeHtml(params.assetReturnDeadline)}<br/>
+          <strong>Total Asset Value at Risk:</strong> &#8377;${Math.round(params.totalAssetValueInr).toLocaleString('en-IN')}
+        </p>
+        <p><strong>Assigned Company IT Assets to Collect Before Deadline:</strong></p>
+        <ul>${assetListHtml}</ul>
+        <p style="color: #7f1d1d;">
+          Note: Until IT/HR marks these assets as returned in the portal, the full asset cost (&#8377;${Math.round(params.totalAssetValueInr).toLocaleString('en-IN')}) is automatically deducted from the employee's Full &amp; Final (F&amp;F) settlement.
+        </p>
+        <p style="margin-top: 16px;">
+          <a href="${escapeHtml(portalUrl)}/absconding" style="background: #2563eb; color: #fff; text-decoration: none; padding: 10px 16px; border-radius: 6px; font-size: 13px; font-weight: bold; display: inline-block;">
+            Open Offboarding &amp; Asset Clearance
+          </a>
+        </p>
+      </div>
+    </div>
+  `
+
+  return sendEmail({
+    to: params.itHeadEmail,
+    subject: `[IT Asset Recovery ${params.offboardingCode}] Collect Assets from ${params.employeeName} Before ${params.assetReturnDeadline}`,
     html,
   })
 }

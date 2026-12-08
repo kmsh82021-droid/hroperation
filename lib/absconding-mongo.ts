@@ -65,8 +65,12 @@ export interface OffboardingFnfSummary {
   unavailed_earned_leave_days: number
   leave_encashment_inr: number
   notice_shortfall_deduction_inr: number
+  unreturned_assets_count?: number
+  unreturned_asset_value_inr?: number
+  unreturned_asset_deduction_inr?: number
   other_deductions_inr: number
   net_payable_inr: number
+  recovery_balance_inr?: number
   fnf_status: 'calculated' | 'paid'
   fnf_paid_at: string | null
   fnf_payout_ref: string | null
