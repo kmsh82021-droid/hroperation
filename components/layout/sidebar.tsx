@@ -120,6 +120,12 @@ const navGroups: NavGroup[] = [
         icon: UserPlus,
         tiers: ["founder", "admin", "director", "hr_admin", "hr_executive", "manager"],
       },
+      {
+        href: "/absconding",
+        label: "Absconding & Misconduct",
+        icon: ShieldAlert,
+        tiers: ["founder", "admin", "director", "hr_admin", "hr_executive", "manager"],
+      },
     ],
   },
   {
