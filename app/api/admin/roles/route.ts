@@ -7,6 +7,12 @@ import {
   listRoleSchedulesFromD1,
   upsertRoleScheduleInD1,
 } from '@/lib/offers-d1'
+import {
+  deleteRoleItAssetInD1,
+  getRoleItAssetFromD1,
+  listRoleItAssetsFromD1,
+  upsertRoleItAssetInD1,
+} from '@/lib/it-assets-d1'
 import { sanitizeHttpUrl } from '@/lib/security-utils'
 import {
   canManageCareerRoles,
@@ -33,9 +39,10 @@ export async function GET() {
     return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
   }
 
-  const [{ data, error }, scheduleMap] = await Promise.all([
+  const [{ data, error }, scheduleMap, itAssetMap] = await Promise.all([
     sb2.from('career_roles').select('*').order('created_at', { ascending: true }),
     listRoleSchedulesFromD1().catch(() => new Map()),
+    listRoleItAssetsFromD1().catch(() => new Map()),
   ])
 
   if (error) {
@@ -49,6 +56,7 @@ export async function GET() {
 
   const roles = (data || []).map((r: any) => {
     const sched = scheduleMap.get(r.id)
+    const itAsset = itAssetMap.get(r.id)
     return {
       recordId: r.id,
       title: r.title,
@@ -77,6 +85,11 @@ export async function GET() {
       onboarding_date: sched?.onboarding_date || '',
       onboarding_time: sched?.onboarding_time || '',
       onboarding_meet_link: sched?.onboarding_meet_link || '',
+      it_asset_title: itAsset?.asset_title || '',
+      it_asset_description: itAsset?.asset_description || '',
+      it_asset_cost_inr: itAsset?.asset_cost_inr ?? 0,
+      it_asset_collection_location: itAsset?.collection_location || '',
+      it_asset_collection_date: itAsset?.collection_date || '',
       status: r.status === 'Not recruiting' ? 'Not recruiting' : 'Recruiting',
     }
   })
@@ -166,6 +179,14 @@ export async function POST(request: NextRequest) {
       onboardingDate: body.onboarding_date,
       onboardingTime: body.onboarding_time,
       onboardingMeetLink: safeMeet,
+    }).catch(() => {})
+    await upsertRoleItAssetInD1({
+      roleId: data.id,
+      assetTitle: body.it_asset_title,
+      assetDescription: body.it_asset_description,
+      assetCostInr: body.it_asset_cost_inr,
+      collectionLocation: body.it_asset_collection_location,
+      collectionDate: body.it_asset_collection_date,
     }).catch(() => {})
   }
 
@@ -273,6 +294,37 @@ export async function PATCH(request: NextRequest) {
     }).catch(() => {})
   }
 
+  if (
+    body.it_asset_title !== undefined ||
+    body.it_asset_description !== undefined ||
+    body.it_asset_cost_inr !== undefined ||
+    body.it_asset_collection_location !== undefined ||
+    body.it_asset_collection_date !== undefined
+  ) {
+    const existingAsset = await getRoleItAssetFromD1(body.recordId).catch(() => null)
+    await upsertRoleItAssetInD1({
+      roleId: body.recordId,
+      assetTitle:
+        body.it_asset_title !== undefined ? body.it_asset_title : existingAsset?.asset_title,
+      assetDescription:
+        body.it_asset_description !== undefined
+          ? body.it_asset_description
+          : existingAsset?.asset_description,
+      assetCostInr:
+        body.it_asset_cost_inr !== undefined
+          ? Number(body.it_asset_cost_inr) || 0
+          : existingAsset?.asset_cost_inr ?? 0,
+      collectionLocation:
+        body.it_asset_collection_location !== undefined
+          ? body.it_asset_collection_location
+          : existingAsset?.collection_location,
+      collectionDate:
+        body.it_asset_collection_date !== undefined
+          ? body.it_asset_collection_date
+          : existingAsset?.collection_date,
+    }).catch(() => {})
+  }
+
   return NextResponse.json({ success: true })
 }
 
@@ -295,5 +347,6 @@ export async function DELETE(request: NextRequest) {
   const { error } = await sb2.from('career_roles').delete().eq('id', recordId)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   await deleteRoleScheduleInD1(recordId).catch(() => {})
+  await deleteRoleItAssetInD1(recordId).catch(() => {})
   return NextResponse.json({ success: true })
 }

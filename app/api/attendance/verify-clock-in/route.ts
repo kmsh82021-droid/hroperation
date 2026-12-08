@@ -7,6 +7,7 @@ import {
   canBypassClockInVerification,
   getMissingOnboardingCertificates,
 } from '@/lib/rbac'
+import { getOnboardingAddressApprovalFromD1 } from '@/lib/it-assets-d1'
 
 export const dynamic = 'force-dynamic'
 
@@ -86,6 +87,43 @@ export async function POST(request: NextRequest) {
       },
       { status: 403 }
     )
+  }
+
+  // Mandatory Reporting Manager & Manager Work-Address Approval gate for ALL non-Founder staff
+  if (!isFounder) {
+    const [{ data: mgrLink }, addressApproval] = await Promise.all([
+      supabaseAdmin
+        .from('user_approvers')
+        .select('approver_id')
+        .eq('user_id', caller.userId)
+        .limit(1)
+        .maybeSingle(),
+      getOnboardingAddressApprovalFromD1(caller.userId).catch(() => null),
+    ])
+
+    if (!mgrLink?.approver_id) {
+      return NextResponse.json(
+        {
+          error:
+            'A Reporting Manager must be assigned by HR before you can mark attendance.',
+          needsManagerAssignment: true,
+        },
+        { status: 403 }
+      )
+    }
+
+    if (addressApproval && addressApproval.status !== 'approved') {
+      return NextResponse.json(
+        {
+          error:
+            addressApproval.status === 'rejected'
+              ? `Your onboarding work address was rejected (${addressApproval.rejection_reason || 'please update it in Onboarding'}). Attendance cannot be marked until approved by your Manager.`
+              : 'Your onboarding work address is awaiting Manager approval. You cannot mark attendance until your Reporting Manager approves your work address.',
+          needsAddressApproval: true,
+        },
+        { status: 403 }
+      )
+    }
   }
 
   // Privileged tiers (Founder, Portal Admin, Director, HR Admin) clock in directly without photo or GPS

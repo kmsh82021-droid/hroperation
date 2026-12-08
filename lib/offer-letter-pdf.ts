@@ -223,7 +223,18 @@ export function getOfferExpiryIso(offer: Pick<OfferAcceptanceRecord, 'expires_at
 
 // ── Main PDF Generator ───────────────────────────────────────
 
-export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Promise<Buffer> {
+export interface OfferItAssetInfo {
+  title: string
+  description?: string | null
+  costInr?: number
+  collectionDate: string
+  collectionLocation?: string | null
+}
+
+export async function generateOfferLetterPdf(
+  offer: OfferAcceptanceRecord,
+  itAsset?: OfferItAssetInfo | null
+): Promise<Buffer> {
   const logoBuf = loadPublicAsset('zivic-logo-pdf.png') || loadPublicAsset('logo.png')
   const stampBuf = loadPublicAsset('zivic-stamp-signature.png')
 
@@ -616,8 +627,20 @@ export async function generateOfferLetterPdf(offer: OfferAcceptanceRecord): Prom
       },
       {
         num: '2',
-        title: 'Complete Staff Portal Onboarding & Verification',
-        desc: `Log in to the Zivic Nexus Staff Portal (${PORTAL_URL}), enroll your Face ID and verified work location, and upload your 6 pre-boarding documents (10th, 12th, Graduation/College ID, Aadhaar, PAN, and Character Certificate).`,
+        title: itAsset?.title
+          ? `IT Asset Collection (Before HR Onboarding — ${formatDateLong(itAsset.collectionDate)})`
+          : 'IT Assets & Staff Portal Verification',
+        desc: itAsset?.title
+          ? `Collect your assigned company IT asset(s) from the Information Technology Department on ${formatDateLong(itAsset.collectionDate)}${
+              itAsset.collectionLocation ? ` at ${sanitizePdfText(itAsset.collectionLocation)}` : ''
+            }: ${sanitizePdfText(itAsset.title)}${
+              itAsset.description ? ` (${sanitizePdfText(itAsset.description)})` : ''
+            }${
+              itAsset.costInr && itAsset.costInr > 0
+                ? ` | Asset Value: Rs. ${Math.round(itAsset.costInr).toLocaleString('en-IN')}`
+                : ''
+            }. Mandatory Responsibility Clause: All company assets remain Zivic Nexus property and are your full personal responsibility; mandatory 100% full-cost recovery applies in case of theft, loss, or damage. Also complete Staff Portal (${PORTAL_URL}) Face ID, Work Address (requires Manager approval for attendance), and 6 pre-boarding documents.`
+          : `Company IT Assets Assigned: 0 (No company IT hardware required for this role). Log in to the Zivic Nexus Staff Portal (${PORTAL_URL}), enroll your Face ID and verified work location (requires Manager approval before marking attendance), and upload your 6 pre-boarding documents (10th, 12th, Graduation/College ID, Aadhaar, PAN, and Character Certificate).`,
       },
       {
         num: '3',

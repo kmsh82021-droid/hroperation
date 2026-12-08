@@ -18,6 +18,7 @@ import {
   resolveAssignedHrPartner,
   setReportingLine,
 } from '@/lib/hierarchy-server'
+import { getEmployeeItAssetsFromD1 } from '@/lib/it-assets-d1'
 import { formatHierarchyShortBadge, isFounderNode } from '@/lib/hierarchy-engine'
 import {
   createOffboardingCaseInMongo,
@@ -427,8 +428,23 @@ export async function POST(request: NextRequest) {
     const assetReturnDeadline = body.assetReturnDeadline?.trim() || addUtcDays(todayIst, 3)
     const ktDeadline = body.ktDeadline?.trim() || addUtcDays(todayIst, 3)
     const fnfLegalDeadline = addWorkingDaysSkippingSunday(todayIst, 2)
-    const assignedAssetsNote =
-      body.assignedAssetsNote?.trim() || 'Company laptop, charger, ID card, and all company files/credentials'
+    const d1Assets = await getEmployeeItAssetsFromD1(record.user_id).catch(() => null)
+    const unreturnedAssets = (d1Assets?.assets ?? []).filter((a) => !a.returned)
+    const autoAssetsText =
+      unreturnedAssets.length > 0
+        ? unreturnedAssets
+            .map(
+              (a) =>
+                `${a.title}${a.description ? ` (${a.description})` : ''} — ₹${Math.round(
+                  a.cost_inr || 0
+                ).toLocaleString('en-IN')}`
+            )
+            .join('; ')
+        : d1Assets
+        ? '0 Company IT Assets Assigned'
+        : 'Company laptop, charger, ID card, and all company files/credentials'
+
+    const assignedAssetsNote = body.assignedAssetsNote?.trim() || autoAssetsText
 
     // 1. Deactivate portal access & revoke active sessions
     await supabaseAdmin

@@ -212,6 +212,11 @@ export default function AdminApplicantsPage() {
   const [newOnboardingDate, setNewOnboardingDate] = useState("")
   const [newOnboardingTime, setNewOnboardingTime] = useState("")
   const [newOnboardingMeetLink, setNewOnboardingMeetLink] = useState("")
+  const [newItAssetTitle, setNewItAssetTitle] = useState("")
+  const [newItAssetDescription, setNewItAssetDescription] = useState("")
+  const [newItAssetCostInr, setNewItAssetCostInr] = useState("")
+  const [newItAssetLocation, setNewItAssetLocation] = useState("")
+  const [newItAssetDate, setNewItAssetDate] = useState("")
   const [savingRole, setSavingRole] = useState(false)
 
   // Job Assignment modal state (Apply job role, salary & leave terms when hired)
@@ -615,6 +620,11 @@ export default function AdminApplicantsPage() {
     setNewOnboardingDate(role.onboarding_date || "")
     setNewOnboardingTime(role.onboarding_time || "")
     setNewOnboardingMeetLink(role.onboarding_meet_link || "")
+    setNewItAssetTitle((role as any).it_asset_title || "")
+    setNewItAssetDescription((role as any).it_asset_description || "")
+    setNewItAssetCostInr((role as any).it_asset_cost_inr ? String((role as any).it_asset_cost_inr) : "")
+    setNewItAssetLocation((role as any).it_asset_collection_location || "")
+    setNewItAssetDate((role as any).it_asset_collection_date || "")
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
 
@@ -680,6 +690,11 @@ export default function AdminApplicantsPage() {
         onboarding_date: newOnboardingDate.trim(),
         onboarding_time: newOnboardingTime.trim(),
         onboarding_meet_link: newOnboardingMeetLink.trim(),
+        it_asset_title: newItAssetTitle.trim(),
+        it_asset_description: newItAssetDescription.trim(),
+        it_asset_cost_inr: newItAssetCostInr === "" ? 0 : Number(newItAssetCostInr) || 0,
+        it_asset_collection_location: newItAssetLocation.trim(),
+        it_asset_collection_date: newItAssetDate.trim(),
       }
       const res = await fetch("/api/admin/roles", {
         method: editingRoleId ? "PATCH" : "POST",
@@ -1450,6 +1465,67 @@ export default function AdminApplicantsPage() {
                   />
                 </label>
               </div>
+            </div>
+
+            {/* IT Asset Provisioning (Saved in Cloudflare D1 only; leave blank if 0 assets required) */}
+            <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-cyan-400">
+                  IT Asset Provisioning (Cloudflare D1 — Leave Blank if 0 Assets Required)
+                </p>
+                <span className="text-[10px] text-muted-foreground">
+                  If filled, Head of Information Technology gets emailed automatically upon selection
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  IT Asset Title
+                  <input
+                    type="text"
+                    value={newItAssetTitle}
+                    onChange={(e) => setNewItAssetTitle(e.target.value)}
+                    placeholder="e.g. Dell Latitude Laptop + ID Card"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-cyan-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Asset Cost / Value (₹)
+                  <input
+                    type="number"
+                    min={0}
+                    value={newItAssetCostInr}
+                    onChange={(e) => setNewItAssetCostInr(e.target.value)}
+                    placeholder="e.g. 55000"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-cyan-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Collection Location
+                  <input
+                    type="text"
+                    value={newItAssetLocation}
+                    onChange={(e) => setNewItAssetLocation(e.target.value)}
+                    placeholder="e.g. Lucknow HQ — IT Desk"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-cyan-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Asset Collection Date (Optional Middle Date)
+                  <input
+                    type="date"
+                    value={newItAssetDate}
+                    onChange={(e) => setNewItAssetDate(e.target.value)}
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-cyan-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+              <input
+                type="text"
+                value={newItAssetDescription}
+                onChange={(e) => setNewItAssetDescription(e.target.value)}
+                placeholder="IT asset description, specs, accessories & collection instructions (leave blank if no IT asset)"
+                className="w-full h-9 rounded-lg border border-border bg-background px-3 text-xs text-foreground focus:border-cyan-500 focus:outline-none"
+              />
             </div>
 
             <input

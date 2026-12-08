@@ -3,7 +3,17 @@ import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getLarkTenantAccessToken } from '@/lib/lark'
 import { sendEmail } from '@/lib/email'
 import { createOfferInD1, getRoleScheduleFromD1, listOffersFromD1 } from '@/lib/offers-d1'
-import { buildOfferRef, generateOfferLetterPdf, getOfferExpiryIso } from '@/lib/offer-letter-pdf'
+import {
+  computeAssetCollectionMiddleDate,
+  getRoleItAssetFromD1,
+  resolveItDepartmentHead,
+} from '@/lib/it-assets-d1'
+import {
+  buildOfferRef,
+  generateOfferLetterPdf,
+  getOfferExpiryIso,
+  type OfferItAssetInfo,
+} from '@/lib/offer-letter-pdf'
 import { getIstDateString } from '@/lib/payroll'
 import { normalizeDobToDdmmyyyy } from '@/lib/employee-id'
 import { getServerAccessContext } from '@/lib/rbac-server'
@@ -249,9 +259,24 @@ export async function POST(request: NextRequest) {
     timeZone: 'Asia/Kolkata',
   })
 
+  const roleItAsset = await getRoleItAssetFromD1(role.id).catch(() => null)
+  const itAssetInfo: OfferItAssetInfo | null = roleItAsset?.asset_title
+    ? {
+        title: roleItAsset.asset_title,
+        description: roleItAsset.asset_description,
+        costInr: roleItAsset.asset_cost_inr,
+        collectionDate: computeAssetCollectionMiddleDate({
+          todayIso: getIstDateString(),
+          onboardingDate: finalOnboardingDate,
+          explicitDate: roleItAsset.collection_date,
+        }),
+        collectionLocation: roleItAsset.collection_location,
+      }
+    : null
+
   let pdfAttachments: { filename: string; content: Buffer }[] | undefined
   try {
-    const pdfBuffer = await generateOfferLetterPdf(offer)
+    const pdfBuffer = await generateOfferLetterPdf(offer, itAssetInfo)
     const safeFileCandidate = candidateName
       .replace(/[^a-zA-Z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '')
@@ -335,6 +360,21 @@ export async function POST(request: NextRequest) {
           ${safeOnboardingDate ? `<div><strong>Onboarding Date:</strong> ${safeOnboardingDate}</div>` : ''}
           ${safeOnboardingTime ? `<div><strong>Onboarding Meeting Timings:</strong> ${safeOnboardingTime}</div>` : ''}
           ${safeMeetUrl ? `<div><strong>Onboarding Meet Link:</strong> <a href="${safeMeetUrl}" style="color:#ea580c;font-weight:bold;">${safeMeetUrl}</a></div>` : ''}
+          ${
+            itAssetInfo
+              ? `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed #cbd5e1;"><strong>IT Asset Collection (Before HR Onboarding):</strong> ${escapeHtml(itAssetInfo.title)}${
+                  itAssetInfo.description ? ` — ${escapeHtml(itAssetInfo.description)}` : ''
+                }<br/><strong>Collection Date:</strong> ${escapeHtml(itAssetInfo.collectionDate)}${
+                  itAssetInfo.collectionLocation
+                    ? ` · <strong>Location:</strong> ${escapeHtml(itAssetInfo.collectionLocation)}`
+                    : ''
+                }${
+                  itAssetInfo.costInr && itAssetInfo.costInr > 0
+                    ? ` · <strong>Asset Cost:</strong> &#8377;${Math.round(itAssetInfo.costInr).toLocaleString('en-IN')}`
+                    : ''
+                }<br/><span style="font-size:11.5px;color:#7f1d1d;">Mandatory Terms: Asset is full responsibility of the applicant/employee; 100% full-cost recovery applies in case of theft, loss, or damage.</span></div>`
+              : `<div><strong>Company IT Assets Assigned:</strong> 0 (No company IT asset collection required)</div>`
+          }
         </div>
 
         <div style="background:#f8fafc;border:2px solid #0f172a;border-radius:12px;padding:15px 16px;margin:16px 0;font-size:13px;line-height:1.65;color:#0f172a;">
@@ -368,6 +408,44 @@ export async function POST(request: NextRequest) {
       </div>
     `,
   })
+
+  // If this role requires IT assets, notify Head of Information Technology Department automatically
+  if (itAssetInfo) {
+    try {
+      const itHead = await resolveItDepartmentHead()
+      if (itHead?.email) {
+        await sendEmail({
+          to: itHead.email,
+          subject: `[IT Asset Provisioning Required] ${candidateName} (${offer.role_title}) — Collect on ${itAssetInfo.collectionDate}`,
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; padding: 20px; color: #1e293b;">
+              <div style="background: #0f172a; color: #ffffff; padding: 14px 18px; border-radius: 8px 8px 0 0;">
+                <h2 style="margin: 0; font-size: 16px;">New Hire Selected — IT Asset Provisioning Required</h2>
+                <p style="margin: 4px 0 0; font-size: 12px; opacity: 0.85;">Offer Ref: ${safeOfferRef}</p>
+              </div>
+              <div style="border: 1px solid #cbd5e1; border-top: none; padding: 18px; border-radius: 0 0 8px 8px; font-size: 13px; line-height: 1.6;">
+                <p>Hi ${escapeHtml(itHead.name)},</p>
+                <p>A candidate has been selected and issued an offer requiring company IT asset provisioning <strong>prior to HR Onboarding</strong>:</p>
+                <ul>
+                  <li><strong>Candidate:</strong> ${safeCandidateName} (${escapeHtml(candidateEmail)})</li>
+                  <li><strong>Role / Track:</strong> ${safeRoleTitle} (${safeTrack})</li>
+                  <li><strong>IT Asset to Assign:</strong> ${escapeHtml(itAssetInfo.title)}</li>
+                  ${itAssetInfo.description ? `<li><strong>Description / Specs:</strong> ${escapeHtml(itAssetInfo.description)}</li>` : ''}
+                  ${itAssetInfo.costInr && itAssetInfo.costInr > 0 ? `<li><strong>Estimated Cost:</strong> &#8377;${Math.round(itAssetInfo.costInr).toLocaleString('en-IN')}</li>` : ''}
+                  <li><strong>Scheduled Asset Collection Date:</strong> ${escapeHtml(itAssetInfo.collectionDate)}</li>
+                  ${itAssetInfo.collectionLocation ? `<li><strong>Collection Location:</strong> ${escapeHtml(itAssetInfo.collectionLocation)}</li>` : ''}
+                  ${safeOnboardingDate ? `<li><strong>HR Onboarding Date:</strong> ${safeOnboardingDate}</li>` : ''}
+                </ul>
+                <p>Please keep the asset ready and log the exact serial number, cost, and issue date in the HR Portal (<code>zivicnexus.com/company/onboarding</code>) when handed over.</p>
+              </div>
+            </div>
+          `,
+        })
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
 
   if (body.lark_record_id) {
     try {

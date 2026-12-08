@@ -20,6 +20,7 @@ import {
 import { captureFaceFromVideo, loadFaceApiModels } from "@/lib/face-id"
 import { GeofenceMap } from "@/components/shared/geofence-map"
 import { ProfileChangePanel } from "./profile-change-panel"
+import { AssetsAndApprovalPanel } from "@/components/onboarding/assets-and-approval-panel"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/providers"
 
@@ -372,6 +373,8 @@ export default function OnboardingPage() {
           </div>
         )}
       </div>
+
+      <AssetsAndApprovalPanel />
 
       {missingTable && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-300 flex items-start gap-2.5">

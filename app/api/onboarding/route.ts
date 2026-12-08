@@ -2,6 +2,11 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
+import { sendEmail } from '@/lib/email'
+import {
+  acknowledgeEmployeeItAssetsInD1,
+  upsertPendingAddressApprovalInD1,
+} from '@/lib/it-assets-d1'
 import { writeAuditLog } from '@/lib/audit'
 import { uploadPassportPhotoToSanity } from '@/lib/sanity'
 import { detectSafeImageMime } from '@/lib/security-utils'
@@ -267,6 +272,62 @@ export async function POST(request: NextRequest) {
   }
 
   await supabaseAdmin.from('user_profiles').update({ phone }).eq('id', caller.userId)
+
+  // Acknowledge issued company IT assets (0 or listed) in Cloudflare D1
+  await acknowledgeEmployeeItAssetsInD1(caller.userId).catch(() => {})
+
+  // Record onboarding work address for mandatory Manager approval before attendance clock-in
+  try {
+    const { data: mgrLink } = await supabaseAdmin
+      .from('user_approvers')
+      .select('approver_id')
+      .eq('user_id', caller.userId)
+      .order('priority', { ascending: true })
+      .limit(1)
+      .maybeSingle()
+
+    const managerId = (mgrLink as { approver_id?: string } | null)?.approver_id ?? null
+    const autoApproved = caller.access.accessLevel === 'founder'
+
+    await upsertPendingAddressApprovalInD1({
+      userId: caller.userId,
+      workAddress,
+      workLat,
+      workLng,
+      managerId,
+      autoApproved,
+      reviewerName: caller.displayName,
+    })
+
+    if (!autoApproved && managerId) {
+      const { data: mgrProfile } = await supabaseAdmin
+        .from('user_profiles')
+        .select('email, display_name, full_name')
+        .eq('id', managerId)
+        .maybeSingle()
+      if (mgrProfile?.email) {
+        const mgrName = mgrProfile.display_name || mgrProfile.full_name || 'Manager'
+        await sendEmail({
+          to: mgrProfile.email,
+          subject: `[Action Required] Approve Onboarding Work Address for ${caller.displayName}`,
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 18px; color: #1e293b;">
+              <h3 style="margin-top: 0;">Hi ${mgrName},</h3>
+              <p><strong>${caller.displayName}</strong> (${caller.email}) has submitted their onboarding work address and Face ID:</p>
+              <p style="background: #f8fafc; border-left: 3px solid #f59e0b; padding: 10px 12px;">
+                <strong>Work Address:</strong> ${workAddress}<br/>
+                <strong>Coordinates:</strong> ${workLat.toFixed(5)}, ${workLng.toFixed(5)}
+              </p>
+              <p>They cannot mark attendance until you approve their work address.</p>
+              <p><a href="https://zivicnexus.com/company/onboarding" style="background: #16a34a; color: #fff; padding: 10px 16px; border-radius: 6px; text-decoration: none; display: inline-block; font-weight: bold;">Approve Work Address in Portal</a></p>
+            </div>
+          `,
+        }).catch(() => {})
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
 
   // Also set the onboarding photo as the user's PFP so it is shown to everyone
   if (storedPhotoUrl && storedPhotoUrl.startsWith('http')) {
