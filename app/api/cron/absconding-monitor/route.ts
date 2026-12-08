@@ -49,7 +49,7 @@ export async function GET(request: Request) {
   ] = await Promise.all([
     supabaseAdmin
       .from('user_profiles')
-      .select('id, full_name, display_name, email, department_id, joining_date, is_active, exclude_from_reminders')
+      .select('id, full_name, display_name, email, department_id, joining_date, is_active')
       .eq('is_active', true),
     supabaseAdmin.from('departments').select('id, name'),
     supabaseAdmin.from('user_roles').select('user_id, role'),
@@ -109,7 +109,6 @@ export async function GET(request: Request) {
     department_id: string | null
     joining_date: string | null
     is_active: boolean
-    exclude_from_reminders?: boolean
   }>
 
   const profileById = new Map(profiles.map((p) => [p.id, p]))
@@ -206,7 +205,7 @@ export async function GET(request: Request) {
   let autoResolvedCount = 0
 
   for (const emp of profiles) {
-    if (!emp.email || emp.exclude_from_reminders || isFounderEmail(emp.email) || exemptExecIds.has(emp.id)) {
+    if (!emp.email || isFounderEmail(emp.email) || exemptExecIds.has(emp.id)) {
       continue
     }
 
