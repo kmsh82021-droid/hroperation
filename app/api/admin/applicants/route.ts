@@ -4,11 +4,21 @@ import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getLarkTenantAccessToken } from '@/lib/lark'
 import { listSanityPassportPhotosMap, deleteSanityPassportPhotosByEmail } from '@/lib/sanity'
 import { getServerAccessContext } from '@/lib/rbac-server'
+import { sendEmail } from '@/lib/email'
+import { escapeHtml } from '@/lib/security-utils'
+import { listRoleSchedulesFromD1 } from '@/lib/offers-d1'
 import {
   canPurgeApplicants,
   canUpdateApplicantStage,
   canViewApplicants,
 } from '@/lib/rbac'
+
+function cleanCandidateDisplayName(raw: string): string {
+  return (raw || '')
+    .replace(/\s*\[[^\]]*\]\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || 'Candidate'
+}
 
 function normalizeEmailKey(email: string): string {
   return email
@@ -194,19 +204,50 @@ export async function GET() {
 async function purgeRejectedCandidate(recordId: string, emailHint?: string) {
   const token = await getLarkTenantAccessToken()
   let candidateEmail = (emailHint || '').trim().toLowerCase()
+  let candidateName = 'Candidate'
 
-  if (!candidateEmail) {
-    try {
-      const getRes = await fetch(
-        `${LARK_API_BASE}/bitable/v1/apps/${BASE_TOKEN}/tables/${TABLE_ID}/records/${encodeURIComponent(recordId)}`,
-        { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }
-      )
-      if (getRes.ok) {
-        const getJson = (await getRes.json()) as { data?: { record?: { fields?: Record<string, unknown> } } }
-        candidateEmail = readTextField(getJson.data?.record?.fields?.['Email']).toLowerCase()
+  try {
+    const getRes = await fetch(
+      `${LARK_API_BASE}/bitable/v1/apps/${BASE_TOKEN}/tables/${TABLE_ID}/records/${encodeURIComponent(recordId)}`,
+      { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }
+    )
+    if (getRes.ok) {
+      const getJson = (await getRes.json()) as { data?: { record?: { fields?: Record<string, unknown> } } }
+      const f = getJson.data?.record?.fields || {}
+      if (!candidateEmail) {
+        candidateEmail = readTextField(f['Email']).toLowerCase()
       }
+      candidateName = cleanCandidateDisplayName(readTextField(f['Candidate Name']))
+    }
+  } catch {
+    // Proceed with deletion
+  }
+
+  // Send polite rejection email BEFORE purging record so every applicant receives a response
+  let rejectionEmailSent = false
+  if (candidateEmail) {
+    try {
+      await sendEmail({
+        to: candidateEmail,
+        subject: 'Update on Your Application — Zivic Nexus',
+        html: `
+          <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#111827;line-height:1.6;">
+            <div style="background:#0f172a;color:#fff;padding:20px 24px;border-radius:10px 10px 0 0;">
+              <h2 style="margin:0;font-size:18px;">Zivic Nexus — Application Update</h2>
+            </div>
+            <div style="border:1px solid #e5e7eb;border-top:none;padding:24px;border-radius:0 0 10px 10px;">
+              <p>Dear <strong>${escapeHtml(candidateName)}</strong>,</p>
+              <p>Thank you for taking the time to apply and for your interest in joining <strong>Zivic Nexus</strong>.</p>
+              <p>After careful review of your application and current role requirements, we regret to inform you that we will not be moving forward with your candidature at this stage.</p>
+              <p>We appreciate your effort and encourage you to apply again for future openings at <a href="https://zivicnexus.com/careers">zivicnexus.com/careers</a> that match your skills and experience.</p>
+              <p style="margin-top:20px;">Wishing you all the best in your career,<br/><strong>Human Resources Team</strong><br/>Zivic Nexus</p>
+            </div>
+          </div>
+        `,
+      })
+      rejectionEmailSent = true
     } catch {
-      // Proceed with deletion
+      // Non-fatal: continue purging record
     }
   }
 
@@ -258,7 +299,7 @@ async function purgeRejectedCandidate(recordId: string, emailHint?: string) {
     deletedPhotos = await deleteSanityPassportPhotosByEmail(candidateEmail)
   }
 
-  return { purged: true, email: candidateEmail, deletedResumes, deletedPhotos }
+  return { purged: true, email: candidateEmail, deletedResumes, deletedPhotos, rejectionEmailSent }
 }
 
 export async function PATCH(request: NextRequest) {
@@ -326,7 +367,90 @@ export async function PATCH(request: NextRequest) {
       )
     }
 
-    return NextResponse.json({ success: true, purged: false })
+    // Send Shortlist / Exam & Interview notification email when stage moves to shortlisted/interview
+    let notificationEmailSent = false
+    const stageText = `${body.resumeEvaluation || ''} ${body.interviewProgress || ''}`.toLowerCase()
+    const isShortlistOrInterview =
+      stageText.includes('shortlist') ||
+      stageText.includes('passed') ||
+      stageText.includes('interview') ||
+      stageText.includes('scheduled') ||
+      stageText.includes('exam')
+
+    if (isShortlistOrInterview) {
+      try {
+        const getRes = await fetch(
+          `${LARK_API_BASE}/bitable/v1/apps/${BASE_TOKEN}/tables/${TABLE_ID}/records/${encodeURIComponent(body.recordId)}`,
+          { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }
+        )
+        if (getRes.ok) {
+          const getJson = (await getRes.json()) as { data?: { record?: { fields?: Record<string, unknown> } } }
+          const f = getJson.data?.record?.fields || {}
+          const candEmail = (body.email || readTextField(f['Email'])).trim().toLowerCase()
+          const candName = cleanCandidateDisplayName(readTextField(f['Candidate Name']))
+          const tags = Array.isArray(f['Multiple Options']) ? (f['Multiple Options'] as string[]) : []
+          const roleHint = (tags[0] || readTextField(f['Submission Channel']) || '').toLowerCase()
+
+          if (candEmail) {
+            let examDate = ''
+            let examMethod = ''
+            let reqs = ''
+            let prereqs = ''
+            try {
+              const sb2 = getSupabase2Admin()
+              if (sb2) {
+                const [{ data: roles }, schedMap] = await Promise.all([
+                  sb2.from('career_roles').select('id, title'),
+                  listRoleSchedulesFromD1().catch(() => new Map()),
+                ])
+                const matched = (roles || []).find((r: any) =>
+                  roleHint && String(r.title || '').toLowerCase().includes(roleHint)
+                )
+                if (matched) {
+                  const s = schedMap.get(matched.id)
+                  examDate = s?.exam_interview_date || ''
+                  examMethod = s?.exam_interview_method || ''
+                  reqs = s?.requirements || ''
+                  prereqs = s?.prerequisites || ''
+                }
+              }
+            } catch {
+              // Non-fatal
+            }
+
+            const detailsHtml = [
+              examDate ? `<p><strong>Examination / Interview Date:</strong> ${escapeHtml(examDate)}</p>` : '',
+              examMethod ? `<p><strong>Mode / Method:</strong> ${escapeHtml(examMethod)}</p>` : '',
+              reqs ? `<p><strong>Requirements:</strong> ${escapeHtml(reqs)}</p>` : '',
+              prereqs ? `<p><strong>Prerequisites:</strong> ${escapeHtml(prereqs)}</p>` : '',
+            ].filter(Boolean).join('')
+
+            await sendEmail({
+              to: candEmail,
+              subject: 'Shortlisted for Next Round — Zivic Nexus',
+              html: `
+                <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#111827;line-height:1.6;">
+                  <div style="background:#0f172a;color:#fff;padding:20px 24px;border-radius:10px 10px 0 0;">
+                    <h2 style="margin:0;font-size:18px;">Zivic Nexus — Application Shortlisted</h2>
+                  </div>
+                  <div style="border:1px solid #e5e7eb;border-top:none;padding:24px;border-radius:0 0 10px 10px;">
+                    <p>Dear <strong>${escapeHtml(candName)}</strong>,</p>
+                    <p>Congratulations! Your application with <strong>Zivic Nexus</strong> has been updated to: <strong>${escapeHtml(body.interviewProgress || body.resumeEvaluation || 'Shortlisted')}</strong>.</p>
+                    ${detailsHtml || '<p>Our HR team will share your interview / assessment schedule shortly.</p>'}
+                    <p style="margin-top:20px;">Best regards,<br/><strong>Human Resources Team</strong><br/>Zivic Nexus</p>
+                  </div>
+                </div>
+              `,
+            })
+            notificationEmailSent = true
+          }
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    return NextResponse.json({ success: true, purged: false, notificationEmailSent })
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to update applicant' },

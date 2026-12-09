@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { useAuth } from "@/lib/providers"
 import { getIstDateString } from "@/lib/payroll"
+import { computeStatutoryCompensation } from "@/lib/statutory-india"
 import { canManageOfficialAccounts } from "@/lib/rbac"
 import {
   OFFICIAL_EMAIL_DOMAIN,
@@ -217,6 +218,16 @@ export default function AdminApplicantsPage() {
   const [newItAssetCostInr, setNewItAssetCostInr] = useState("")
   const [newItAssetLocation, setNewItAssetLocation] = useState("")
   const [newItAssetDate, setNewItAssetDate] = useState("")
+  const [newBasicPct, setNewBasicPct] = useState("50")
+  const [newHraPct, setNewHraPct] = useState("25")
+  const [newExamDate, setNewExamDate] = useState("")
+  const [newExamMethod, setNewExamMethod] = useState("")
+  const [newRequirements, setNewRequirements] = useState("")
+  const [newPrerequisites, setNewPrerequisites] = useState("")
+  const [newProbationDays, setNewProbationDays] = useState("0")
+  const [newProbationNoticeDays, setNewProbationNoticeDays] = useState("15")
+  const [newJoiningLocation, setNewJoiningLocation] = useState("Lucknow / Hybrid")
+  const [newMonthlyRegularizations, setNewMonthlyRegularizations] = useState("2")
   const [savingRole, setSavingRole] = useState(false)
 
   // Job Assignment modal state (Apply job role, salary & leave terms when hired)
@@ -625,6 +636,16 @@ export default function AdminApplicantsPage() {
     setNewItAssetCostInr((role as any).it_asset_cost_inr ? String((role as any).it_asset_cost_inr) : "")
     setNewItAssetLocation((role as any).it_asset_collection_location || "")
     setNewItAssetDate((role as any).it_asset_collection_date || "")
+    setNewBasicPct(String((role as any).basic_pct ?? 50))
+    setNewHraPct(String((role as any).hra_pct ?? 25))
+    setNewExamDate((role as any).exam_interview_date || "")
+    setNewExamMethod((role as any).exam_interview_method || "")
+    setNewRequirements((role as any).requirements || "")
+    setNewPrerequisites((role as any).prerequisites || "")
+    setNewProbationDays(String((role as any).probation_period_days ?? (role.track === "Full-Time" ? 90 : 0)))
+    setNewProbationNoticeDays(String((role as any).probation_notice_days ?? 15))
+    setNewJoiningLocation((role as any).joining_location || role.location || "Lucknow / Hybrid")
+    setNewMonthlyRegularizations(String((role as any).monthly_regularizations ?? 2))
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
 
@@ -652,6 +673,16 @@ export default function AdminApplicantsPage() {
     setNewOnboardingDate("")
     setNewOnboardingTime("")
     setNewOnboardingMeetLink("")
+    setNewBasicPct("50")
+    setNewHraPct("25")
+    setNewExamDate("")
+    setNewExamMethod("")
+    setNewRequirements("")
+    setNewPrerequisites("")
+    setNewProbationDays("0")
+    setNewProbationNoticeDays("15")
+    setNewJoiningLocation("Lucknow / Hybrid")
+    setNewMonthlyRegularizations("2")
   }
 
   async function handleAddRole(e: React.FormEvent) {
@@ -695,6 +726,17 @@ export default function AdminApplicantsPage() {
         it_asset_cost_inr: newItAssetCostInr === "" ? 0 : Number(newItAssetCostInr) || 0,
         it_asset_collection_location: newItAssetLocation.trim(),
         it_asset_collection_date: newItAssetDate.trim(),
+        basic_pct: Math.max(50, Math.min(100, Number(newBasicPct) || 50)),
+        hra_pct: Math.max(0, Math.min(50, Number(newHraPct) || 25)),
+        special_allowance_pct: Math.max(0, 100 - Math.max(50, Number(newBasicPct) || 50) - Math.max(0, Number(newHraPct) || 25)),
+        exam_interview_date: newExamDate.trim(),
+        exam_interview_method: newExamMethod.trim(),
+        requirements: newRequirements.trim(),
+        prerequisites: newPrerequisites.trim(),
+        probation_period_days: newProbationDays === "" ? (newTrack === "Full-Time" ? 90 : 0) : Number(newProbationDays),
+        probation_notice_days: newProbationNoticeDays === "" ? 15 : Number(newProbationNoticeDays),
+        joining_location: newJoiningLocation.trim() || newLocation.trim() || "Lucknow / Hybrid",
+        monthly_regularizations: newMonthlyRegularizations === "" ? 2 : Number(newMonthlyRegularizations),
       }
       const res = await fetch("/api/admin/roles", {
         method: editingRoleId ? "PATCH" : "POST",
@@ -1402,11 +1444,152 @@ export default function AdminApplicantsPage() {
                   />
                 </label>
               </div>
-              {Number(newMonthlySalary) > 0 && Number(newWorkingDays) > 0 && Number(newDailyHours) > 0 && (
-                <p className="text-[11px] text-emerald-500/90">
-                  Daily Pay Grade: <strong>₹{Math.round(Number(newMonthlySalary) / Number(newWorkingDays)).toLocaleString("en-IN")}/day</strong> for {newDailyHours}h · Prorated rate: <strong>₹{Math.round(Number(newMonthlySalary) / Number(newWorkingDays) / Number(newDailyHours)).toLocaleString("en-IN")}/hr</strong>
-                </p>
-              )}
+              {Number(newMonthlySalary) > 0 && Number(newWorkingDays) > 0 && Number(newDailyHours) > 0 && (() => {
+                const sal = Number(newMonthlySalary)
+                const bPct = Math.max(50, Math.min(100, Number(newBasicPct) || 50))
+                const hPct = Math.max(0, Math.min(100 - bPct, Number(newHraPct) || 25))
+                const stat = computeStatutoryCompensation({
+                  grossMonthlyInr: sal,
+                  contractedGrossMonthlyInr: sal,
+                  activeCompanyHeadcount: 0,
+                  tenureYears: 0,
+                  basicPct: bPct,
+                  hraPct: hPct,
+                  workState: "UP",
+                  taxRegime: "new",
+                })
+                return (
+                  <div className="space-y-1.5 pt-1 border-t border-emerald-500/20">
+                    <p className="text-[11px] text-emerald-500/90">
+                      Daily Pay Grade: <strong>₹{Math.round(sal / Number(newWorkingDays)).toLocaleString("en-IN")}/day</strong> for {newDailyHours}h · Prorated rate: <strong>₹{Math.round(sal / Number(newWorkingDays) / Number(newDailyHours)).toLocaleString("en-IN")}/hr</strong>
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                      <div className="rounded-lg bg-background/80 border border-border px-2.5 py-1.5">
+                        <span className="text-muted-foreground block">Basic ({bPct}%)</span>
+                        <strong>₹{stat.basicPlusDaInr.toLocaleString("en-IN")}</strong>
+                      </div>
+                      <div className="rounded-lg bg-background/80 border border-border px-2.5 py-1.5">
+                        <span className="text-muted-foreground block">HRA ({hPct}%) / Special</span>
+                        <strong>₹{stat.hraInr.toLocaleString("en-IN")} / ₹{stat.specialAllowanceInr.toLocaleString("en-IN")}</strong>
+                      </div>
+                      <div className="rounded-lg bg-background/80 border border-border px-2.5 py-1.5">
+                        <span className="text-muted-foreground block">EPF / ESIC / PT / TDS</span>
+                        <strong>₹{stat.epfEmployeeInr} / ₹{stat.esicEmployeeInr} / ₹{stat.professionalTaxInr} / ₹{stat.tdsMonthlyInr}</strong>
+                      </div>
+                      <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1.5">
+                        <span className="text-emerald-600 dark:text-emerald-400 block">Est. Net Take-Home</span>
+                        <strong className="text-emerald-600 dark:text-emerald-400">₹{stat.netTakeHomeEstimateInr.toLocaleString("en-IN")}/mo</strong>
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-muted-foreground">
+                      In Words: <strong>{stat.netTakeHomeWords}</strong> (EPF = ₹0 while active org headcount &lt; 20; ESIC checked on contracted gross ≤ ₹21,000)
+                    </p>
+                  </div>
+                )
+              })()}
+            </div>
+
+            {/* Probation, Joining Location & Monthly Regularization Quota */}
+            <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/5 p-3.5 space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-indigo-400">
+                Probation, Joining Location &amp; Attendance Regularization Policy
+              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Probation Period (Days)
+                  <input
+                    type="number"
+                    min={0}
+                    max={365}
+                    value={newProbationDays}
+                    onChange={(e) => setNewProbationDays(e.target.value)}
+                    placeholder="90 (Full-Time) / 0 (Intern)"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Probation Notice (Days)
+                  <input
+                    type="number"
+                    min={0}
+                    max={90}
+                    value={newProbationNoticeDays}
+                    onChange={(e) => setNewProbationNoticeDays(e.target.value)}
+                    placeholder="15"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Joining Location (Offer Letter)
+                  <input
+                    type="text"
+                    value={newJoiningLocation}
+                    onChange={(e) => setNewJoiningLocation(e.target.value)}
+                    placeholder="Lucknow / Hybrid"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Monthly Regularizations (n)
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    value={newMonthlyRegularizations}
+                    onChange={(e) => setNewMonthlyRegularizations(e.target.value)}
+                    placeholder="2"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Examination / Interview Schedule, Requirements & Prerequisites */}
+            <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 p-3.5 space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-sky-400">
+                Examination / Interview Schedule, Requirements &amp; Prerequisites
+              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Date of Examination / Interview
+                  <input
+                    type="date"
+                    value={newExamDate}
+                    onChange={(e) => setNewExamDate(e.target.value)}
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Method of Examination / Interview
+                  <input
+                    type="text"
+                    value={newExamMethod}
+                    onChange={(e) => setNewExamMethod(e.target.value)}
+                    placeholder="e.g. Online Coding Test + Google Meet Technical Interview"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Role Requirements
+                  <textarea
+                    rows={2}
+                    value={newRequirements}
+                    onChange={(e) => setNewRequirements(e.target.value)}
+                    placeholder="e.g. Strong TypeScript/Next.js fundamentals, Git workflow..."
+                    className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Prerequisites
+                  <textarea
+                    rows={2}
+                    value={newPrerequisites}
+                    onChange={(e) => setNewPrerequisites(e.target.value)}
+                    placeholder="e.g. Personal laptop with stable internet, GitHub portfolio..."
+                    className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+              </div>
             </div>
 
             {/* Joining & Onboarding Session Schedule (Included in Offer & Acceptance Emails) */}

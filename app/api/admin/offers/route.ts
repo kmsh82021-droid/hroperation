@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getLarkTenantAccessToken } from '@/lib/lark'
 import { sendEmail } from '@/lib/email'
-import { createOfferInD1, getRoleScheduleFromD1, listOffersFromD1 } from '@/lib/offers-d1'
+import { checkNreByEmailInD1, createOfferInD1, getRoleScheduleFromD1, listOffersFromD1 } from '@/lib/offers-d1'
 import {
   computeAssetCollectionMiddleDate,
   getRoleItAssetFromD1,
@@ -99,14 +99,35 @@ export async function POST(request: NextRequest) {
     daily_target_hours?: number | null
     working_days_per_month?: number | null
     valid_days?: number | null
+    probation_period_days?: number | null
+    probation_notice_days?: number | null
+    joining_location?: string | null
+    monthly_regularizations?: number | null
+    override_nre?: boolean
   }
 
   const candidateEmail = (body.candidate_email || '').trim().toLowerCase()
-  const candidateName = (body.candidate_name || '').trim()
+  const candidateName = (body.candidate_name || '')
+    .replace(/\s*\[[^\]]*\]\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
   if (!candidateEmail || !candidateName || !body.career_role_id) {
     return NextResponse.json(
       { error: 'candidate_name, candidate_email, and career_role_id are required.' },
       { status: 400 }
+    )
+  }
+
+  // NRE (Not Eligible for Rehire) Guardrail
+  const nreHit = await checkNreByEmailInD1(candidateEmail).catch(() => null)
+  if (nreHit && !(body.override_nre === true && caller.access.accessLevel === 'founder')) {
+    return NextResponse.json(
+      {
+        error: `Candidate (${candidateEmail}) is flagged NRE (Not Eligible for Rehire): ${nreHit.reason}. Only Founder can override.`,
+        nreFlagged: true,
+        nreRecord: nreHit,
+      },
+      { status: 409 }
     )
   }
 
@@ -244,6 +265,35 @@ export async function POST(request: NextRequest) {
     onboarding_date: finalOnboardingDate,
     onboarding_time: finalOnboardingTime,
     onboarding_meet_link: finalMeetLink,
+    basic_pct: roleSchedule?.basic_pct != null ? Number(roleSchedule.basic_pct) : 50,
+    hra_pct: roleSchedule?.hra_pct != null ? Number(roleSchedule.hra_pct) : 25,
+    special_allowance_pct:
+      roleSchedule?.special_allowance_pct != null ? Number(roleSchedule.special_allowance_pct) : 25,
+    probation_period_days:
+      body.probation_period_days != null
+        ? Math.max(0, Math.round(Number(body.probation_period_days)))
+        : roleSchedule?.probation_period_days != null
+        ? Number(roleSchedule.probation_period_days)
+        : role.track === 'Full-Time'
+        ? 90
+        : 0,
+    probation_notice_days:
+      body.probation_notice_days != null
+        ? Math.max(0, Math.round(Number(body.probation_notice_days)))
+        : roleSchedule?.probation_notice_days != null
+        ? Number(roleSchedule.probation_notice_days)
+        : 15,
+    joining_location:
+      (body.joining_location || '').trim() ||
+      (roleSchedule?.joining_location || '').trim() ||
+      role.location ||
+      'Lucknow',
+    monthly_regularizations:
+      body.monthly_regularizations != null
+        ? Math.max(0, Math.round(Number(body.monthly_regularizations)))
+        : roleSchedule?.monthly_regularizations != null
+        ? Number(roleSchedule.monthly_regularizations)
+        : 2,
     sent_by_name: caller.displayName,
     valid_days: validDays,
   })

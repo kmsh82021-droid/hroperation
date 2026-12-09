@@ -50,6 +50,13 @@ export interface OfferAcceptanceRecord {
   candidate_dob?: string | null
   employee_id?: string | null
   acceptance_email_verified_at?: string | null
+  basic_pct?: number
+  hra_pct?: number
+  special_allowance_pct?: number
+  probation_period_days?: number
+  probation_notice_days?: number
+  joining_location?: string | null
+  monthly_regularizations?: number
   created_at: string
 }
 
@@ -147,6 +154,13 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
     `ALTER TABLE offer_acceptances ADD COLUMN employee_id TEXT`,
     `ALTER TABLE offer_acceptances ADD COLUMN acceptance_email_verified_at TEXT`,
     `ALTER TABLE offer_acceptances ADD COLUMN last_working_date TEXT`,
+    `ALTER TABLE offer_acceptances ADD COLUMN basic_pct REAL DEFAULT 50`,
+    `ALTER TABLE offer_acceptances ADD COLUMN hra_pct REAL DEFAULT 25`,
+    `ALTER TABLE offer_acceptances ADD COLUMN special_allowance_pct REAL DEFAULT 25`,
+    `ALTER TABLE offer_acceptances ADD COLUMN probation_period_days INTEGER DEFAULT 90`,
+    `ALTER TABLE offer_acceptances ADD COLUMN probation_notice_days INTEGER DEFAULT 15`,
+    `ALTER TABLE offer_acceptances ADD COLUMN joining_location TEXT`,
+    `ALTER TABLE offer_acceptances ADD COLUMN monthly_regularizations INTEGER DEFAULT 2`,
   ]) {
     try {
       await d1Query(colSql)
@@ -178,11 +192,39 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
       updated_at                TEXT NOT NULL
     )
   `)
-  try {
-    await d1Query(`ALTER TABLE career_role_schedules ADD COLUMN default_last_working_date TEXT`)
-  } catch {
-    // Column already exists
+  for (const colSql of [
+    `ALTER TABLE career_role_schedules ADD COLUMN default_last_working_date TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN basic_pct REAL DEFAULT 50`,
+    `ALTER TABLE career_role_schedules ADD COLUMN hra_pct REAL DEFAULT 25`,
+    `ALTER TABLE career_role_schedules ADD COLUMN special_allowance_pct REAL DEFAULT 25`,
+    `ALTER TABLE career_role_schedules ADD COLUMN exam_interview_date TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN exam_interview_method TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN requirements TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN prerequisites TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN probation_period_days INTEGER DEFAULT 90`,
+    `ALTER TABLE career_role_schedules ADD COLUMN probation_notice_days INTEGER DEFAULT 15`,
+    `ALTER TABLE career_role_schedules ADD COLUMN joining_location TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN monthly_regularizations INTEGER DEFAULT 2`,
+  ]) {
+    try {
+      await d1Query(colSql)
+    } catch {
+      // Column already exists
+    }
   }
+  await d1Query(`
+    CREATE TABLE IF NOT EXISTS nre_registry (
+      id             TEXT PRIMARY KEY,
+      email          TEXT NOT NULL,
+      employee_id    TEXT,
+      full_name      TEXT,
+      reason         TEXT NOT NULL,
+      misconduct_ref TEXT,
+      flagged_by     TEXT,
+      flagged_at     TEXT NOT NULL
+    )
+  `)
+  await d1Query(`CREATE INDEX IF NOT EXISTS idx_nre_registry_email ON nre_registry(email)`)
   tableReady = true
 }
 
@@ -193,6 +235,17 @@ export interface RoleScheduleRecord {
   onboarding_date: string
   onboarding_time: string
   onboarding_meet_link: string
+  basic_pct?: number
+  hra_pct?: number
+  special_allowance_pct?: number
+  exam_interview_date?: string
+  exam_interview_method?: string
+  requirements?: string
+  prerequisites?: string
+  probation_period_days?: number
+  probation_notice_days?: number
+  joining_location?: string
+  monthly_regularizations?: number
   updated_at: string
 }
 
@@ -203,12 +256,28 @@ export async function upsertRoleScheduleInD1(params: {
   onboardingDate?: string | null
   onboardingTime?: string | null
   onboardingMeetLink?: string | null
+  basicPct?: number | null
+  hraPct?: number | null
+  specialAllowancePct?: number | null
+  examInterviewDate?: string | null
+  examInterviewMethod?: string | null
+  requirements?: string | null
+  prerequisites?: string | null
+  probationPeriodDays?: number | null
+  probationNoticeDays?: number | null
+  joiningLocation?: string | null
+  monthlyRegularizations?: number | null
 }): Promise<void> {
   await ensureOfferAcceptancesTable()
+  const basicPct = Math.max(50, Math.min(100, Number(params.basicPct ?? 50)))
+  const hraPct = Math.max(0, Math.min(100 - basicPct, Number(params.hraPct ?? 25)))
+  const specialAllowancePct = Math.max(0, 100 - basicPct - hraPct)
   await d1Query(
     `INSERT OR REPLACE INTO career_role_schedules
-      (role_id, default_joining_date, default_last_working_date, onboarding_date, onboarding_time, onboarding_meet_link, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      (role_id, default_joining_date, default_last_working_date, onboarding_date, onboarding_time, onboarding_meet_link,
+       basic_pct, hra_pct, special_allowance_pct, exam_interview_date, exam_interview_method, requirements, prerequisites,
+       probation_period_days, probation_notice_days, joining_location, monthly_regularizations, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       params.roleId,
       (params.defaultJoiningDate || '').trim(),
@@ -216,9 +285,72 @@ export async function upsertRoleScheduleInD1(params: {
       (params.onboardingDate || '').trim(),
       (params.onboardingTime || '').trim(),
       (params.onboardingMeetLink || '').trim(),
+      basicPct,
+      hraPct,
+      specialAllowancePct,
+      (params.examInterviewDate || '').trim(),
+      (params.examInterviewMethod || '').trim(),
+      (params.requirements || '').trim(),
+      (params.prerequisites || '').trim(),
+      Math.max(0, Number(params.probationPeriodDays ?? 90)),
+      Math.max(0, Number(params.probationNoticeDays ?? 15)),
+      (params.joiningLocation || '').trim(),
+      Math.max(0, Number(params.monthlyRegularizations ?? 2)),
       new Date().toISOString(),
     ]
   )
+}
+
+export interface NreRegistryRecord {
+  id: string
+  email: string
+  employee_id: string | null
+  full_name: string | null
+  reason: string
+  misconduct_ref: string | null
+  flagged_by: string | null
+  flagged_at: string
+}
+
+export async function flagNreInD1(params: {
+  email: string
+  employeeId?: string | null
+  fullName?: string | null
+  reason: string
+  misconductRef?: string | null
+  flaggedBy?: string | null
+}): Promise<NreRegistryRecord> {
+  await ensureOfferAcceptancesTable()
+  const rec: NreRegistryRecord = {
+    id: randomUUID(),
+    email: params.email.trim().toLowerCase(),
+    employee_id: params.employeeId ?? null,
+    full_name: params.fullName ?? null,
+    reason: params.reason.trim(),
+    misconduct_ref: params.misconductRef ?? null,
+    flagged_by: params.flaggedBy ?? null,
+    flagged_at: new Date().toISOString(),
+  }
+  await d1Query(
+    `INSERT INTO nre_registry (id, email, employee_id, full_name, reason, misconduct_ref, flagged_by, flagged_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [rec.id, rec.email, rec.employee_id, rec.full_name, rec.reason, rec.misconduct_ref, rec.flagged_by, rec.flagged_at]
+  )
+  return rec
+}
+
+export async function checkNreByEmailInD1(email: string): Promise<NreRegistryRecord | null> {
+  await ensureOfferAcceptancesTable()
+  const rows = await d1Query<NreRegistryRecord>(
+    `SELECT * FROM nre_registry WHERE LOWER(email) = ? ORDER BY flagged_at DESC LIMIT 1`,
+    [email.trim().toLowerCase()]
+  )
+  return rows[0] ?? null
+}
+
+export async function listNreRegistryFromD1(): Promise<NreRegistryRecord[]> {
+  await ensureOfferAcceptancesTable()
+  return d1Query<NreRegistryRecord>(`SELECT * FROM nre_registry ORDER BY flagged_at DESC`)
 }
 
 export async function getRoleScheduleFromD1(roleId: string): Promise<RoleScheduleRecord | null> {
@@ -269,8 +401,10 @@ export async function createOfferInD1(
       career_role_id, role_title, track, department, location, duration,
       compensation_label, monthly_salary, daily_target_hours, working_days_per_month,
       work_timings, notice_period_days, casual_leaves, holiday_leaves, medical_leaves,
-      leave_clauses, terms_conditions, joined_date, last_working_date, onboarding_date, onboarding_time, onboarding_meet_link, candidate_dob, status, sent_by_name, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?)`,
+      leave_clauses, terms_conditions, joined_date, last_working_date, onboarding_date, onboarding_time, onboarding_meet_link, candidate_dob,
+      basic_pct, hra_pct, special_allowance_pct, probation_period_days, probation_notice_days, joining_location, monthly_regularizations,
+      status, sent_by_name, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?)`,
     [
       id,
       token,
@@ -303,6 +437,13 @@ export async function createOfferInD1(
       input.onboarding_time ?? null,
       input.onboarding_meet_link ?? null,
       input.candidate_dob ?? null,
+      Math.max(50, Math.min(100, Number(input.basic_pct ?? 50))),
+      Math.max(0, Number(input.hra_pct ?? 25)),
+      Math.max(0, Number(input.special_allowance_pct ?? 25)),
+      Math.max(0, Number(input.probation_period_days ?? (input.track === 'Internship' ? 0 : 90))),
+      Math.max(0, Number(input.probation_notice_days ?? 15)),
+      input.joining_location ?? input.location ?? null,
+      Math.max(0, Number(input.monthly_regularizations ?? 2)),
       input.sent_by_name,
       createdAt,
     ]

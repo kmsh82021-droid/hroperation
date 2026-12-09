@@ -245,8 +245,17 @@ export async function generateOfferLetterPdf(
   const track = sanitizePdfText(offer.track || 'Internship')
   const rawDept = sanitizePdfText(offer.department || '')
   const department = rawDept && rawDept.toLowerCase() !== 'general' ? rawDept : ''
-  const location = sanitizePdfText(offer.location || 'Lucknow / Hybrid')
+  const location = sanitizePdfText(offer.joining_location || offer.location || 'Lucknow / Hybrid')
   const duration = sanitizePdfText(offer.duration)
+  const probationDays = Math.max(
+    0,
+    Number(offer.probation_period_days ?? (track.toLowerCase().includes('intern') ? 0 : 90))
+  )
+  const probationNoticeDays = Math.max(0, Number(offer.probation_notice_days ?? 15))
+  const monthlyRegularizations = Math.max(0, Number(offer.monthly_regularizations ?? 2))
+  const basicPct = Math.max(50, Math.min(100, Number(offer.basic_pct ?? 50)))
+  const hraPct = Math.max(0, Math.min(100 - basicPct, Number(offer.hra_pct ?? 25)))
+  const specialPct = Math.max(0, 100 - basicPct - hraPct)
   const workTimings = sanitizePdfText(offer.work_timings || 'Mon-Sat, 10:00 AM - 6:30 PM IST')
   const leaveClauses = sanitizePdfText(offer.leave_clauses)
   const jobTerms = sanitizePdfText(offer.terms_conditions)
@@ -1258,10 +1267,21 @@ export async function generateOfferLetterPdf(
     doc.text('Annual (INR)', tblX + col1W + col2W, y + 7.5, { width: col3W - 8, align: 'right' })
     y += 24
 
-    const basicMonthly = Math.round(monthlySalary * 0.5)
-    const allowanceMonthly = Math.max(0, monthlySalary - basicMonthly)
+    const basicMonthly = Math.round((monthlySalary * basicPct) / 100)
+    const hraMonthly = Math.round((monthlySalary * hraPct) / 100)
+    const specialMonthly = Math.max(0, monthlySalary - basicMonthly - hraMonthly)
     const basicAnnual = basicMonthly * 12
-    const allowanceAnnual = Math.max(0, annualSalary - basicAnnual)
+    const hraAnnual = hraMonthly * 12
+    const specialAnnual = specialMonthly * 12
+    // EPF = Rs. 0 while active headcount < 20; ESIC checked on contracted gross <= Rs. 21,000; UP PT = Rs. 0; TDS New Regime = Rs. 0 up to Rs. 12.75L/yr
+    const epfEmployeeInr = 0
+    const esicEmployeeInr = !isInternship && monthlySalary > 0 && monthlySalary <= 21000 ? Math.ceil(monthlySalary * 0.0075) : 0
+    const professionalTaxInr = 0
+    const annualTaxable = Math.max(0, annualSalary - 75000)
+    const tdsMonthlyInr = annualTaxable <= 1200000 ? 0 : Math.round(((annualTaxable - 1200000) * 0.15 * 1.04) / 12)
+    const statPreview = { epfEmployeeInr, esicEmployeeInr, professionalTaxInr, tdsMonthlyInr }
+    const netMonthly = Math.max(0, monthlySalary - epfEmployeeInr - esicEmployeeInr - professionalTaxInr - tdsMonthlyInr)
+    const netAnnual = netMonthly * 12
 
     const compRows: Array<{ label: string; monthly: string; annual: string; bold?: boolean; bg?: string }> = isUnpaid
       ? [
@@ -1320,44 +1340,46 @@ export async function generateOfferLetterPdf(
           ]
         : [
             {
-              label: '1a. Basic Wage + DA (50% Statutory Base — Code on Wages §2(y))',
+              label: `1a. Basic Wage + DA (${basicPct}% Statutory Base — Code on Wages §2(y))`,
               monthly: formatInr(basicMonthly),
               annual: formatInr(basicAnnual),
             },
             {
-              label: '1b. Special & Operational Allowances (50% of Fixed Pay)',
-              monthly: formatInr(allowanceMonthly),
-              annual: formatInr(allowanceAnnual),
+              label: `1b. House Rent Allowance — HRA (${hraPct}% of Gross)`,
+              monthly: formatInr(hraMonthly),
+              annual: formatInr(hraAnnual),
             },
             {
-              label: '2. Standard Working Days per Month',
-              monthly: `${workingDays} Days`,
-              annual: `${workingDays * 12} Days`,
+              label: `1c. Special & Operational Allowance (${specialPct}% of Gross)`,
+              monthly: formatInr(specialMonthly),
+              annual: formatInr(specialAnnual),
             },
             {
-              label: '3. Daily Target Working Hours (100% Full-Day Pay)',
-              monthly: `${dailyHours} Hrs / Day`,
-              annual: `${dailyHours} Hrs / Day`,
-            },
-            {
-              label: '4. Daily Full-Pay Grade (Monthly / Working Days)',
-              monthly: `Rs. ${dailyPay.toLocaleString('en-IN')} / day`,
-              annual: 'Pro-Rata Basis',
-            },
-            {
-              label: '5. Pro-Rata Hourly Rate (Daily Grade / Target Hours)',
-              monthly: `Rs. ${hourlyPay.toLocaleString('en-IN')} / hr`,
-              annual: 'Pro-Rata Basis',
-            },
-            {
-              label: '6. Manager-Approved Paid Leaves (Counted as Full Day Pay)',
-              monthly: 'Included',
-              annual: `${totalLeaves} Days`,
-            },
-            {
-              label: 'Total Cost to Company (Fixed CTC)',
+              label: '2. Monthly Gross Earnings (Part A)',
               monthly: formatInr(monthlySalary),
               annual: formatInr(annualSalary),
+              bold: true,
+              bg: '#F8FAFC',
+            },
+            {
+              label: '3a. Employee EPF (12% capped at Rs. 25k; Rs. 0 while org < 20 staff)',
+              monthly: formatInr(statPreview.epfEmployeeInr),
+              annual: formatInr(statPreview.epfEmployeeInr * 12),
+            },
+            {
+              label: '3b. Employee ESIC (0.75% if Contracted Gross <= Rs. 21,000)',
+              monthly: formatInr(statPreview.esicEmployeeInr),
+              annual: formatInr(statPreview.esicEmployeeInr * 12),
+            },
+            {
+              label: '3c. Professional Tax (UP: Rs. 0) & Est. TDS u/s 392 (New Regime)',
+              monthly: formatInr(statPreview.professionalTaxInr + statPreview.tdsMonthlyInr),
+              annual: formatInr((statPreview.professionalTaxInr + statPreview.tdsMonthlyInr) * 12),
+            },
+            {
+              label: `4. Estimated Monthly Net Take-Home Pay (Part D — ${workingDays}d x ${dailyHours}h)`,
+              monthly: formatInr(netMonthly),
+              annual: formatInr(netAnnual),
               bold: true,
               bg: '#E2E8F0',
             },
@@ -1386,10 +1408,10 @@ export async function generateOfferLetterPdf(
       y += 6
       doc
         .font('Helvetica-Bold')
-        .fontSize(8.6)
+        .fontSize(8.4)
         .fillColor(ORANGE)
         .text(
-          `In Words: Monthly Rupees ${numberToIndianWords(monthlySalary)} | Annualized Rupees ${numberToIndianWords(annualSalary)}.`,
+          `In Words: Gross Monthly Rupees ${numberToIndianWords(monthlySalary)} | Est. Net Take-Home Rupees ${numberToIndianWords(netMonthly)} / month.`,
           M_L,
           y,
           { width: CONTENT_W }
@@ -1447,10 +1469,10 @@ export async function generateOfferLetterPdf(
       `1. Verified Attendance: Daily clock-in and clock-out are logged on the Zivic Nexus Staff Portal (${PORTAL_URL}) using Face ID and verified GPS location.`,
       `2. Daily Pay Grade & Pro-Rata Policy: Completing ${dailyHours} verified work hours on a working day earns 100% of that day's pay grade. Partial hours without approved leave are paid strictly pro-rata to verified hours worked.`,
       '3. Approved Leave Pay: Only leaves formally approved by your Direct Reporting Manager (highlighted in Green on the Leave Calendar) qualify for paid leave credit within your allowed quota.',
-      '4. Confidentiality of Compensation: Your remuneration package is strictly personal and confidential and must not be disclosed to colleagues or third parties.',
+      '4. Monthly Payday Buffer & Statutory Disbursement (Code on Wages, 2019 §17(1)(iii)): Monthly salary/stipend is disbursed between the 5th and 7th of the following calendar month via bank transfer. Payout is automatically placed on temporary HR hold if an employee has 3 or more consecutive unapproved absences at month-end until attendance/asset status is verified.',
       isInternship
-        ? '5. Structured Training & Statutory Compliance: Stipend (if applicable) is a learning/training allowance subject to applicable TDS; interns receive structured mentorship and an Internship Completion Certificate upon clean completion.'
-        : `5. Probation & Statutory Wage Structure: Full-time appointments carry an initial 90-day probation period (15-day notice during probation; ${Math.max(30, noticeDays)}-day notice post-confirmation). Basic Wage + DA is maintained at >= 50% of fixed remuneration in compliance with the Code on Wages, 2019 §2(y), subject to applicable taxes/statutory deductions.`,
+        ? `5. Joining Location (${location}) & Structured Training: Stipend (if applicable) is a learning/training allowance subject to applicable TDS u/s 392; interns receive structured mentorship and an Internship Completion Certificate + Performance Dossier upon clean completion.`
+        : `5. Joining Location (${location}), Probation & Statutory Taxes: Full-time appointments carry a ${probationDays}-day probation period (${probationNoticeDays}-day notice during probation; ${noticeDays}-day notice post-confirmation). Basic Wage + DA is >= 50% (Code on Wages §2(y)). EPF applies automatically once company headcount reaches 20+ (ceiling Rs. 25,000/mo); ESIC applies if Contracted Gross <= Rs. 21,000/mo; Tax Regime (New default / Old optional) is declared on /payroll under Income-tax Act, 2025 §392.`,
     ]
     for (const note of notes) {
       doc.font('Helvetica').fontSize(8.5).fillColor(SLATE_TEXT).text(note, M_L, y, {
@@ -1556,16 +1578,16 @@ export async function generateOfferLetterPdf(
         paragraphs: [
           isInternship
             ? 'Structured Educational & Skill-Development Objective: This internship engagement is primarily designed to provide structured hands-on industry training, live project exposure, and supervised mentorship under your assigned Reporting Manager, culminating in a formal Internship Completion Certificate upon satisfactory completion.'
-            : 'Initial Probation Period: Full-time employees serve an initial ninety (90) day probation period from the Date of Joining, during which performance, conduct, and attendance are evaluated prior to confirmation.',
+            : `Initial Probation Period (${probationDays} Days): Full-time employees serve an initial ${probationDays}-day probation period from the Date of Joining at ${location}, during which performance, conduct, and attendance are evaluated prior to confirmation. During probation, Zivic Nexus reserves the right to terminate employment with ${probationNoticeDays} days' written notice or pay in lieu thereof if performance, conduct, or role fit is found unsatisfactory.`,
           'You agree to perform all assigned duties, responsibilities, and deliverables efficiently, diligently, and to the best of your ability, in full compliance with Zivic Nexus policies and directives from your Reporting Manager and the Proprietor. During your working hours and active tenure with Zivic Nexus, you shall not take up any competing employment, freelance contract, or business activity that conflicts with the interests of Zivic Nexus, its clients, or its marketplace vendors without prior written approval from the Proprietor.',
         ],
       },
       {
         num: '3.',
-        title: 'NON-DISCLOSURE & STRICT CONFIDENTIALITY',
+        title: 'NON-DISCLOSURE & STRICT CONFIDENTIALITY (NDA)',
         paragraphs: [
-          'You shall maintain absolute confidentiality regarding all proprietary and non-public information accessed during your engagement, including source code, AI models, prompt engineering architectures, deep AI business calculator logic, client and vendor databases, GeM/tender leads, pricing, internal communications, financial records, and IT login credentials.',
-          'You shall not copy, share, export, or disclose any confidential information to any unauthorized person or third party during your engagement or at any time thereafter. This confidentiality obligation survives the termination or completion of your tenure indefinitely. You are solely accountable for any data breach resulting from careless sharing of your credentials.',
+          'You shall maintain absolute confidentiality regarding all proprietary and non-public information accessed during your engagement, including: (a) source code, AI models, prompt architectures, client/vendor databases, GeM/tender leads, pricing, and financial records; (b) the internal architecture, workflows, screenshots, URLs, and operational mechanics of the Zivic Nexus Staff Portal (/company); (c) your assigned physical place of work / office location details where restricted for security; (d) personal phone numbers, contact details, and private records of colleagues, managers, clients, and workers (strictly protected under the Digital Personal Data Protection Act, 2023); and (e) internal organizational discussions, HR matters, and internal disputes or grievances.',
+          'You shall not copy, screenshot, share, export, post on social media, or disclose any confidential information to any unauthorized person or third party during your engagement or at any time thereafter. This confidentiality obligation survives the termination or completion of your tenure indefinitely. Any breach constitutes grave misconduct, grounds for immediate termination, Not Eligible for Rehire (NRE) classification, and civil/criminal remedies under the IT Act, 2000 and Indian Contract Act, 1872.',
         ],
       },
       {
@@ -1589,19 +1611,21 @@ export async function generateOfferLetterPdf(
         title: 'WORK HOURS, VERIFIED ATTENDANCE, DAILY TASK GATES & EFFICIENCY',
         paragraphs: [
           `Your standard schedule is ${workTimings} (${dailyHours} target hours/day). Consistent verified attendance (both Clock-In and Clock-Out via Face ID and Manager-approved work-location GPS) is mandatory. Monthly performance efficiency is calculated strictly on completed attendance days (where both Clock-In and Clock-Out are recorded; absent days, leave days, or incomplete clock-outs are excluded).`,
-          'Daily Task & Clock-Out/Clock-In Governance: All operational staff (IC, L1, and L2 levels) must log daily work subtasks for end-of-day True/False verification by their Reporting Manager, and must submit next-working-day daily task plans and obtain Manager approval prior to clocking out (any rejected task must be redefined and resubmitted for approval before Clock-Out unlocks). Reporting Managers must approve or reject their team’s planned daily tasks and verify completions before their own next Clock-In. L3+ and executive/HR leadership tiers are evaluated solely on duration-weighted Assigned Tasks.',
-          'If you remain absent without approved leave for consecutive working days, Zivic Nexus shall issue written Absconding / Return-to-Work notices to your registered email. Failure to report back or submit a satisfactory written explanation within the stipulated notice window shall constitute voluntary abandonment of engagement and trigger formal offboarding in accordance with principles of natural justice.',
+          'Daily Task & Clock-Out/Clock-In Governance: All operational staff (IC, L1, and L2 levels) must log daily work subtasks for end-of-day True/False verification by their Reporting Manager, and must submit at least five (5) next-working-day daily tasks and obtain Manager approval prior to clocking out (any rejected task must be redefined and resubmitted for approval before Clock-Out unlocks). Reporting Managers must approve or reject their team’s planned daily tasks and verify completions before their own next Clock-In. L3+ and executive/HR leadership tiers are evaluated solely on duration-weighted Assigned Tasks.',
+          `Attendance Regularization (${monthlyRegularizations}/Month) & PIP Governance: You are permitted up to ${monthlyRegularizations} attendance regularization request(s) per calendar month for genuine missed full/half-day punches, subject to Direct Manager approval. Misusing regularizations as unapproved leave is strictly prohibited, shall be recorded as formal misconduct, may be reported to National Employment Verification Registries, and constitutes grounds for termination. Sustaining below 60% monthly efficiency for three (3) consecutive months qualifies an employee for a formal Performance Improvement Plan (PIP).`,
+          'If you remain absent without approved leave for consecutive working days, Zivic Nexus shall issue written Absconding / Return-to-Work notices to your registered email. Failure to report back or submit a satisfactory written explanation within the stipulated notice window shall constitute voluntary abandonment of engagement and trigger formal offboarding and legal asset recovery (including BNS §316(4) criminal breach of trust proceedings if company assets are retained).',
         ],
       },
       {
         num: '7.',
-        title: `MANDATORY NOTICE PERIOD (${isInternship ? '15 DAYS' : `${Math.max(30, noticeDays)} DAYS CONFIRMED / 15 DAYS PROBATION`}), TERMINATION & 2-DAY F&F`,
+        title: `MANDATORY NOTICE PERIOD (${isInternship ? `${noticeDays} DAYS` : `${noticeDays} DAYS CONFIRMED / ${probationNoticeDays} DAYS PROBATION`}), KT, F&F, NRE & BACKGROUND WATCH`,
         paragraphs: [
           isInternship
-            ? 'Separation & Notice (Internship): Either party may conclude this internship prior to its end date by providing fifteen (15) days written notice via the Zivic Nexus Staff Portal Resignation module or official email (or pay in lieu thereof where applicable, unless mutually waived in writing by both parties).'
-            : `Separation & Statutory Notice (UP Shops & Commercial Establishments Act, 1962 §19–20): Either party may terminate employment without cause by providing ${Math.max(30, noticeDays)} Days written notice post-confirmation (15 Days during the initial 90-day probation period) via the Zivic Nexus Staff Portal Resignation module or official email. If Zivic Nexus elects to relieve you earlier than your notice period, wages in lieu of the unserved notice period shall be paid unless early release without notice pay is mutually agreed in writing. Conversely, any deduction from unpaid wages for employee unserved notice shortfall shall strictly not exceed fifteen (15) days' wages (§20).`,
-          'Termination for Grave Misconduct (Natural Justice): Services may be terminated without notice or pay in lieu thereof for proven grave misconduct (including theft, fraud, unauthorized source-code/data disclosure, falsified credentials/attendance, POSH violation, or willful insubordination) strictly after issuing a written Show-Cause Notice, affording an opportunity to reply, and recording inquiry findings.',
-          'Mandatory Knowledge Transfer (KT), IT Asset Return & 2-Working-Day F&F Settlement: Manager-approved Knowledge Transfer (KT) and return of all assigned IT hardware assets to the Information Technology Department prior to your Last Working Day are mandatory; the full replacement/repair cost of any unreturned or damaged IT asset shall be recovered from Full & Final (F&F) dues. Earned wages due shall be settled within two (2) working days of separation (Code on Wages, 2019 §17(2)), along with statutory encashment of unavailed Earned Leave (UP Shops Act §10(7)).',
+            ? `Separation & Notice (Internship): Either party may conclude this internship prior to its end date by providing ${noticeDays} days written notice via the Zivic Nexus Staff Portal Resignation module or official email (or pay in lieu thereof where applicable, unless mutually waived in writing by both parties).`
+            : `Separation & Statutory Notice (UP Shops & Commercial Establishments Act, 1962 §19–20): Either party may terminate employment without cause by providing ${noticeDays} Days written notice post-confirmation (${probationNoticeDays} Days during the ${probationDays}-day probation period) via the Zivic Nexus Staff Portal Resignation module or official email. If Zivic Nexus elects to relieve you earlier than your notice period, wages in lieu of the unserved notice period shall be paid unless early release without notice pay is mutually agreed in writing. Conversely, any deduction from unpaid wages for employee unserved notice shortfall shall strictly not exceed fifteen (15) days' wages (§20).`,
+          'Mandatory 2nd-Last-Week Knowledge Transfer (KT) & Non-Cooperation Consequences: Completing full, Manager-approved Knowledge Transfer (KT) in the second-last week prior to your Last Working Day is mandatory. Refusal or failure to complete KT entitles Zivic Nexus to: (i) withhold the No Dues Certificate (NDC); (ii) freeze Full & Final (F&F) settlement payouts pending clearance; (iii) withhold clean Relieving & Experience Letters; (iv) convert the separation to Termination for Insubordination / Misconduct; and (v) recover notice pay/damages, issue a formal legal notice, or initiate a civil suit under the Indian Contract Act, 1872 (§73) for direct business loss.',
+          'IT Asset Return, 2-Working-Day F&F & NRE Classification: Return of all assigned IT hardware assets to the Information Technology Department prior to your Last Working Day is mandatory; the full replacement/repair cost of any unreturned or damaged IT asset shall be recovered from F&F dues. Earned wages due shall be settled within two (2) working days of clean separation (Code on Wages, 2019 §17(2)), along with statutory encashment of unavailed Earned Leave (UP Shops Act §10(7)) and Letter of Completion. Violation of any terms and conditions, NDA breach, absconding, or misconduct may permanently classify you as Not Eligible for Rehire (NRE).',
+          'Background Verification & Official Employment Watch: You acknowledge that Zivic Nexus logs verified employment exit dates and reasons on official statutory and industry compliance ecosystems, including: (a) the EPFO Unified Portal (UAN) Date & Reason of Exit (where applicable); and (b) National Employment Verification Registries (such as the NASSCOM National Skills Registry — NSR) to maintain verified employment records and flag serious corporate fraud, absconding, or severe breaches of contract.',
         ],
       },
       {

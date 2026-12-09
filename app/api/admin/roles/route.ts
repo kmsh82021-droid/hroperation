@@ -85,6 +85,24 @@ export async function GET() {
       onboarding_date: sched?.onboarding_date || '',
       onboarding_time: sched?.onboarding_time || '',
       onboarding_meet_link: sched?.onboarding_meet_link || '',
+      basic_pct: sched?.basic_pct != null ? Number(sched.basic_pct) : 50,
+      hra_pct: sched?.hra_pct != null ? Number(sched.hra_pct) : 25,
+      special_allowance_pct: sched?.special_allowance_pct != null ? Number(sched.special_allowance_pct) : 25,
+      exam_interview_date: sched?.exam_interview_date || '',
+      exam_interview_method: sched?.exam_interview_method || '',
+      requirements: sched?.requirements || '',
+      prerequisites: sched?.prerequisites || '',
+      probation_period_days:
+        sched?.probation_period_days != null
+          ? Number(sched.probation_period_days)
+          : r.track === 'Full-Time'
+          ? 90
+          : 0,
+      probation_notice_days:
+        sched?.probation_notice_days != null ? Number(sched.probation_notice_days) : 15,
+      joining_location: sched?.joining_location || r.location || 'Lucknow',
+      monthly_regularizations:
+        sched?.monthly_regularizations != null ? Number(sched.monthly_regularizations) : 2,
       it_asset_title: itAsset?.asset_title || '',
       it_asset_description: itAsset?.asset_description || '',
       it_asset_cost_inr: itAsset?.asset_cost_inr ?? 0,
@@ -179,6 +197,17 @@ export async function POST(request: NextRequest) {
       onboardingDate: body.onboarding_date,
       onboardingTime: body.onboarding_time,
       onboardingMeetLink: safeMeet,
+      basicPct: toNumOrNull(body.basic_pct) ?? 50,
+      hraPct: toNumOrNull(body.hra_pct) ?? 25,
+      specialAllowancePct: toNumOrNull(body.special_allowance_pct) ?? 25,
+      examInterviewDate: body.exam_interview_date,
+      examInterviewMethod: body.exam_interview_method,
+      requirements: body.requirements,
+      prerequisites: body.prerequisites,
+      probationPeriodDays: toNumOrNull(body.probation_period_days) ?? (track === 'Full-Time' ? 90 : 0),
+      probationNoticeDays: toNumOrNull(body.probation_notice_days) ?? 15,
+      joiningLocation: body.joining_location || body.location || 'Lucknow / Hybrid',
+      monthlyRegularizations: toNumOrNull(body.monthly_regularizations) ?? 2,
     }).catch(() => {})
     await upsertRoleItAssetInD1({
       roleId: data.id,
@@ -262,7 +291,18 @@ export async function PATCH(request: NextRequest) {
     body.default_last_working_date !== undefined ||
     body.onboarding_date !== undefined ||
     body.onboarding_time !== undefined ||
-    body.onboarding_meet_link !== undefined
+    body.onboarding_meet_link !== undefined ||
+    body.basic_pct !== undefined ||
+    body.hra_pct !== undefined ||
+    body.special_allowance_pct !== undefined ||
+    body.exam_interview_date !== undefined ||
+    body.exam_interview_method !== undefined ||
+    body.requirements !== undefined ||
+    body.prerequisites !== undefined ||
+    body.probation_period_days !== undefined ||
+    body.probation_notice_days !== undefined ||
+    body.joining_location !== undefined ||
+    body.monthly_regularizations !== undefined
   ) {
     const rawMeet = body.onboarding_meet_link !== undefined ? String(body.onboarding_meet_link || '').trim() : undefined
     if (rawMeet) {
@@ -291,6 +331,40 @@ export async function PATCH(request: NextRequest) {
         body.onboarding_time !== undefined ? body.onboarding_time : existingSched?.onboarding_time,
       onboardingMeetLink:
         rawMeet !== undefined ? (rawMeet ? sanitizeHttpUrl(rawMeet) : '') : existingSched?.onboarding_meet_link,
+      basicPct:
+        body.basic_pct !== undefined ? toNumOrNull(body.basic_pct) ?? 50 : existingSched?.basic_pct ?? 50,
+      hraPct:
+        body.hra_pct !== undefined ? toNumOrNull(body.hra_pct) ?? 25 : existingSched?.hra_pct ?? 25,
+      specialAllowancePct:
+        body.special_allowance_pct !== undefined
+          ? toNumOrNull(body.special_allowance_pct) ?? 25
+          : existingSched?.special_allowance_pct ?? 25,
+      examInterviewDate:
+        body.exam_interview_date !== undefined
+          ? body.exam_interview_date
+          : existingSched?.exam_interview_date,
+      examInterviewMethod:
+        body.exam_interview_method !== undefined
+          ? body.exam_interview_method
+          : existingSched?.exam_interview_method,
+      requirements:
+        body.requirements !== undefined ? body.requirements : existingSched?.requirements,
+      prerequisites:
+        body.prerequisites !== undefined ? body.prerequisites : existingSched?.prerequisites,
+      probationPeriodDays:
+        body.probation_period_days !== undefined
+          ? toNumOrNull(body.probation_period_days) ?? 90
+          : existingSched?.probation_period_days ?? 90,
+      probationNoticeDays:
+        body.probation_notice_days !== undefined
+          ? toNumOrNull(body.probation_notice_days) ?? 15
+          : existingSched?.probation_notice_days ?? 15,
+      joiningLocation:
+        body.joining_location !== undefined ? body.joining_location : existingSched?.joining_location,
+      monthlyRegularizations:
+        body.monthly_regularizations !== undefined
+          ? toNumOrNull(body.monthly_regularizations) ?? 2
+          : existingSched?.monthly_regularizations ?? 2,
     }).catch(() => {})
   }
 
