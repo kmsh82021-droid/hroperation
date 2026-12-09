@@ -6,6 +6,7 @@ import { getSupabase2Admin } from "@/lib/supabase/admin2"
 import { getServerAccessContext } from "@/lib/rbac-server"
 import { canManageOfficialAccounts } from "@/lib/rbac"
 import { listPendingOfficialAccounts } from "@/lib/offers-d1"
+import { getMongoDb } from "@/lib/mongodb"
 import { getLarkTenantAccessToken, isLarkConfigured } from "@/lib/lark"
 import {
   type NotificationItem,
@@ -610,6 +611,71 @@ export async function getNotifications(): Promise<{ notifications: NotificationI
     } catch {
       // Non-blocking: Cloudflare D1 unavailable must never break notifications
     }
+  }
+
+  // Daily task plans awaiting Direct Reporting Manager / L1 approval (in-app notifications ONLY, never email)
+  try {
+    const { data: myDirectReportRows } = await supabaseAdmin
+      .from("user_approvers")
+      .select("user_id")
+      .eq("approver_id", user.id)
+
+    const reporteeIds = (myDirectReportRows ?? []).map((r: { user_id: string }) => r.user_id).filter(Boolean)
+    if (reporteeIds.length > 0) {
+      const db = await getMongoDb()
+      const pendingDaily = await db
+        .collection<{
+          id: string
+          user_id: string
+          user_name?: string
+          title: string
+          target_date?: string
+          plan_approval_status?: string
+          created_at: string
+        }>("hr_sub_tasks")
+        .find(
+          {
+            user_id: { $in: reporteeIds },
+            plan_approval_status: "pending",
+          },
+          { projection: { _id: 0, id: 1, user_id: 1, user_name: 1, title: 1, target_date: 1, created_at: 1 } }
+        )
+        .sort({ created_at: -1 })
+        .limit(25)
+        .toArray()
+
+      // Group by employee + target_date so the manager gets 1 clean notification per reportee
+      const grouped = new Map<string, { userName: string; targetDate: string; count: number; latestAt: string }>()
+      for (const item of pendingDaily) {
+        const tDate = item.target_date || item.created_at.slice(0, 10)
+        const key = `${item.user_id}::${tDate}`
+        const prev = grouped.get(key)
+        if (!prev) {
+          grouped.set(key, {
+            userName: item.user_name || "Team Member",
+            targetDate: tDate,
+            count: 1,
+            latestAt: item.created_at,
+          })
+        } else {
+          prev.count += 1
+          if (item.created_at > prev.latestAt) prev.latestAt = item.created_at
+        }
+      }
+
+      for (const [key, g] of grouped.entries()) {
+        notifications.push({
+          id: `daily-plan-${key}`,
+          kind: "task_pending_approval",
+          label: `${g.userName} submitted ${g.count} daily task${g.count > 1 ? "s" : ""} for approval`,
+          sub: `Planned for ${g.targetDate} · Review in Tasks`,
+          timestamp: g.latestAt,
+          link: "/tasks",
+        })
+      }
+    }
+  } catch {
+    // Non-blocking: MongoDB unavailable must never break notifications
   }
 
   notifications.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
