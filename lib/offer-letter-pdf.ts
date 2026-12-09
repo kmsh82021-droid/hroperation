@@ -1586,9 +1586,10 @@ export async function generateOfferLetterPdf(
       },
       {
         num: '6.',
-        title: 'WORK HOURS, ATTENDANCE & ABSENTEEISM',
+        title: 'WORK HOURS, VERIFIED ATTENDANCE, DAILY TASK GATES & EFFICIENCY',
         paragraphs: [
-          `Your standard schedule is ${workTimings} (${dailyHours} target hours/day). Consistent verified attendance (Clock-In and Clock-Out) and daily task updates in the Zivic Nexus Staff Portal are mandatory.`,
+          `Your standard schedule is ${workTimings} (${dailyHours} target hours/day). Consistent verified attendance (both Clock-In and Clock-Out via Face ID and Manager-approved work-location GPS) is mandatory. Monthly performance efficiency is calculated strictly on completed attendance days (where both Clock-In and Clock-Out are recorded; absent days, leave days, or incomplete clock-outs are excluded).`,
+          'Daily Task & Clock-Out/Clock-In Governance: All operational staff (IC, L1, and L2 levels) must log daily work subtasks for end-of-day True/False verification by their Reporting Manager, and must submit next-working-day daily task plans and obtain Manager approval prior to clocking out (any rejected task must be redefined and resubmitted for approval before Clock-Out unlocks). Reporting Managers must approve or reject their team’s planned daily tasks and verify completions before their own next Clock-In. L3+ and executive/HR leadership tiers are evaluated solely on duration-weighted Assigned Tasks.',
           'If you remain absent without approved leave for consecutive working days, Zivic Nexus shall issue written Absconding / Return-to-Work notices to your registered email. Failure to report back or submit a satisfactory written explanation within the stipulated notice window shall constitute voluntary abandonment of engagement and trigger formal offboarding in accordance with principles of natural justice.',
         ],
       },
