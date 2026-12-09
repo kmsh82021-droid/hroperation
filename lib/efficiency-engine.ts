@@ -226,6 +226,11 @@ export function computeUserEfficiency(params: {
 export const MIN_TOMORROW_APPROVED_TASKS =
   typeof process !== 'undefined' && Number(process.env?.HR_MIN_TOMORROW_APPROVED_TASKS) > 0
     ? Math.round(Number(process.env.HR_MIN_TOMORROW_APPROVED_TASKS))
+    : 1
+
+export const MAX_TOMORROW_DAILY_TASKS =
+  typeof process !== 'undefined' && Number(process.env?.HR_MAX_TOMORROW_DAILY_TASKS) > 0
+    ? Math.round(Number(process.env.HR_MAX_TOMORROW_DAILY_TASKS))
     : 5
 
 export function evaluateEmployeeClockOutGate(params: {
@@ -258,7 +263,16 @@ export function evaluateEmployeeClockOutGate(params: {
       allowed: false,
       approvedCount: 0,
       requiredCount: MIN_TOMORROW_APPROVED_TASKS,
-      reason: `Cannot clock out yet: you must submit at least ${MIN_TOMORROW_APPROVED_TASKS} daily tasks for tomorrow (${params.tomorrowWorkDate}) and get all of them approved by your Reporting Manager first (0 / ${MIN_TOMORROW_APPROVED_TASKS} approved).`,
+      reason: `Cannot clock out yet: you must submit at least ${MIN_TOMORROW_APPROVED_TASKS} (and at most ${MAX_TOMORROW_DAILY_TASKS}) daily task(s) for tomorrow (${params.tomorrowWorkDate}) and get them approved by your Reporting Manager first.`,
+    }
+  }
+
+  if (params.tomorrowTasks.length > MAX_TOMORROW_DAILY_TASKS) {
+    return {
+      allowed: false,
+      approvedCount,
+      requiredCount: MIN_TOMORROW_APPROVED_TASKS,
+      reason: `Cannot clock out yet: you can submit a maximum of ${MAX_TOMORROW_DAILY_TASKS} daily tasks for tomorrow (${params.tomorrowWorkDate}). Currently ${params.tomorrowTasks.length} submitted — please keep at most ${MAX_TOMORROW_DAILY_TASKS}.`,
     }
   }
 

@@ -86,22 +86,16 @@ test('clock-out and clock-in gates enforce tomorrow daily task approval and mana
   assert.equal(blockedRejected.allowed, false)
   assert.match(blockedRejected.reason || '', /Add specific deliverables/)
 
-  const blockedUnderFive = evaluateEmployeeClockOutGate({
+  const allowedOne = evaluateEmployeeClockOutGate({
     hierarchyLevel: 0,
     accessLevel: 'employee',
     hasManager: true,
     tomorrowWorkDate: '2026-12-09',
-    tomorrowTasks: [
-      { title: 'Task 1', plan_approval_status: 'approved' },
-      { title: 'Task 2', plan_approval_status: 'approved' },
-      { title: 'Task 3', plan_approval_status: 'approved' },
-      { title: 'Task 4', plan_approval_status: 'approved' },
-    ],
+    tomorrowTasks: [{ title: 'Task 1', plan_approval_status: 'approved' }],
   })
-  assert.equal(blockedUnderFive.allowed, false)
-  assert.match(blockedUnderFive.reason || '', /4 \/ 5/)
+  assert.equal(allowedOne.allowed, true)
 
-  const allowedApproved = evaluateEmployeeClockOutGate({
+  const blockedOverFive = evaluateEmployeeClockOutGate({
     hierarchyLevel: 0,
     accessLevel: 'employee',
     hasManager: true,
@@ -112,9 +106,11 @@ test('clock-out and clock-in gates enforce tomorrow daily task approval and mana
       { title: 'Task 3', plan_approval_status: 'approved' },
       { title: 'Task 4', plan_approval_status: 'approved' },
       { title: 'Task 5', plan_approval_status: 'approved' },
+      { title: 'Task 6', plan_approval_status: 'approved' },
     ],
   })
-  assert.equal(allowedApproved.allowed, true)
+  assert.equal(blockedOverFive.allowed, false)
+  assert.match(blockedOverFive.reason || '', /maximum of 5/)
 
   const mgrBlocked = evaluateManagerClockInGate({
     accessLevel: 'manager',

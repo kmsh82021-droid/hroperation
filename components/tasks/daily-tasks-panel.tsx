@@ -219,7 +219,7 @@ export function DailyTasksPanel({ refreshSignal }: { refreshSignal?: number }) {
   const approvedTomorrowCount = tomorrowTasks.filter((t) => t.plan_approval_status === "approved").length
   const clockOutReady =
     !hasManager ||
-    (approvedTomorrowCount >= 5 && !hasRejectedTomorrow && !hasPendingTomorrow)
+    (approvedTomorrowCount >= 1 && tomorrowTasks.length <= 5 && !hasRejectedTomorrow && !hasPendingTomorrow)
 
   const pendingManagerActionCount = teamDailyTasks.filter(
     (t) =>
