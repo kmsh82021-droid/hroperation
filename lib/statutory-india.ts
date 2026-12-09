@@ -9,8 +9,38 @@
 // Pure isomorphic module — 100% unit-testable (zero DB imports).
 // ============================================================
 
-export const EPF_WAGE_CEILING_INR = 25000
-export const ESIC_WAGE_CEILING_INR = 21000
+function readEnvNum(key: string, fallback: number): number {
+  if (typeof process === 'undefined' || !process.env) return fallback
+  const raw = process.env[key]?.trim()
+  if (!raw) return fallback
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? n : fallback
+}
+
+function readEnvSlabs(
+  key: string,
+  fallback: Array<[number, number, number]>
+): Array<[number, number, number]> {
+  if (typeof process === 'undefined' || !process.env) return fallback
+  const raw = process.env[key]?.trim()
+  if (!raw) return fallback
+  try {
+    const parsed = JSON.parse(raw) as Array<[number, number | null, number]>
+    if (!Array.isArray(parsed) || parsed.length === 0) return fallback
+    return parsed.map(([lo, hi, rate]) => [
+      Number(lo) || 0,
+      hi === null || hi === undefined ? Infinity : Number(hi),
+      Number(rate) || 0,
+    ])
+  } catch {
+    return fallback
+  }
+}
+
+export const EPF_WAGE_CEILING_INR = readEnvNum('STATUTORY_EPF_WAGE_CEILING_INR', 25000)
+export const ESIC_WAGE_CEILING_INR = readEnvNum('STATUTORY_ESIC_WAGE_CEILING_INR', 21000)
+export const EPF_MIN_HEADCOUNT = readEnvNum('STATUTORY_EPF_MIN_HEADCOUNT', 20)
+export const ESIC_MIN_HEADCOUNT = readEnvNum('STATUTORY_ESIC_MIN_HEADCOUNT', 10)
 
 export type TaxRegime = 'new' | 'old'
 
@@ -226,11 +256,13 @@ export function computeTdsSec392(params: {
   let baseTax = 0
 
   if (regime === 'new') {
-    const stdDed = params.isInternship ? 0 : 75000
+    const newStdDed = readEnvNum('TAX_NEW_STD_DEDUCTION_INR', 75000)
+    const newRebateLimit = readEnvNum('TAX_NEW_REBATE_LIMIT_INR', 1200000)
+    const stdDed = params.isInternship ? 0 : newStdDed
     taxable = Math.max(0, annualGross - stdDed)
 
-    // TY 2026-27 New Regime Slabs
-    const slabs: Array<[number, number, number]> = [
+    // TY 2026-27 New Regime Slabs (overridable via TAX_NEW_SLABS_JSON)
+    const slabs = readEnvSlabs('TAX_NEW_SLABS_JSON', [
       [0, 400000, 0],
       [400000, 800000, 0.05],
       [800000, 1200000, 0.1],
@@ -238,45 +270,48 @@ export function computeTdsSec392(params: {
       [1600000, 2000000, 0.2],
       [2000000, 2400000, 0.25],
       [2400000, Infinity, 0.3],
-    ]
+    ])
     for (const [lo, hi, rate] of slabs) {
       if (taxable > lo) {
         baseTax += (Math.min(taxable, hi) - lo) * rate
       }
     }
 
-    // Section 87A Rebate: ₹0 tax up to ₹12,00,000 taxable income (+ marginal relief just above ₹12L)
-    if (taxable <= 1200000) {
+    // Section 87A Rebate (+ marginal relief just above rebate limit)
+    if (taxable <= newRebateLimit) {
       baseTax = 0
-    } else if (taxable > 1200000) {
-      const excessOver12L = taxable - 1200000
-      if (baseTax > excessOver12L) {
-        baseTax = excessOver12L
+    } else if (taxable > newRebateLimit) {
+      const excessOverLimit = taxable - newRebateLimit
+      if (baseTax > excessOverLimit) {
+        baseTax = excessOverLimit
       }
     }
   } else {
-    const stdDed = params.isInternship ? 0 : 50000
+    const oldStdDed = readEnvNum('TAX_OLD_STD_DEDUCTION_INR', 50000)
+    const oldRebateLimit = readEnvNum('TAX_OLD_REBATE_LIMIT_INR', 500000)
+    const stdDed = params.isInternship ? 0 : oldStdDed
     const ptDed = Math.max(0, params.annualProfessionalTaxInr ?? 0)
     const declared = Math.max(0, params.oldRegimeDeductionsAnnualInr ?? 0)
     taxable = Math.max(0, annualGross - stdDed - ptDed - declared)
 
-    const slabs: Array<[number, number, number]> = [
+    const slabs = readEnvSlabs('TAX_OLD_SLABS_JSON', [
       [0, 250000, 0],
       [250000, 500000, 0.05],
       [500000, 1000000, 0.2],
       [1000000, Infinity, 0.3],
-    ]
+    ])
     for (const [lo, hi, rate] of slabs) {
       if (taxable > lo) {
         baseTax += (Math.min(taxable, hi) - lo) * rate
       }
     }
-    if (taxable <= 500000) {
+    if (taxable <= oldRebateLimit) {
       baseTax = 0
     }
   }
 
-  let totalTax = Math.round(baseTax * 1.04) // + 4% Health & Education Cess
+  const cessRate = readEnvNum('TAX_CESS_RATE', 0.04)
+  let totalTax = Math.round(baseTax * (1 + cessRate)) // + Health & Education Cess
   if (params.panProvided === false && totalTax > 0) {
     // Missing PAN attracts minimum 20% TDS on taxable income
     totalTax = Math.max(totalTax, Math.round(taxable * 0.2))
