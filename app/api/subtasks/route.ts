@@ -14,7 +14,7 @@ import {
 export const dynamic = 'force-dynamic'
 
 const SUBTASK_UI_TTL_MS = 24 * 60 * 60 * 1000 // 24 hours UI freshness
-const SUBTASK_RETENTION_DAYS = 45 // Retain evaluated records 45 days for monthly efficiency
+const SUBTASK_RETENTION_DAYS = 1095 // Retain evaluated records 3 years for intern certificates & 3-month PIP
 
 export interface SubTaskDoc {
   id: string

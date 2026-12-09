@@ -104,25 +104,45 @@ test('clock-out and clock-in gates enforce tomorrow daily task approval and mana
   assert.equal(mgrBlocked.allowed, false)
 })
 
-test('2026 Indian statutory calculator enforces 50% Basic, ESIC >=10, EPF >=20, and retrenchment', () => {
+test('2026 Indian statutory calculator enforces 50% Basic, ₹25k EPF ceiling, contracted-gross ESIC, UP PT=0, and §392 TDS', () => {
   const smallTeam = computeStatutoryCompensation({
     grossMonthlyInr: 18000,
+    contractedGrossMonthlyInr: 18000,
     activeCompanyHeadcount: 4,
     tenureYears: 0.5,
+    workState: 'Uttar Pradesh',
   })
   assert.equal(smallTeam.basicPlusDaInr, 9000)
+  assert.equal(smallTeam.hraInr, 4500)
+  assert.equal(smallTeam.specialAllowanceInr, 4500)
   assert.equal(smallTeam.epfApplicable, false)
   assert.equal(smallTeam.esicApplicable, false)
+  assert.equal(smallTeam.professionalTaxInr, 0)
+  assert.equal(smallTeam.tdsMonthlyInr, 0)
 
+  // Bug-fix regression: ₹45,000 contracted employee with ₹12,000 prorated earned gross MUST NOT trigger ESIC!
+  const proratedHighEarner = computeStatutoryCompensation({
+    grossMonthlyInr: 12000,
+    contractedGrossMonthlyInr: 45000,
+    activeCompanyHeadcount: 15,
+    tenureYears: 1,
+  })
+  assert.equal(proratedHighEarner.esicApplicable, false)
+  assert.equal(proratedHighEarner.esicEmployeeInr, 0)
+
+  // Scaled team (>=20) with ₹60,000/mo -> EPF capped at ₹25,000 ceiling (12% = ₹3,000)
   const scaledTeam = computeStatutoryCompensation({
-    grossMonthlyInr: 20000,
+    grossMonthlyInr: 60000,
+    contractedGrossMonthlyInr: 60000,
     activeCompanyHeadcount: 22,
     tenureYears: 2,
     isFixedTerm: true,
     isRetrenchment: true,
   })
   assert.equal(scaledTeam.epfApplicable, true)
-  assert.equal(scaledTeam.esicApplicable, true)
+  assert.equal(scaledTeam.epfEmployeeInr, 3000)
+  assert.equal(scaledTeam.esicApplicable, false)
   assert.equal(scaledTeam.gratuityEligible, true)
   assert.ok(scaledTeam.retrenchmentCompensationInr > 0)
+  assert.match(scaledTeam.netTakeHomeWords, /^Rupees .+ Only$/)
 })

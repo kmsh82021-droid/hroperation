@@ -137,14 +137,17 @@ export async function GET(request: NextRequest) {
     'Verified Hours Worked',
     'Contracted Gross Monthly (INR)',
     'Basic + DA >=50% Base (INR)',
-    'Allowances 50% (INR)',
+    'HRA (INR)',
+    'Special Allowance (INR)',
     'Earned Gross Wages (INR)',
     'EPF Applicable (>=20 Staff)',
     'EPF Employee 12% (INR)',
-    'EPF Employer 12% (INR)',
-    'ESIC Applicable (>=10 Staff <=21k)',
+    'EPF Employer 3.67% + EPS 8.33% (INR)',
+    'ESIC Applicable (Contracted <=21k)',
     'ESIC Employee 0.75% (INR)',
     'ESIC Employer 3.25% (INR)',
+    'Professional Tax (INR)',
+    'TDS u/s 392 (INR)',
     'Net Payable Wages (INR)',
   ]
 
@@ -191,14 +194,18 @@ export async function GET(request: NextRequest) {
 
     const statContract = computeStatutoryCompensation({
       grossMonthlyInr: grossContract,
+      contractedGrossMonthlyInr: grossContract,
       activeCompanyHeadcount: headcount,
       tenureYears,
+      month1to12: month,
       isInternship: isIntern,
     })
     const statEarned = computeStatutoryCompensation({
       grossMonthlyInr: earnedGross,
+      contractedGrossMonthlyInr: grossContract,
       activeCompanyHeadcount: headcount,
       tenureYears,
+      month1to12: month,
       isInternship: isIntern,
     })
 
@@ -216,15 +223,18 @@ export async function GET(request: NextRequest) {
       payroll.summary.absentDays,
       verifiedHours,
       statContract.grossMonthlyInr,
-      statContract.basicPlusDaInr,
-      statContract.allowancesInr,
+      statEarned.basicPlusDaInr,
+      statEarned.hraInr,
+      statEarned.specialAllowanceInr,
       earnedGross,
       statEarned.epfApplicable ? 'YES' : 'NO',
       statEarned.epfEmployeeInr,
-      statEarned.epfEmployerInr,
+      statEarned.epfEmployerInr + statEarned.epsEmployerInr,
       statEarned.esicApplicable ? 'YES' : 'NO',
       statEarned.esicEmployeeInr,
       statEarned.esicEmployerInr,
+      statEarned.professionalTaxInr,
+      statEarned.tdsMonthlyInr,
       statEarned.netTakeHomeEstimateInr,
     ]
     lines.push(row.map(csvEscape).join(','))

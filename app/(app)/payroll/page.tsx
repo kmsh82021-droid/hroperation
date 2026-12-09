@@ -19,6 +19,7 @@ import {
 } from "lucide-react"
 import { getIstDateString, type DayPayBreakdown, type MonthlyPayrollSummary } from "@/lib/payroll"
 import { ResignationPanel } from "./resignation-panel"
+import { TaxRegimePanel } from "./tax-regime-panel"
 
 interface JobAssignmentData {
   id: string
@@ -273,6 +274,16 @@ export default function PayrollPage() {
             onChange={(e) => setMonth(e.target.value || defaultMonth)}
             className="h-9 rounded-xl border border-border bg-card px-3 text-xs font-semibold"
           />
+          <a
+            href={`/api/payroll/payslip?month=${encodeURIComponent(month)}${
+              inspectUserId ? `&userId=${encodeURIComponent(inspectUserId)}` : ""
+            }`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3.5 text-xs font-bold text-white"
+          >
+            Payslip PDF
+          </a>
           <button
             type="button"
             onClick={() => {
@@ -766,6 +777,9 @@ export default function PayrollPage() {
           </div>
         </div>
       )}
+
+      {/* Tax Regime Selection (Income-tax Act §392) & Statutory Bank Details */}
+      {!inspectUserId && <TaxRegimePanel month={month} />}
 
       {/* Resignation & Automatic Mandatory Notice Period */}
       {!inspectUserId && (
