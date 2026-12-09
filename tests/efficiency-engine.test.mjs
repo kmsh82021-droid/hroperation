@@ -86,12 +86,33 @@ test('clock-out and clock-in gates enforce tomorrow daily task approval and mana
   assert.equal(blockedRejected.allowed, false)
   assert.match(blockedRejected.reason || '', /Add specific deliverables/)
 
+  const blockedUnderFive = evaluateEmployeeClockOutGate({
+    hierarchyLevel: 0,
+    accessLevel: 'employee',
+    hasManager: true,
+    tomorrowWorkDate: '2026-12-09',
+    tomorrowTasks: [
+      { title: 'Task 1', plan_approval_status: 'approved' },
+      { title: 'Task 2', plan_approval_status: 'approved' },
+      { title: 'Task 3', plan_approval_status: 'approved' },
+      { title: 'Task 4', plan_approval_status: 'approved' },
+    ],
+  })
+  assert.equal(blockedUnderFive.allowed, false)
+  assert.match(blockedUnderFive.reason || '', /4 \/ 5/)
+
   const allowedApproved = evaluateEmployeeClockOutGate({
     hierarchyLevel: 0,
     accessLevel: 'employee',
     hasManager: true,
     tomorrowWorkDate: '2026-12-09',
-    tomorrowTasks: [{ title: 'Ship API tests', plan_approval_status: 'approved' }],
+    tomorrowTasks: [
+      { title: 'Task 1', plan_approval_status: 'approved' },
+      { title: 'Task 2', plan_approval_status: 'approved' },
+      { title: 'Task 3', plan_approval_status: 'approved' },
+      { title: 'Task 4', plan_approval_status: 'approved' },
+      { title: 'Task 5', plan_approval_status: 'approved' },
+    ],
   })
   assert.equal(allowedApproved.allowed, true)
 

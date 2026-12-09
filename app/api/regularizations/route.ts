@@ -1,0 +1,221 @@
+import { NextResponse, type NextRequest } from 'next/server'
+import { getServerAccessContext } from '@/lib/rbac-server'
+import { supabaseAdmin } from '@/lib/supabase/admin'
+import { listOffersFromD1 } from '@/lib/offers-d1'
+import {
+  countMonthlyRegularizations,
+  createRegularizationRequest,
+  getRegularizationById,
+  listRegularizationRequests,
+  updateRegularizationStatus,
+  type RegularizationType,
+} from '@/lib/regularization-mongo'
+import { sendEmail } from '@/lib/email'
+import { escapeHtml } from '@/lib/security-utils'
+
+export const dynamic = 'force-dynamic'
+
+const HR_ADMIN_LEVELS = new Set(['founder', 'admin', 'director', 'hr_admin'])
+
+async function getEmployeeMonthlyRegularizationQuota(email: string): Promise<number> {
+  try {
+    const offers = await listOffersFromD1()
+    const clean = email.trim().toLowerCase()
+    const match = offers.find(
+      (o) =>
+        o.candidate_email?.toLowerCase() === clean ||
+        o.official_email?.toLowerCase() === clean
+    )
+    if (match && match.monthly_regularizations != null) {
+      return Math.max(0, Number(match.monthly_regularizations))
+    }
+  } catch {
+    // fallback default
+  }
+  return 2
+}
+
+export async function GET(request: NextRequest) {
+  const caller = await getServerAccessContext()
+  if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const monthKey = new URL(request.url).searchParams.get('month')?.trim() || undefined
+  const isHrAdmin = HR_ADMIN_LEVELS.has(caller.access.accessLevel)
+
+  const [requests, quota] = await Promise.all([
+    listRegularizationRequests({
+      all: isHrAdmin,
+      userId: caller.userId,
+      managerId: caller.userId,
+      monthKey,
+    }),
+    getEmployeeMonthlyRegularizationQuota(caller.email),
+  ])
+
+  const currentMonth = monthKey || new Date().toISOString().slice(0, 7)
+  const usedThisMonth = await countMonthlyRegularizations(caller.userId, currentMonth)
+
+  return NextResponse.json({
+    requests,
+    quota,
+    usedThisMonth,
+    remainingThisMonth: Math.max(0, quota - usedThisMonth),
+    canReviewAll: isHrAdmin,
+  })
+}
+
+export async function POST(request: NextRequest) {
+  const caller = await getServerAccessContext()
+  if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const body = (await request.json().catch(() => ({}))) as {
+    target_date?: string
+    type?: RegularizationType
+    reason?: string
+  }
+
+  const targetDate = String(body.target_date || '').trim()
+  const type: RegularizationType = body.type === 'half_day' ? 'half_day' : 'full_day'
+  const reason = String(body.reason || '').trim()
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+    return NextResponse.json({ error: 'target_date must be YYYY-MM-DD.' }, { status: 400 })
+  }
+  if (reason.length < 10) {
+    return NextResponse.json(
+      { error: 'Please provide a clear reason (at least 10 characters) for attendance regularization.' },
+      { status: 400 }
+    )
+  }
+
+  const monthKey = targetDate.slice(0, 7)
+  const [quota, used] = await Promise.all([
+    getEmployeeMonthlyRegularizationQuota(caller.email),
+    countMonthlyRegularizations(caller.userId, monthKey),
+  ])
+
+  if (used >= quota) {
+    return NextResponse.json(
+      {
+        error: `Monthly attendance regularization limit reached (${used}/${quota} used for ${monthKey}).`,
+      },
+      { status: 400 }
+    )
+  }
+
+  const { data: profile } = await supabaseAdmin
+    .from('user_profiles')
+    .select('id, full_name, email')
+    .eq('id', caller.userId)
+    .maybeSingle()
+
+  const created = await createRegularizationRequest({
+    userId: caller.userId,
+    employeeName: profile?.full_name || caller.displayName,
+    employeeEmail: profile?.email || caller.email,
+    managerId: null,
+    targetDate,
+    type,
+    reason,
+  })
+
+  return NextResponse.json({
+    success: true,
+    request: created,
+    quota,
+    usedThisMonth: used + 1,
+    remainingThisMonth: Math.max(0, quota - (used + 1)),
+  })
+}
+
+export async function PATCH(request: NextRequest) {
+  const caller = await getServerAccessContext()
+  if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const body = (await request.json().catch(() => ({}))) as {
+    id?: string
+    action?: 'approve' | 'reject' | 'flag_misuse'
+    note?: string
+  }
+
+  const id = String(body.id || '').trim()
+  const action = body.action
+  const note = String(body.note || '').trim()
+
+  if (!id || !action || !['approve', 'reject', 'flag_misuse'].includes(action)) {
+    return NextResponse.json(
+      { error: 'id and action (approve | reject | flag_misuse) are required.' },
+      { status: 400 }
+    )
+  }
+
+  const existing = await getRegularizationById(id)
+  if (!existing) {
+    return NextResponse.json({ error: 'Regularization request not found.' }, { status: 404 })
+  }
+
+  if (existing.user_id === caller.userId && caller.access.accessLevel !== 'founder') {
+    return NextResponse.json({ error: 'You cannot review your own regularization request.' }, { status: 403 })
+  }
+
+  const isHrAdmin = HR_ADMIN_LEVELS.has(caller.access.accessLevel)
+  const isDirectManager = existing.manager_id === caller.userId
+  if (!isHrAdmin && !isDirectManager) {
+    return NextResponse.json(
+      { error: 'Only the Direct Reporting Manager or HR/Admin can review this request.' },
+      { status: 403 }
+    )
+  }
+
+  if (action === 'flag_misuse' && note.length < 10) {
+    return NextResponse.json(
+      { error: 'Please enter a brief justification (min 10 chars) when flagging regularization misuse as misconduct.' },
+      { status: 400 }
+    )
+  }
+
+  const nextStatus =
+    action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'flagged_misuse'
+
+  let misconductCaseId: string | null = null
+  if (action === 'flag_misuse') {
+    // Notify employee & record formal misconduct warning email
+    misconductCaseId = `MISUSE-${existing.id.slice(0, 8).toUpperCase()}`
+    try {
+      await sendEmail({
+        to: existing.employee_email,
+        subject: `Formal Misconduct Notice — Regularization Misuse (${existing.target_date})`,
+        html: `
+          <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#111827;line-height:1.6;">
+            <div style="background:#991b1b;color:#fff;padding:18px 22px;border-radius:10px 10px 0 0;">
+              <h2 style="margin:0;font-size:17px;">Zivic Nexus — Misconduct Warning (Regularization Misuse)</h2>
+            </div>
+            <div style="border:1px solid #e5e7eb;border-top:none;padding:22px;border-radius:0 0 10px 10px;">
+              <p>Dear <strong>${escapeHtml(existing.employee_name)}</strong>,</p>
+              <p>Your attendance regularization request for <strong>${escapeHtml(existing.target_date)}</strong> (${escapeHtml(existing.type)}) has been flagged by <strong>${escapeHtml(caller.displayName)}</strong> as <strong>misuse of attendance regularization in place of leave</strong>.</p>
+              <p><strong>Reference ID:</strong> ${escapeHtml(misconductCaseId)}<br/><strong>Manager Note:</strong> ${escapeHtml(note)}</p>
+              <p>As stated in your Offer Cum Appointment Letter, misusing attendance regularizations as unapproved leave is recorded as formal misconduct, may be reported to National Employment Verification Registries, and may lead to disciplinary termination.</p>
+            </div>
+          </div>
+        `,
+      })
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const updated = await updateRegularizationStatus({
+    id,
+    status: nextStatus,
+    reviewerId: caller.userId,
+    reviewerName: caller.displayName,
+    reviewerNote: note || null,
+    misconductCaseId,
+  })
+
+  return NextResponse.json({
+    success: true,
+    request: updated,
+    misconductCaseId,
+  })
+}

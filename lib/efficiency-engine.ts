@@ -223,6 +223,8 @@ export function computeUserEfficiency(params: {
   }
 }
 
+export const MIN_TOMORROW_APPROVED_TASKS = 5
+
 export function evaluateEmployeeClockOutGate(params: {
   hierarchyLevel: number
   accessLevel: string
@@ -234,7 +236,7 @@ export function evaluateEmployeeClockOutGate(params: {
     plan_approval_status: 'pending' | 'approved' | 'rejected'
     rejection_reason?: string | null
   }>
-}): { allowed: boolean; reason?: string } {
+}): { allowed: boolean; reason?: string; approvedCount?: number; requiredCount?: number } {
   if (
     !params.hasManager ||
     !isSubjectToDailyTaskRules({
@@ -246,10 +248,14 @@ export function evaluateEmployeeClockOutGate(params: {
     return { allowed: true }
   }
 
+  const approvedCount = params.tomorrowTasks.filter((t) => t.plan_approval_status === 'approved').length
+
   if (params.tomorrowTasks.length === 0) {
     return {
       allowed: false,
-      reason: `Cannot clock out yet: you must submit tomorrow's (${params.tomorrowWorkDate}) daily tasks and get them approved by your Reporting Manager first.`,
+      approvedCount: 0,
+      requiredCount: MIN_TOMORROW_APPROVED_TASKS,
+      reason: `Cannot clock out yet: you must submit at least ${MIN_TOMORROW_APPROVED_TASKS} daily tasks for tomorrow (${params.tomorrowWorkDate}) and get all of them approved by your Reporting Manager first (0 / ${MIN_TOMORROW_APPROVED_TASKS} approved).`,
     }
   }
 
@@ -257,6 +263,8 @@ export function evaluateEmployeeClockOutGate(params: {
   if (rejected) {
     return {
       allowed: false,
+      approvedCount,
+      requiredCount: MIN_TOMORROW_APPROVED_TASKS,
       reason: `Cannot clock out: your manager rejected daily task "${rejected.title}" (${
         rejected.rejection_reason || 'please redefine and resubmit'
       }). Redefine and get approval before clocking out.`,
@@ -267,11 +275,22 @@ export function evaluateEmployeeClockOutGate(params: {
   if (pending.length > 0) {
     return {
       allowed: false,
-      reason: `Cannot clock out yet: ${pending.length} daily task(s) for ${params.tomorrowWorkDate} are still awaiting your Reporting Manager's approval.`,
+      approvedCount,
+      requiredCount: MIN_TOMORROW_APPROVED_TASKS,
+      reason: `Cannot clock out yet: ${pending.length} daily task(s) for ${params.tomorrowWorkDate} are still awaiting your Reporting Manager's approval (${approvedCount} / ${MIN_TOMORROW_APPROVED_TASKS} approved).`,
     }
   }
 
-  return { allowed: true }
+  if (approvedCount < MIN_TOMORROW_APPROVED_TASKS) {
+    return {
+      allowed: false,
+      approvedCount,
+      requiredCount: MIN_TOMORROW_APPROVED_TASKS,
+      reason: `Cannot clock out yet: at least ${MIN_TOMORROW_APPROVED_TASKS} manager-approved daily tasks are required for tomorrow (${params.tomorrowWorkDate}). Currently ${approvedCount} / ${MIN_TOMORROW_APPROVED_TASKS} approved.`,
+    }
+  }
+
+  return { allowed: true, approvedCount, requiredCount: MIN_TOMORROW_APPROVED_TASKS }
 }
 
 export function evaluateManagerClockInGate(params: {
