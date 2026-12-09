@@ -38,11 +38,11 @@ const LIGHT_BG = '#F8FAFC'
 const BORDER = '#CBD5E1'
 const ROW_ALT = '#F1F5F9'
 
-// ── Company Legal Constants ──────────────────────────────────
-const COMPANY_NAME = 'Zivic Nexus'
-const COMPANY_LEGAL = 'Zivic Nexus (Sole Proprietorship)'
-const PROPRIETOR_NAME = 'Kumar Shaswat'
-const PROPRIETOR_TITLE = 'Founder & Proprietor'
+// ── Company Legal Constants (Env-overridable) ────────────────
+const COMPANY_NAME = process.env.COMPANY_LEGAL_NAME?.trim() || 'Zivic Nexus'
+const COMPANY_LEGAL = process.env.COMPANY_LEGAL_ENTITY?.trim() || 'Zivic Nexus (Sole Proprietorship)'
+const PROPRIETOR_NAME = process.env.COMPANY_PROPRIETOR_NAME?.trim() || 'Kumar Shaswat'
+const PROPRIETOR_TITLE = process.env.COMPANY_PROPRIETOR_TITLE?.trim() || 'Founder & Proprietor'
 const COMPANY_ADDRESS =
   '568/390, Om Nagar, Kailashpuri, Alambagh, Lucknow - 226005, Uttar Pradesh, India'
 const COMPANY_EMAIL = 'founder@team.zivicnexus.com'

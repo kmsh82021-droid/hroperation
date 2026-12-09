@@ -32,7 +32,11 @@ const BORDER = '#CBD5E1'
 export async function generateInternCertificateAndDossierPdf(
   input: InternDossierInput
 ): Promise<Buffer> {
-  const isDistinction = Number(input.overallEfficiencyPct) > 80
+  const distinctionThreshold =
+    typeof process !== 'undefined' && Number(process.env?.HR_INTERN_DISTINCTION_PCT) > 0
+      ? Number(process.env.HR_INTERN_DISTINCTION_PCT)
+      : 80
+  const isDistinction = Number(input.overallEfficiencyPct) > distinctionThreshold
   const ref =
     input.certificateRef ||
     `ZN/INTERN/${new Date().toISOString().slice(0, 10).replace(/-/g, '')}/${Math.random()

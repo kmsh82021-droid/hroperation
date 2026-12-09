@@ -70,10 +70,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'run_month (YYYY-MM) and non-empty items array required.' }, { status: 400 })
   }
 
+  const autoHoldThreshold =
+    Number(process.env.HR_PAYDAY_AUTOHOLD_ABSENT_DAYS) > 0
+      ? Math.round(Number(process.env.HR_PAYDAY_AUTOHOLD_ABSENT_DAYS))
+      : 3
   const saved = []
   for (const row of body.items) {
     const absStreak = Math.max(0, Number(row.consecutive_unapproved_absences) || 0)
-    const shouldAutoHold = absStreak >= 3
+    const shouldAutoHold = absStreak >= autoHoldThreshold
     const doc = await upsertPayrollRunItem({
       run_month: runMonth,
       user_id: row.user_id,

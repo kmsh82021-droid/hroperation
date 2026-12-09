@@ -223,7 +223,10 @@ export function computeUserEfficiency(params: {
   }
 }
 
-export const MIN_TOMORROW_APPROVED_TASKS = 5
+export const MIN_TOMORROW_APPROVED_TASKS =
+  typeof process !== 'undefined' && Number(process.env?.HR_MIN_TOMORROW_APPROVED_TASKS) > 0
+    ? Math.round(Number(process.env.HR_MIN_TOMORROW_APPROVED_TASKS))
+    : 5
 
 export function evaluateEmployeeClockOutGate(params: {
   hierarchyLevel: number

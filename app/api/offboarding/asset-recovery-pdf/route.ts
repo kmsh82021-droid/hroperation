@@ -45,7 +45,11 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const defaultDeadline = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const deadlineDays =
+    Number(process.env.HR_ASSET_RECOVERY_DEADLINE_DAYS) > 0
+      ? Math.round(Number(process.env.HR_ASSET_RECOVERY_DEADLINE_DAYS))
+      : 7
+  const defaultDeadline = new Date(Date.now() + deadlineDays * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
   const pdf = await generateAssetRecoveryNoticePdf({
     employeeName,
     employeeEmail,

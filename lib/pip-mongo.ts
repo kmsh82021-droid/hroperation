@@ -8,8 +8,14 @@
 import { randomUUID } from 'node:crypto'
 import { getMongoDb } from '@/lib/mongodb'
 
-export const PIP_EFFICIENCY_THRESHOLD = 60
-export const PIP_REQUIRED_CONSECUTIVE_MONTHS = 3
+export const PIP_EFFICIENCY_THRESHOLD =
+  typeof process !== 'undefined' && Number(process.env?.HR_PIP_EFFICIENCY_THRESHOLD) > 0
+    ? Number(process.env.HR_PIP_EFFICIENCY_THRESHOLD)
+    : 60
+export const PIP_REQUIRED_CONSECUTIVE_MONTHS =
+  typeof process !== 'undefined' && Number(process.env?.HR_PIP_REQUIRED_MONTHS) > 0
+    ? Math.round(Number(process.env.HR_PIP_REQUIRED_MONTHS))
+    : 3
 
 export type PipStatus = 'active' | 'completed_improved' | 'escalated_termination' | 'cancelled'
 

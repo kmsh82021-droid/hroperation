@@ -362,25 +362,31 @@ export function computeStatutoryCompensation(params: {
   const special = round2(Math.max(0, gross - basic - hra))
   const allowances = round2(hra + special)
 
-  // EPF: Mandatory strictly when headcount >= 20 (₹0 when headcount < 20)
+  // EPF: Mandatory strictly when headcount >= EPF_MIN_HEADCOUNT (₹0 when headcount < 20)
   // Wage ceiling raised to ₹25,000/month w.e.f. 17 Sep 2026 (S.O. 5109(E))
-  const epfApplicable = !params.isInternship && params.activeCompanyHeadcount >= 20 && contractedGross > 0
+  const epfEmpRate = readEnvNum('STATUTORY_EPF_EMP_RATE', 0.12)
+  const epsErRate = readEnvNum('STATUTORY_EPS_ER_RATE', 0.0833)
+  const edliRate = readEnvNum('STATUTORY_EDLI_RATE', 0.005)
+  const epfAdminRate = readEnvNum('STATUTORY_EPF_ADMIN_RATE', 0.005)
+  const epfApplicable = !params.isInternship && params.activeCompanyHeadcount >= EPF_MIN_HEADCOUNT && contractedGross > 0
   const epfWageBase = Math.min(basic, EPF_WAGE_CEILING_INR)
-  const epfEmployeeInr = epfApplicable ? Math.round(epfWageBase * 0.12) : 0
-  const epsEmployerInr = epfApplicable ? Math.round(epfWageBase * 0.0833) : 0
+  const epfEmployeeInr = epfApplicable ? Math.round(epfWageBase * epfEmpRate) : 0
+  const epsEmployerInr = epfApplicable ? Math.round(epfWageBase * epsErRate) : 0
   const epfEmployerInr = epfApplicable ? Math.max(0, epfEmployeeInr - epsEmployerInr) : 0
-  const edliEmployerInr = epfApplicable ? Math.round(epfWageBase * 0.005) : 0
-  const epfAdminEmployerInr = epfApplicable ? Math.round(epfWageBase * 0.005) : 0
+  const edliEmployerInr = epfApplicable ? Math.round(epfWageBase * edliRate) : 0
+  const epfAdminEmployerInr = epfApplicable ? Math.round(epfWageBase * epfAdminRate) : 0
 
-  // ESIC: Eligibility checked strictly on CONTRACTED gross <= ₹21,000 (headcount >= 10),
+  // ESIC: Eligibility checked strictly on CONTRACTED gross <= ESIC_WAGE_CEILING_INR (headcount >= ESIC_MIN_HEADCOUNT),
   // contributions calculated on actual earned gross
+  const esicEmpRate = readEnvNum('STATUTORY_ESIC_EMP_RATE', 0.0075)
+  const esicErRate = readEnvNum('STATUTORY_ESIC_ER_RATE', 0.0325)
   const esicApplicable =
     !params.isInternship &&
-    params.activeCompanyHeadcount >= 10 &&
+    params.activeCompanyHeadcount >= ESIC_MIN_HEADCOUNT &&
     contractedGross > 0 &&
     contractedGross <= ESIC_WAGE_CEILING_INR
-  const esicEmployeeInr = esicApplicable ? Math.ceil(gross * 0.0075) : 0
-  const esicEmployerInr = esicApplicable ? Math.ceil(gross * 0.0325) : 0
+  const esicEmployeeInr = esicApplicable ? Math.ceil(gross * esicEmpRate) : 0
+  const esicEmployerInr = esicApplicable ? Math.ceil(gross * esicErRate) : 0
 
   const totalEmployerContribInr = round2(
     epfEmployerInr + epsEmployerInr + edliEmployerInr + epfAdminEmployerInr + esicEmployerInr
@@ -407,10 +413,13 @@ export function computeStatutoryCompensation(params: {
   const netTakeHomeEstimateInr = Math.max(0, round2(gross - totalEmployeeDeductionsInr))
 
   // Social Security Code 2020: Gratuity at >= 5 yrs permanent OR >= 1 yr Fixed-Term (15/26 * Basic * years)
-  const minGratuityYears = params.isFixedTerm ? 1 : 5
+  const gratuityMinHeadcount = readEnvNum('STATUTORY_GRATUITY_MIN_HEADCOUNT', 10)
+  const minGratuityYears = params.isFixedTerm
+    ? readEnvNum('STATUTORY_GRATUITY_YEARS_FIXED', 1)
+    : readEnvNum('STATUTORY_GRATUITY_YEARS_PERM', 5)
   const gratuityEligible =
     !params.isInternship &&
-    params.activeCompanyHeadcount >= 10 &&
+    params.activeCompanyHeadcount >= gratuityMinHeadcount &&
     params.tenureYears >= minGratuityYears
   const completedYears = Math.floor(params.tenureYears + (params.tenureYears % 1 > 0.5 ? 1 : 0))
   const estimatedGratuityInr = gratuityEligible
