@@ -14,6 +14,7 @@ import {
   upsertRoleItAssetInD1,
 } from '@/lib/it-assets-d1'
 import { sanitizeHttpUrl } from '@/lib/security-utils'
+import { publishRoleToLinkedIn } from '@/lib/linkedin'
 import {
   canManageCareerRoles,
   canReadCareerRoles,
@@ -219,7 +220,17 @@ export async function POST(request: NextRequest) {
     }).catch(() => {})
   }
 
-  return NextResponse.json({ success: true, recordId: data?.id })
+  // Auto-post hiring announcement to LinkedIn Company Page (if LINKEDIN_ENABLE=1)
+  const linkedInResult = await publishRoleToLinkedIn({
+    title,
+    track,
+    location: body.location?.trim() || 'Lucknow / Hybrid',
+    compensation: body.compensation?.trim() || '',
+    duration: body.duration?.trim() || (track === 'Full-Time' ? 'Full-Time' : '3 – 6 Months'),
+    highlights: body.highlights?.trim() || '',
+  }).catch(() => ({ posted: false }))
+
+  return NextResponse.json({ success: true, recordId: data?.id, linkedIn: linkedInResult })
 }
 
 export async function PATCH(request: NextRequest) {
