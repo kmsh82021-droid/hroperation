@@ -43,6 +43,13 @@ interface DashboardClientProps {
   displayName: string
   diaryReminders: any[]
   leaveRequests: any[]
+  monthlyAttendance?: Array<{
+    work_date: string
+    clock_in: string | null
+    clock_out: string | null
+    total_hours: number | null
+    status: string | null
+  }>
   preLoggedTomorrow: boolean
   tomorrowLateReason: string | null
 }
@@ -551,13 +558,35 @@ function NotificationsWidget({ notifications }: { notifications: NotificationIte
 }
 
 // ── MiniCalendar ───────────────────────────────────────────
-function MiniCalendar({ leaveRequests }: { leaveRequests: any[] }) {
+function MiniCalendar({
+  leaveRequests,
+  monthlyAttendance = [],
+}: {
+  leaveRequests: any[]
+  monthlyAttendance?: Array<{
+    work_date: string
+    clock_in: string | null
+    clock_out: string | null
+    total_hours: number | null
+    status: string | null
+  }>
+}) {
   const today = new Date()
   const todayStr = today.toISOString().split("T")[0]
   const [viewDate, setViewDate] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1))
 
   const year = viewDate.getFullYear()
   const month = viewDate.getMonth()
+
+  const attendanceMap = new Map<string, "present" | "incomplete">()
+  for (const a of monthlyAttendance) {
+    if (!a.work_date || !a.clock_in) continue
+    if (a.clock_out || (a.total_hours != null && Number(a.total_hours) >= 4.5)) {
+      attendanceMap.set(a.work_date, "present")
+    } else if (!attendanceMap.has(a.work_date)) {
+      attendanceMap.set(a.work_date, "incomplete")
+    }
+  }
 
   const leaveMap = new Map<string, "approved" | "pending">()
   for (const lr of leaveRequests) {
@@ -613,11 +642,24 @@ function MiniCalendar({ leaveRequests }: { leaveRequests: any[] }) {
           const dateStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`
           const isToday = dateStr === todayStr
           const leaveStatus = leaveMap.get(dateStr)
+          const attStatus = attendanceMap.get(dateStr)
           const isWeekend = ((firstDayOfWeek + d - 1) % 7) >= 5
           return (
             <div key={dateStr} className="flex items-center justify-center py-[3px]">
-              <div className={`h-6 w-6 rounded-full flex items-center justify-center text-[11px] font-semibold transition-all duration-150 ${
+              <div
+                title={
+                  attStatus === "present"
+                    ? "Present"
+                    : attStatus === "incomplete"
+                      ? "Incomplete Clock-out"
+                      : leaveStatus
+                        ? `Leave (${leaveStatus})`
+                        : undefined
+                }
+                className={`h-6 w-6 rounded-full flex items-center justify-center text-[11px] font-semibold transition-all duration-150 ${
                 isToday ? "bg-primary text-primary-foreground shadow-sm shadow-primary/30" :
+                attStatus === "present" ? "bg-emerald-500/20 text-emerald-500" :
+                attStatus === "incomplete" ? "bg-red-500/20 text-red-500" :
                 leaveStatus === "approved" ? "bg-blue-500/15 text-blue-600 dark:text-blue-400" :
                 leaveStatus === "pending" ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" :
                 isWeekend ? "text-muted-foreground/30" : "text-foreground/80 hover:bg-muted"
@@ -629,9 +671,11 @@ function MiniCalendar({ leaveRequests }: { leaveRequests: any[] }) {
         })}
       </div>
 
-      <div className="px-3 pb-2 flex items-center gap-3 border-t border-border/20 pt-1.5">
+      <div className="px-3 pb-2 flex items-center flex-wrap gap-2.5 border-t border-border/20 pt-1.5">
         {[
           { color: "bg-primary", label: "Today" },
+          { color: "bg-emerald-500", label: "Present" },
+          { color: "bg-red-500", label: "Incomplete" },
           { color: "bg-blue-500", label: "Leave" },
           { color: "bg-amber-400", label: "Pending" },
         ].map(l => (
@@ -1212,7 +1256,7 @@ export default function DashboardClient({
   userId, clockedIn, clockInTime, clockInIso, clockOutTime = null, clockOutIso = null, completedWeekHours, weekHours: _weekHours, expectedHoursThisWeek, contractedWeeklyHours,
   scheduledDaysPassed, scheduledDaysTotal,
   leaveBalances, pendingApprovals, myPendingLeave, visitorsToday, notifications,
-  isAdmin, isReception, displayName, diaryReminders, leaveRequests,
+  isAdmin, isReception, displayName, diaryReminders, leaveRequests, monthlyAttendance = [],
   preLoggedTomorrow, tomorrowLateReason,
 }: DashboardClientProps) {
   const { config, ready, reorder, setSize, remove, restore } = useWidgetConfig()
@@ -1345,7 +1389,7 @@ export default function DashboardClient({
       case "notifications":
         return <NotificationsWidget notifications={notifications} />
       case "calendar":
-        return <MiniCalendar leaveRequests={leaveRequests} />
+        return <MiniCalendar leaveRequests={leaveRequests} monthlyAttendance={monthlyAttendance} />
       case "diary":
         return <DiaryWidget diaryReminders={diaryReminders} />
       case "week-summary":

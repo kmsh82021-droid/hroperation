@@ -53,6 +53,7 @@ export default async function DashboardPage() {
     { count: visitorsCount },
     { data: diaryRemindersRaw },
     notifResult,
+    { data: monthlyAttRaw },
   ] = await Promise.all([
     supabaseAdmin
       .from("attendance")
@@ -125,6 +126,12 @@ export default async function DashboardPage() {
         setTimeout(() => resolve({ notifications: [], badgeCount: 0 }), 2500)
       ),
     ]),
+    supabaseAdmin
+      .from("attendance")
+      .select("work_date, clock_in, clock_out, total_hours, status")
+      .eq("user_id", userId)
+      .gte("work_date", thirtyDaysAgoStr.slice(0, 10))
+      .lte("work_date", today),
   ])
 
   const enrichedBalances = leaveBalancesResult.balances
@@ -204,6 +211,7 @@ export default async function DashboardPage() {
       displayName={displayName}
       diaryReminders={diaryReminders}
       leaveRequests={ownLeave ?? []}
+      monthlyAttendance={monthlyAttRaw ?? []}
       preLoggedTomorrow={Boolean(tomorrowLateRecord)}
       tomorrowLateReason={(tomorrowLateRecord as any)?.notes ?? null}
     />
