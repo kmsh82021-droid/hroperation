@@ -9,11 +9,17 @@ export function OnboardingGate() {
 
   useEffect(() => {
     if (pathname.startsWith("/onboarding")) return
+    // Run onboarding & photo sync ONCE per browser session (prevents 2 extra slow API calls on every mobile tab switch)
+    try {
+      if (sessionStorage.getItem("zn_onboarding_verified") === "1") return
+    } catch {
+      // sessionStorage unavailable in restricted iframes
+    }
 
     let active = true
     ;(async () => {
       try {
-        // Auto-sync passport photo from /careers as profile picture if user doesn't have one yet
+        // Auto-sync passport photo from /careers as profile picture once per session
         fetch("/api/profile/photo", { cache: "no-store" }).catch(() => {})
 
         const res = await fetch("/api/onboarding", { cache: "no-store" })
@@ -26,6 +32,12 @@ export function OnboardingGate() {
         // Enforce first-login registration for all non-admin employees once table exists
         if (!data.missingTable && !data.isAdmin && !data.completed) {
           router.replace("/onboarding")
+        } else {
+          try {
+            sessionStorage.setItem("zn_onboarding_verified", "1")
+          } catch {
+            // ignore
+          }
         }
       } catch {
         // Non-blocking fallback

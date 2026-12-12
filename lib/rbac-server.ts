@@ -43,6 +43,7 @@ async function d1Query<T = Record<string, unknown>>(sql: string, params: unknown
     },
     body: JSON.stringify({ sql, params }),
     cache: 'no-store',
+    signal: AbortSignal.timeout(3500),
   })
 
   const data = (await res.json()) as {
@@ -153,32 +154,35 @@ function parseD1AccessRow(row: D1StaffAccessRow) {
 }
 
 export async function readD1StaffAccess(userId: string, email?: string | null) {
+  if (!getD1Config()) return null
+  const cleanEmail = email?.trim().toLowerCase() || ''
   try {
-    const ready = await ensureRbacD1Tables()
-    if (!ready) return null
-    const byId = await d1Query<D1StaffAccessRow>(
-      `SELECT * FROM staff_access_control WHERE user_id = ? LIMIT 1`,
-      [userId]
-    )
-    if (byId && byId[0]) return parseD1AccessRow(byId[0])
-    if (email) {
-      const byEmail = await d1Query<D1StaffAccessRow>(
-        `SELECT * FROM staff_access_control WHERE lower(email) = ? LIMIT 1`,
-        [email.trim().toLowerCase()]
-      )
-      if (byEmail && byEmail[0]) return parseD1AccessRow(byEmail[0])
-    }
+    // Fast single-query read without 5 sequential DDL calls on every serverless cold start
+    const rows = cleanEmail
+      ? await d1Query<D1StaffAccessRow>(
+          `SELECT * FROM staff_access_control WHERE user_id = ? OR lower(email) = ? LIMIT 1`,
+          [userId, cleanEmail]
+        )
+      : await d1Query<D1StaffAccessRow>(
+          `SELECT * FROM staff_access_control WHERE user_id = ? LIMIT 1`,
+          [userId]
+        )
+    if (rows && rows[0]) return parseD1AccessRow(rows[0])
   } catch (err) {
-    console.error('[RBAC D1] readD1StaffAccess error:', err)
+    const msg = String(err || '')
+    if (msg.toLowerCase().includes('no such table')) {
+      await ensureRbacD1Tables().catch(() => {})
+    } else {
+      console.error('[RBAC D1] readD1StaffAccess error:', err)
+    }
   }
   return null
 }
 
 export async function listD1StaffAccessAll(): Promise<Map<string, ReturnType<typeof parseD1AccessRow>>> {
   const map = new Map<string, ReturnType<typeof parseD1AccessRow>>()
+  if (!getD1Config()) return map
   try {
-    const ready = await ensureRbacD1Tables()
-    if (!ready) return map
     const rows = await d1Query<D1StaffAccessRow>(`SELECT * FROM staff_access_control LIMIT 1000`)
     for (const row of rows ?? []) {
       const parsed = parseD1AccessRow(row)
@@ -186,7 +190,12 @@ export async function listD1StaffAccessAll(): Promise<Map<string, ReturnType<typ
       if (row.email) map.set(`email:${row.email.trim().toLowerCase()}`, parsed)
     }
   } catch (err) {
-    console.error('[RBAC D1] listD1StaffAccessAll error:', err)
+    const msg = String(err || '')
+    if (msg.toLowerCase().includes('no such table')) {
+      await ensureRbacD1Tables().catch(() => {})
+    } else {
+      console.error('[RBAC D1] listD1StaffAccessAll error:', err)
+    }
   }
   return map
 }

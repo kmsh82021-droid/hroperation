@@ -119,7 +119,12 @@ export default async function DashboardPage() {
       .lte("reminder_at", sevenDaysFromNowStr)
       .order("reminder_at", { ascending: true })
       .limit(5),
-    getNotifications().catch(() => ({ notifications: [], badgeCount: 0 })),
+    Promise.race([
+      getNotifications().catch(() => ({ notifications: [], badgeCount: 0 })),
+      new Promise<{ notifications: any[]; badgeCount: number }>((resolve) =>
+        setTimeout(() => resolve({ notifications: [], badgeCount: 0 }), 2500)
+      ),
+    ]),
   ])
 
   const enrichedBalances = leaveBalancesResult.balances
