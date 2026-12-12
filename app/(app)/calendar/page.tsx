@@ -11,13 +11,6 @@ import {
 export default async function CalendarPage(
   props: { searchParams?: Promise<{ month?: string }> }
 ) {
-  const govRes = await fetch('https://www.gov.uk/bank-holidays.json', { next: { revalidate: 86400 } })
-  const govData = await govRes.json()
-  const UK_PUBLIC_HOLIDAYS: { date: string; name: string }[] = govData['england-and-wales'].events.map((e: any) => ({
-    date: String(e.date),
-    name: String(e.title)
-  }))
-
   const searchParams = await props.searchParams
   const supabase = await createClient()
   const authCtx = await getCurrentUser()
@@ -28,6 +21,17 @@ export default async function CalendarPage(
 
   const currentMonthParam = searchParams?.month
   const baseDate = currentMonthParam ? parseISO(`${currentMonthParam}-01`) : new Date()
+  const year = baseDate.getFullYear()
+
+  // Indian National & Gazette Public Holidays (zero external network latency)
+  const INDIA_PUBLIC_HOLIDAYS: { date: string; name: string }[] = [
+    { date: `${year}-01-01`, name: "New Year's Day" },
+    { date: `${year}-01-26`, name: "Republic Day" },
+    { date: `${year}-08-15`, name: "Independence Day" },
+    { date: `${year}-10-02`, name: "Gandhi Jayanti" },
+    { date: `${year}-12-25`, name: "Christmas Day" },
+    { date: `${year + 1}-01-01`, name: "New Year's Day" },
+  ]
 
   const currentMonthStart = startOfMonth(baseDate)
   const currentMonthEnd = endOfMonth(baseDate)
@@ -37,6 +41,17 @@ export default async function CalendarPage(
   const calStartStr = format(calendarStart, "yyyy-MM-dd")
   const calEndStr = format(calendarEnd, "yyyy-MM-dd")
 
+  // Strict RBAC scope: Employees see ONLY their own attendance/WFH; Managers see own + direct reportees; Admin/HR/Founder see all
+  let allowedUserIds: string[] | null = null
+  if (!isAdmin && !isReception) {
+    const { data: reportRows } = await supabaseAdmin
+      .from("user_approvers")
+      .select("user_id")
+      .eq("approver_id", user.id)
+    const reportIds = (reportRows ?? []).map((r: { user_id: string }) => r.user_id).filter(Boolean)
+    allowedUserIds = Array.from(new Set([user.id, ...reportIds]))
+  }
+
   const { data: dbEvents } = await supabase
     .from("calendar_events")
     .select("*")
@@ -44,22 +59,24 @@ export default async function CalendarPage(
     .gte("event_date", format(subMonths(currentMonthStart, 2), "yyyy-MM-dd"))
     .order("event_date", { ascending: true })
 
-  const publicHolidays = UK_PUBLIC_HOLIDAYS
+  const publicHolidays = INDIA_PUBLIC_HOLIDAYS
     .filter(h => { const hd = parseISO(h.date); return hd >= calendarStart && hd <= calendarEnd })
     .map(h => ({
       id: `ph-${h.date}`,
       title: h.name,
       event_date: h.date,
       event_type: "holiday",
-      description: "UK Public Holiday",
+      description: "Public Holiday (India)",
       user_id: null as string | null,
     }))
 
-  const { data: wfhRecords } = await supabaseAdmin
+  let wfhQuery = supabaseAdmin
     .from("wfh_records")
     .select("user_id, wfh_date, wfh_type, user_profiles:user_id(full_name, display_name)")
     .gte("wfh_date", calStartStr)
     .lte("wfh_date", calEndStr)
+  if (allowedUserIds) wfhQuery = wfhQuery.in("user_id", allowedUserIds)
+  const { data: wfhRecords } = await wfhQuery
 
   const wfhTypeLabel = (t: string) => {
     if (t === 'half_am') return 'Morning'
@@ -84,13 +101,14 @@ export default async function CalendarPage(
   })
 
   // Running late entries (live SB1 uses status='late' + notes, no running_late/late_reason columns)
-  const { data: runningLateRecords } = await supabaseAdmin
+  let runningLateQuery = supabaseAdmin
     .from("attendance")
     .select("user_id, work_date, notes, user_profiles:user_id(full_name, display_name)")
     .eq("status", "late")
     .gte("work_date", calStartStr)
     .lte("work_date", calEndStr)
-    .returns<any[]>()
+  if (allowedUserIds) runningLateQuery = runningLateQuery.in("user_id", allowedUserIds)
+  const { data: runningLateRecords } = await runningLateQuery.returns<any[]>()
 
   const runningLateEvents = (runningLateRecords ?? []).map((r: any) => {
     const profile = r.user_profiles as any
@@ -106,13 +124,14 @@ export default async function CalendarPage(
   })
 
   // Attendance duration records (9h target: >=9h => 9/9 green P, <9h => X/9 red A)
-  const { data: attendanceRecords } = await supabaseAdmin
+  let attQuery = supabaseAdmin
     .from("attendance")
     .select("id, user_id, work_date, clock_in, clock_out, total_hours, status, user_profiles:user_id(full_name, display_name)")
     .not("clock_in", "is", null)
     .gte("work_date", calStartStr)
     .lte("work_date", calEndStr)
-    .returns<any[]>()
+  if (allowedUserIds) attQuery = attQuery.in("user_id", allowedUserIds)
+  const { data: attendanceRecords } = await attQuery.returns<any[]>()
 
   const attendanceEvents = (attendanceRecords ?? []).map((r: any) => {
     const profile = r.user_profiles as any
