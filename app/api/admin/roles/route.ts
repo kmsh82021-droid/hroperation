@@ -15,6 +15,7 @@ import {
 } from '@/lib/it-assets-d1'
 import { sanitizeHttpUrl } from '@/lib/security-utils'
 import { publishRoleToLinkedIn } from '@/lib/linkedin'
+import { bustCacheTags, cachedQuery, CACHE_TAGS } from '@/lib/vercel-cache'
 import {
   canManageCareerRoles,
   canReadCareerRoles,
@@ -40,11 +41,27 @@ export async function GET() {
     return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
   }
 
-  const [{ data, error }, scheduleMap, itAssetMap] = await Promise.all([
-    sb2.from('career_roles').select('*').order('created_at', { ascending: true }),
-    listRoleSchedulesFromD1().catch(() => new Map()),
-    listRoleItAssetsFromD1().catch(() => new Map()),
-  ])
+  const [{ data, error }, scheduleMap, itAssetMap] = await cachedQuery(
+    ['admin-career-roles-all'],
+    [CACHE_TAGS.CAREER_ROLES],
+    300,
+    async () => {
+      const [rolesRes, scheds, assets] = await Promise.all([
+        sb2.from('career_roles').select('*').order('created_at', { ascending: true }),
+        listRoleSchedulesFromD1().catch(() => new Map()),
+        listRoleItAssetsFromD1().catch(() => new Map()),
+      ])
+      return [
+        rolesRes,
+        Array.from(scheds.entries()),
+        Array.from(assets.entries()),
+      ] as const
+    }
+  ).then(([rolesRes, schedEntries, assetEntries]) => [
+    rolesRes,
+    new Map(schedEntries),
+    new Map(assetEntries),
+  ] as const)
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })
@@ -219,6 +236,8 @@ export async function POST(request: NextRequest) {
       collectionDate: body.it_asset_collection_date,
     }).catch(() => {})
   }
+
+  bustCacheTags(CACHE_TAGS.CAREER_ROLES)
 
   // Auto-post hiring announcement to LinkedIn Company Page (if LINKEDIN_ENABLE=1)
   const linkedInResult = await publishRoleToLinkedIn({
@@ -410,6 +429,7 @@ export async function PATCH(request: NextRequest) {
     }).catch(() => {})
   }
 
+  bustCacheTags(CACHE_TAGS.CAREER_ROLES)
   return NextResponse.json({ success: true })
 }
 
@@ -433,5 +453,6 @@ export async function DELETE(request: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   await deleteRoleScheduleInD1(recordId).catch(() => {})
   await deleteRoleItAssetInD1(recordId).catch(() => {})
+  bustCacheTags(CACHE_TAGS.CAREER_ROLES)
   return NextResponse.json({ success: true })
 }

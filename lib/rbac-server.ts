@@ -9,6 +9,7 @@ import { cache } from 'react'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { writeAuditLog } from '@/lib/audit'
+import { bustCacheTags, cachedQuery, CACHE_TAGS } from '@/lib/vercel-cache'
 import {
   type AccessLevel,
   type GranularPermission,
@@ -157,27 +158,33 @@ function parseD1AccessRow(row: D1StaffAccessRow) {
 export async function readD1StaffAccess(userId: string, email?: string | null) {
   if (!getD1Config()) return null
   const cleanEmail = email?.trim().toLowerCase() || ''
-  try {
-    // Fast single-query read without 5 sequential DDL calls on every serverless cold start
-    const rows = cleanEmail
-      ? await d1Query<D1StaffAccessRow>(
-          `SELECT * FROM staff_access_control WHERE user_id = ? OR lower(email) = ? LIMIT 1`,
-          [userId, cleanEmail]
-        )
-      : await d1Query<D1StaffAccessRow>(
-          `SELECT * FROM staff_access_control WHERE user_id = ? LIMIT 1`,
-          [userId]
-        )
-    if (rows && rows[0]) return parseD1AccessRow(rows[0])
-  } catch (err) {
-    const msg = String(err || '')
-    if (msg.toLowerCase().includes('no such table')) {
-      await ensureRbacD1Tables().catch(() => {})
-    } else {
-      console.error('[RBAC D1] readD1StaffAccess error:', err)
+  return cachedQuery(
+    ['d1-staff-access', userId, cleanEmail],
+    [CACHE_TAGS.STAFF_RBAC, CACHE_TAGS.USER_RBAC(userId)],
+    300,
+    async () => {
+      try {
+        const rows = cleanEmail
+          ? await d1Query<D1StaffAccessRow>(
+              `SELECT * FROM staff_access_control WHERE user_id = ? OR lower(email) = ? LIMIT 1`,
+              [userId, cleanEmail]
+            )
+          : await d1Query<D1StaffAccessRow>(
+              `SELECT * FROM staff_access_control WHERE user_id = ? LIMIT 1`,
+              [userId]
+            )
+        if (rows && rows[0]) return parseD1AccessRow(rows[0])
+      } catch (err) {
+        const msg = String(err || '')
+        if (msg.toLowerCase().includes('no such table')) {
+          await ensureRbacD1Tables().catch(() => {})
+        } else {
+          console.error('[RBAC D1] readD1StaffAccess error:', err)
+        }
+      }
+      return null
     }
-  }
-  return null
+  )
 }
 
 export async function listD1StaffAccessAll(): Promise<Map<string, ReturnType<typeof parseD1AccessRow>>> {
@@ -228,20 +235,39 @@ export const getServerAccessContext = cache(async function getServerAccessContex
 
   if (authError || !user) return null
 
-  const [{ data: profile }, { data: roleRows }, authAdminRes, d1Record] = await Promise.all([
-    supabaseAdmin
-      .from('user_profiles')
-      .select('id, email, full_name, display_name, gender, department_id, designation, phone, joining_date, is_active')
-      .eq('id', user.id)
-      .maybeSingle(),
-    supabaseAdmin.from('user_roles').select('role').eq('user_id', user.id),
-    supabaseAdmin.auth.admin.getUserById(user.id).catch(() => ({ data: { user: null } })),
+  const [{ profile, roleRows, adminUser }, d1Record] = await Promise.all([
+    cachedQuery(
+      ['sb1-user-ctx', user.id],
+      [CACHE_TAGS.STAFF_RBAC, CACHE_TAGS.USER_RBAC(user.id)],
+      180,
+      async () => {
+        const [{ data: p }, { data: r }, authRes] = await Promise.all([
+          supabaseAdmin
+            .from('user_profiles')
+            .select('id, email, full_name, display_name, gender, department_id, designation, phone, joining_date, is_active')
+            .eq('id', user.id)
+            .maybeSingle(),
+          supabaseAdmin.from('user_roles').select('role').eq('user_id', user.id),
+          supabaseAdmin.auth.admin.getUserById(user.id).catch(() => ({ data: { user: null } })),
+        ])
+        const au = authRes?.data?.user
+        return {
+          profile: p ?? null,
+          roleRows: r ?? [],
+          adminUser: au
+            ? {
+                app_metadata: au.app_metadata ?? {},
+                user_metadata: au.user_metadata ?? {},
+              }
+            : null,
+        }
+      }
+    ),
     readD1StaffAccess(user.id, user.email),
   ])
 
   const email = (user.email ?? profile?.email ?? '').trim().toLowerCase()
   const dbRoles = (roleRows ?? []).map((r: { role: string }) => String(r.role).toLowerCase())
-  const adminUser = authAdminRes?.data?.user
   const appMetadata = (adminUser?.app_metadata ?? user.app_metadata ?? {}) as StoredAccessMetadata
   const userMetadata = (adminUser?.user_metadata ?? user.user_metadata ?? {}) as Record<string, unknown>
 
@@ -465,28 +491,38 @@ export async function persistUserAccessControl(params: {
     appMetadata: newAppMeta as StoredAccessMetadata,
   })
 
+  bustCacheTags(CACHE_TAGS.STAFF_RBAC, CACHE_TAGS.USER_RBAC(params.targetUserId))
+
   return { ok: true, access: resolved }
 }
 
 // ── Department Heads in Cloudflare D1 ────────────────────────
 
 export async function getDepartmentHeadMap(): Promise<Map<string, string>> {
-  const map = new Map<string, string>()
-  try {
-    const ready = await ensureRbacD1Tables()
-    if (!ready) return map
-    const rows = await d1Query<{ department_id: string; head_user_id: string | null }>(
-      `SELECT department_id, head_user_id FROM org_department_heads`
-    )
-    for (const r of rows ?? []) {
-      if (r.department_id && r.head_user_id) {
-        map.set(r.department_id, r.head_user_id)
+  const entries = await cachedQuery<[string, string][]>(
+    ['d1-dept-heads'],
+    [CACHE_TAGS.ORG_HIERARCHY],
+    300,
+    async () => {
+      const result: [string, string][] = []
+      try {
+        const ready = await ensureRbacD1Tables()
+        if (!ready) return result
+        const rows = await d1Query<{ department_id: string; head_user_id: string | null }>(
+          `SELECT department_id, head_user_id FROM org_department_heads`
+        )
+        for (const r of rows ?? []) {
+          if (r.department_id && r.head_user_id) {
+            result.push([r.department_id, r.head_user_id])
+          }
+        }
+      } catch (err) {
+        console.error('[RBAC D1] getDepartmentHeadMap error:', err)
       }
+      return result
     }
-  } catch (err) {
-    console.error('[RBAC D1] getDepartmentHeadMap error:', err)
-  }
-  return map
+  )
+  return new Map(entries)
 }
 
 export async function setDepartmentHeadInD1(
@@ -506,6 +542,7 @@ export async function setDepartmentHeadInD1(
         [departmentId, headUserId, actorId, new Date().toISOString()]
       )
     }
+    bustCacheTags(CACHE_TAGS.ORG_HIERARCHY)
     return { ok: true }
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Failed to save department head' }

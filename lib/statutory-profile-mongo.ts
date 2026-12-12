@@ -1,5 +1,6 @@
 import { getMongoDb } from '@/lib/mongodb'
 import type { TaxRegime } from '@/lib/statutory-india'
+import { cachedQuery, bustCacheTags, CACHE_TAGS } from '@/lib/vercel-cache'
 
 export interface EmployeeStatutoryProfileDoc {
   user_id: string
@@ -64,12 +65,19 @@ async function ensureIndexes() {
 export async function getEmployeeStatutoryProfile(
   userId: string
 ): Promise<EmployeeStatutoryProfileDoc | null> {
-  await ensureIndexes()
-  const db = await getMongoDb()
-  const doc = await db
-    .collection<EmployeeStatutoryProfileDoc>('hr_employee_statutory_profiles')
-    .findOne({ user_id: userId }, { projection: { _id: 0 } })
-  return doc ?? null
+  return cachedQuery(
+    ['mongo-statutory-profile', userId],
+    [CACHE_TAGS.MONGO_STATUTORY, CACHE_TAGS.USER_STATUTORY(userId)],
+    300,
+    async () => {
+      await ensureIndexes()
+      const db = await getMongoDb()
+      const doc = await db
+        .collection<EmployeeStatutoryProfileDoc>('hr_employee_statutory_profiles')
+        .findOne({ user_id: userId }, { projection: { _id: 0 } })
+      return doc ?? null
+    }
+  )
 }
 
 export async function upsertEmployeeStatutoryProfile(
@@ -122,6 +130,8 @@ export async function upsertEmployeeStatutoryProfile(
     .collection<EmployeeStatutoryProfileDoc>('hr_employee_statutory_profiles')
     .updateOne({ user_id: userId }, { $set: next }, { upsert: true })
 
+  bustCacheTags(CACHE_TAGS.MONGO_STATUTORY, CACHE_TAGS.USER_STATUTORY(userId))
+
   return next
 }
 
@@ -129,12 +139,19 @@ export async function getEmployeeTaxDeclaration(
   userId: string,
   financialYear = getCurrentIndianFinancialYear()
 ): Promise<EmployeeTaxDeclarationDoc | null> {
-  await ensureIndexes()
-  const db = await getMongoDb()
-  const doc = await db
-    .collection<EmployeeTaxDeclarationDoc>('hr_tax_declarations')
-    .findOne({ user_id: userId, financial_year: financialYear }, { projection: { _id: 0 } })
-  return doc ?? null
+  return cachedQuery(
+    ['mongo-tax-declaration', userId, financialYear],
+    [CACHE_TAGS.MONGO_STATUTORY, CACHE_TAGS.USER_STATUTORY(userId)],
+    300,
+    async () => {
+      await ensureIndexes()
+      const db = await getMongoDb()
+      const doc = await db
+        .collection<EmployeeTaxDeclarationDoc>('hr_tax_declarations')
+        .findOne({ user_id: userId, financial_year: financialYear }, { projection: { _id: 0 } })
+      return doc ?? null
+    }
+  )
 }
 
 export async function upsertEmployeeTaxDeclaration(
@@ -173,6 +190,8 @@ export async function upsertEmployeeTaxDeclaration(
       { $set: doc },
       { upsert: true }
     )
+
+  bustCacheTags(CACHE_TAGS.MONGO_STATUTORY, CACHE_TAGS.USER_STATUTORY(userId))
 
   return doc
 }

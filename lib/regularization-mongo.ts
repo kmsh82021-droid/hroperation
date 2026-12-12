@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { getMongoDb } from '@/lib/mongodb'
+import { bustCacheTags, cachedQuery, CACHE_TAGS } from '@/lib/vercel-cache'
 
 export type RegularizationType = 'full_day' | 'half_day'
 export type RegularizationStatus = 'pending' | 'approved' | 'rejected' | 'flagged_misuse'
@@ -83,6 +84,7 @@ export async function createRegularizationRequest(params: {
     updated_at: now,
   }
   await db.collection<RegularizationRequestDoc>(COL).insertOne(doc)
+  bustCacheTags(CACHE_TAGS.MONGO_REGULARIZATIONS)
   return doc
 }
 
@@ -92,25 +94,34 @@ export async function listRegularizationRequests(filter: {
   all?: boolean
   monthKey?: string
 }): Promise<RegularizationRequestDoc[]> {
-  await ensureIndexes()
-  const db = await getMongoDb()
-  const query: Record<string, unknown> = {}
-  if (!filter.all) {
-    if (filter.managerId && filter.userId) {
-      query.$or = [{ user_id: filter.userId }, { manager_id: filter.managerId }]
-    } else if (filter.managerId) {
-      query.manager_id = filter.managerId
-    } else if (filter.userId) {
-      query.user_id = filter.userId
+  const key = [
+    'mongo-regularizations',
+    filter.all ? 'all' : 'scoped',
+    filter.userId || '',
+    filter.managerId || '',
+    filter.monthKey || '',
+  ]
+  return cachedQuery(key, [CACHE_TAGS.MONGO_REGULARIZATIONS], 120, async () => {
+    await ensureIndexes()
+    const db = await getMongoDb()
+    const query: Record<string, unknown> = {}
+    if (!filter.all) {
+      if (filter.managerId && filter.userId) {
+        query.$or = [{ user_id: filter.userId }, { manager_id: filter.managerId }]
+      } else if (filter.managerId) {
+        query.manager_id = filter.managerId
+      } else if (filter.userId) {
+        query.user_id = filter.userId
+      }
     }
-  }
-  if (filter.monthKey) query.month_key = filter.monthKey
-  return db
-    .collection<RegularizationRequestDoc>(COL)
-    .find(query)
-    .sort({ created_at: -1 })
-    .limit(200)
-    .toArray()
+    if (filter.monthKey) query.month_key = filter.monthKey
+    return db
+      .collection<RegularizationRequestDoc>(COL)
+      .find(query, { projection: { _id: 0 } })
+      .sort({ created_at: -1 })
+      .limit(200)
+      .toArray()
+  })
 }
 
 export async function getRegularizationById(id: string): Promise<RegularizationRequestDoc | null> {
@@ -143,5 +154,6 @@ export async function updateRegularizationStatus(params: {
       },
     }
   )
+  bustCacheTags(CACHE_TAGS.MONGO_REGULARIZATIONS)
   return getRegularizationById(params.id)
 }

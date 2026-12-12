@@ -2,6 +2,7 @@ import { revalidatePath } from 'next/cache'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getMongoDb } from '@/lib/mongodb'
 import { writeAuditLog } from '@/lib/audit'
+import { bustCacheTags, CACHE_TAGS } from '@/lib/vercel-cache'
 import { isFounderEmail, type AccessLevel } from '@/lib/rbac'
 import {
   getDepartmentHeadMap,
@@ -44,6 +45,7 @@ async function ensureHierarchyIndexes() {
 }
 
 export function revalidateHierarchyPaths() {
+  bustCacheTags(CACHE_TAGS.ORG_HIERARCHY, CACHE_TAGS.STAFF_RBAC)
   try {
     revalidatePath('/')
     revalidatePath('/settings')
