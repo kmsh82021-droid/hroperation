@@ -5,6 +5,7 @@
 // ============================================================
 
 import { randomUUID } from 'node:crypto'
+import { cache } from 'react'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { writeAuditLog } from '@/lib/audit'
@@ -215,9 +216,10 @@ export interface ServerAccessContext {
 
 /**
  * Resolves the authenticated session user's full server-side RBAC context.
- * Uses only live SB1 columns and merges auth.app_metadata + D1 staff_access_control.
+ * Uses React.cache() for per-request deduplication so parallel/nested RSC calls
+ * only execute Auth + SB1 + D1 lookups ONCE per page render.
  */
-export async function getServerAccessContext(): Promise<ServerAccessContext | null> {
+export const getServerAccessContext = cache(async function getServerAccessContextImpl(): Promise<ServerAccessContext | null> {
   const supabase = await createClient()
   const {
     data: { user },
@@ -270,7 +272,7 @@ export async function getServerAccessContext(): Promise<ServerAccessContext | nu
     dbRoles: dbRoles.length > 0 ? dbRoles : access.dbRoles,
     access,
   }
-}
+})
 
 /**
  * Resolves access control for any target userId + email.
