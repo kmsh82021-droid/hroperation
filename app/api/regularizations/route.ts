@@ -103,17 +103,25 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const { data: profile } = await supabaseAdmin
-    .from('user_profiles')
-    .select('id, full_name, email')
-    .eq('id', caller.userId)
-    .maybeSingle()
+  const [{ data: profile }, { data: approverRow }] = await Promise.all([
+    supabaseAdmin
+      .from('user_profiles')
+      .select('id, full_name, email')
+      .eq('id', caller.userId)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('user_approvers')
+      .select('approver_id')
+      .eq('user_id', caller.userId)
+      .limit(1)
+      .maybeSingle(),
+  ])
 
   const created = await createRegularizationRequest({
     userId: caller.userId,
     employeeName: profile?.full_name || caller.displayName,
     employeeEmail: profile?.email || caller.email,
-    managerId: null,
+    managerId: (approverRow as { approver_id?: string } | null)?.approver_id ?? null,
     targetDate,
     type,
     reason,
@@ -178,7 +186,31 @@ export async function PATCH(request: NextRequest) {
     action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'flagged_misuse'
 
   let misconductCaseId: string | null = null
-  if (action === 'flag_misuse') {
+  if (action === 'approve') {
+    // Credit regularized day in SB1 attendance so payroll & efficiency include it
+    try {
+      const hours = existing.type === 'half_day' ? 4.5 : 9
+      const clockInIso = `${existing.target_date}T04:30:00.000Z` // 10:00 AM IST
+      const clockOutIso =
+        existing.type === 'half_day'
+          ? `${existing.target_date}T09:00:00.000Z` // 2:30 PM IST
+          : `${existing.target_date}T13:30:00.000Z` // 7:00 PM IST
+      await (supabaseAdmin as any).from('attendance').upsert(
+        {
+          user_id: existing.user_id,
+          work_date: existing.target_date,
+          clock_in: clockInIso,
+          clock_out: clockOutIso,
+          total_hours: hours,
+          status: 'present',
+          notes: `Regularized (${existing.type === 'half_day' ? 'Half Day' : 'Full Day'}) — Approved by ${caller.displayName}`,
+        },
+        { onConflict: 'user_id,work_date' }
+      )
+    } catch {
+      // Non-fatal
+    }
+  } else if (action === 'flag_misuse') {
     // Notify employee & record formal misconduct warning email
     misconductCaseId = `MISUSE-${existing.id.slice(0, 8).toUpperCase()}`
     try {

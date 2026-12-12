@@ -90,7 +90,7 @@ const navGroups: NavGroup[] = [
         tiers: ["director", "hr_admin", "hr_executive", "accounts", "it_admin", "reception", "manager", "employee", "intern"],
       },
       { href: "/admin/timesheets", label: "My Timesheet", icon: FileSpreadsheet, tiers: ["founder", "admin"] },
-      { href: "/corrections", label: "Corrections", icon: FileEdit, tiers: ALL_TIERS },
+      { href: "/corrections", label: "Regularization", icon: FileEdit, tiers: ALL_TIERS },
       { href: "/leave", label: "Leave", icon: CalendarDays, tiers: ALL_TIERS },
       { href: "/diary", label: "Diary (Private)", icon: BookOpen, tiers: ALL_TIERS },
       { href: "/expenses", label: "Expenses", icon: Receipt, tiers: ALL_TIERS },
