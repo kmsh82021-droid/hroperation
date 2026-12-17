@@ -99,6 +99,11 @@ function dayStatusBadge(status: DayPayBreakdown["dayStatus"]) {
         label: "Full Day (100%)",
         cls: "bg-emerald-500/15 text-emerald-500 border-emerald-500/30",
       }
+    case "public_holiday":
+      return {
+        label: "Festive Holiday (100%)",
+        cls: "bg-emerald-500/15 text-emerald-500 border-emerald-500/30",
+      }
     case "partial_day":
       return {
         label: "Prorated Hours",

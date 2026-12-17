@@ -17,6 +17,7 @@ import {
 } from '@/lib/rbac-server'
 import { canViewTargetCompensation } from '@/lib/rbac'
 import { getUserLeaveBalancesForYear } from '@/lib/leave-balance-server'
+import { fetchBankHolidays } from '@/lib/helpers'
 
 export const dynamic = 'force-dynamic'
 
@@ -199,6 +200,8 @@ export async function GET(request: NextRequest) {
       return p.id === caller.userId || directReportIds.has(p.id)
     })
 
+    const publicHolidays = await fetchBankHolidays()
+
     const team = profiles.map((p: any) => {
       const emailKey = (p.email || '').trim().toLowerCase()
       const assignment = assignmentsByUserId.get(p.id) ?? assignmentsByEmail.get(emailKey) ?? null
@@ -229,6 +232,7 @@ export async function GET(request: NextRequest) {
         attendanceRecords: attByUser.get(p.id) ?? [],
         leaveRequests: leavesByUser.get(p.id) ?? [],
         wfhRecords: wfhByUser.get(p.id) ?? [],
+        publicHolidays,
       })
 
       return {
@@ -371,6 +375,8 @@ export async function GET(request: NextRequest) {
   const dailyTargetHours = Number(assignment?.daily_target_hours) || 9
   const workingDaysPerMonth = Number(assignment?.working_days_per_month) || 26
 
+  const publicHolidays = await fetchBankHolidays()
+
   const payroll = computeMonthlyPayroll({
     year,
     month,
@@ -384,6 +390,7 @@ export async function GET(request: NextRequest) {
     attendanceRecords: (attRes.data || []) as AttendanceRecordInput[],
     leaveRequests: (leavesRes.data || []) as LeaveRequestInput[],
     wfhRecords: (wfhRes.data || []) as WfhRecordInput[],
+    publicHolidays,
   })
 
   const approvedPaidLeaveUsedThisYear = (yearLeavesRes.data || [])

@@ -253,7 +253,13 @@ export default function PublicOfferAcceptancePage() {
                 <Clock className="h-3.5 w-3.5 text-orange-400" /> Work Timings &amp; Pay Grade
               </p>
               <p className="font-semibold mt-0.5">
-                {offer.work_timings} ({offer.daily_target_hours}h/day)
+                {/10:00\s*AM\s*[-–—]\s*6:30\s*PM/i.test(offer.work_timings || "")
+                  ? "Mon–Sat, 9:00 AM – 6:00 PM IST (Flexible — 9 Hours Daily)"
+                  : offer.work_timings}{" "}
+                ({offer.daily_target_hours}h/day)
+              </p>
+              <p className="text-[11px] text-zinc-400 mt-1 leading-relaxed">
+                Flexible timings (e.g. 3:00 PM – 12:00 AM completes 9h; Recommended 9:00 AM – 6:00 PM IST). Max 9.0h counted/day; minimum 8.5h required for a Full Day.
               </p>
             </div>
             <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5">
@@ -318,6 +324,10 @@ export default function PublicOfferAcceptancePage() {
                 {offer.medical_leaves} Medical Leaves
               </span>
             </div>
+            <p className="text-zinc-400 pt-1 leading-relaxed">
+              <strong className="text-emerald-300">Festive &amp; National Holidays: </strong>
+              Apart from your leave allowance above, Company Festive &amp; National Holidays (such as Republic Day, Holi, Independence Day, Diwali, etc.) are observed separately and are <strong>not</strong> counted or deducted from your leaves.
+            </p>
             {offer.leave_clauses && (
               <p className="text-zinc-400 whitespace-pre-line pt-1 leading-relaxed">
                 <strong className="text-zinc-200">Leave Clauses: </strong>

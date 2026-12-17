@@ -7,6 +7,8 @@ import {
   canBypassClockInVerification,
   getMissingOnboardingCertificates,
 } from "@/lib/rbac"
+import { getIstDateString } from "@/lib/payroll"
+import { addUtcDays } from "@/lib/absconding-engine"
 
 export const dynamic = "force-dynamic"
 
@@ -16,19 +18,21 @@ export default async function AttendancePage() {
 
   const supabase = await createClient()
   const userId = caller.userId
-  const today = new Date().toISOString().split("T")[0]
+  const today = getIstDateString()
+  const yesterday = addUtcDays(today, -1)
 
   // Get this week's attendance records for the logged-in user (capped at today — no future pre-logs)
   const weekStart = new Date()
   weekStart.setDate(weekStart.getDate() - weekStart.getDay() + 1) // Monday
   weekStart.setHours(0, 0, 0, 0)
+  const queryStart = weekStart.toISOString().split("T")[0] < yesterday ? weekStart.toISOString().split("T")[0] : yesterday
 
   const [{ data: records }, { data: wfhRecord }] = await Promise.all([
     supabase
       .from("attendance")
       .select("*")
       .eq("user_id", userId)
-      .gte("work_date", weekStart.toISOString().split("T")[0])
+      .gte("work_date", queryStart)
       .lte("work_date", today)
       .order("work_date", { ascending: true }),
     supabase
@@ -39,7 +43,17 @@ export default async function AttendancePage() {
       .maybeSingle(),
   ])
 
-  const todayRecord = records?.find(r => r.work_date === today) ?? null
+  const nowMs = Date.now()
+  const todayRecord =
+    records?.find(r => r.work_date === today) ??
+    records?.find(
+      r =>
+        r.work_date === yesterday &&
+        r.clock_in &&
+        !r.clock_out &&
+        nowMs - new Date(r.clock_in).getTime() <= 18 * 3_600_000
+    ) ??
+    null
 
   const canBypassVerification = canBypassClockInVerification(caller.access.accessLevel)
   let missingCerts: string[] = []

@@ -32,7 +32,7 @@ test('completing 9 hours between clock-in and clock-out completes the full day p
   assert.equal(day.earnedPay, 900)
 })
 
-test('working more than 9 hours is capped at 100% of that day pay grade', () => {
+test('working more than 9 hours is capped strictly at 9.0 counted hours and 100% of that day pay grade', () => {
   const day = evaluateDayPay({
     date: '2026-12-01',
     today: '2026-12-10',
@@ -41,13 +41,76 @@ test('working more than 9 hours is capped at 100% of that day pay grade', () => 
     attendance: {
       work_date: '2026-12-01',
       clock_in: '2026-12-01T04:00:00Z',
-      clock_out: '2026-12-01T15:00:00Z', // 11h
+      clock_out: '2026-12-01T15:00:00Z', // 11h raw -> capped at 9h
     },
   })
-  assert.equal(day.workedHours, 11)
+  assert.equal(day.workedHours, 9)
   assert.equal(day.dayStatus, 'full_day')
   assert.equal(day.payFraction, 1)
   assert.equal(day.earnedPay, 900)
+})
+
+test('flexible afternoon-to-midnight shift (3:00 PM IST to 12:00 AM IST) completes 9h full day', () => {
+  const day = evaluateDayPay({
+    date: '2026-12-01',
+    today: '2026-12-10',
+    dailyRate: 900,
+    dailyTargetHours: 9,
+    attendance: {
+      work_date: '2026-12-01',
+      clock_in: '2026-12-01T09:30:00Z', // 3:00 PM IST
+      clock_out: '2026-12-01T18:30:00Z', // 12:00 AM midnight IST
+    },
+  })
+  assert.equal(day.workedHours, 9)
+  assert.equal(day.dayStatus, 'full_day')
+  assert.equal(day.earnedPay, 900)
+})
+
+test('8.5h threshold: >= 8.5h qualifies as full_day while < 8.5h (e.g. 8.4h) is partial_day (no full day)', () => {
+  const day85 = evaluateDayPay({
+    date: '2026-12-01',
+    today: '2026-12-10',
+    dailyRate: 900,
+    dailyTargetHours: 9,
+    attendance: {
+      work_date: '2026-12-01',
+      clock_in: '2026-12-01T03:30:00Z',
+      clock_out: '2026-12-01T12:00:00Z', // 8.5h
+    },
+  })
+  assert.equal(day85.workedHours, 8.5)
+  assert.equal(day85.dayStatus, 'full_day')
+  assert.equal(day85.payFraction, 1)
+  assert.equal(day85.earnedPay, 900)
+
+  const day84 = evaluateDayPay({
+    date: '2026-12-02',
+    today: '2026-12-10',
+    dailyRate: 900,
+    dailyTargetHours: 9,
+    attendance: {
+      work_date: '2026-12-02',
+      clock_in: '2026-12-02T03:30:00Z',
+      clock_out: '2026-12-02T11:54:00Z', // 8.4h (< 8.5h => no full day)
+    },
+  })
+  assert.equal(day84.workedHours, 8.4)
+  assert.equal(day84.dayStatus, 'partial_day')
+  assert.equal(day84.earnedPay, 840)
+})
+
+test('festive/national holidays grant 100% paid holiday without consuming leave', () => {
+  const holiDay = evaluateDayPay({
+    date: '2026-03-04', // Holi 2026 (Wednesday)
+    today: '2026-03-10',
+    dailyRate: 900,
+    dailyTargetHours: 9,
+    publicHolidays: new Set(['2026-03-04', '2026-01-26', '2026-11-08']),
+  })
+  assert.equal(holiDay.dayStatus, 'public_holiday')
+  assert.equal(holiDay.payFraction, 1)
+  assert.equal(holiDay.earnedPay, 900)
 })
 
 test('break time is deducted when both break_start and break_end are present', () => {

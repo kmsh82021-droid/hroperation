@@ -299,7 +299,10 @@ export async function POST(request: NextRequest) {
         : role.track === 'Full-Time'
         ? 30
         : 15,
-    work_timings: role.work_timings || 'Mon–Sat, 10:00 AM – 6:30 PM IST',
+    work_timings:
+      role.work_timings && !/10:00\s*AM\s*[-–—]\s*6:30\s*PM/i.test(role.work_timings)
+        ? role.work_timings
+        : 'Mon–Sat, 9:00 AM – 6:00 PM IST (Flexible — 9 Hours Daily)',
     leaves_per_week: leavesPerWeek,
     leaves_per_month: leavesPerMonth,
     leaves_per_year: leavesPerYear,

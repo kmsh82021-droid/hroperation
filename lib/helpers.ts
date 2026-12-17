@@ -5,6 +5,10 @@
 // ============================================================
 
 import { supabaseAdmin } from '@/lib/supabase/admin'
+import {
+    MAX_CREDITED_DAILY_HOURS,
+    getIndianFestiveHolidaysSet,
+} from '@/lib/indian-festive-holidays'
 
 export async function generateVisitorReferenceCode(visitDate: string): Promise<string> {
     const year = new Date(visitDate).getFullYear()
@@ -41,39 +45,58 @@ export function formatDateTime(date: string | Date): string {
     }).format(typeof date === 'string' ? new Date(date) : date)
 }
 
-// Fetch England & Wales bank holidays from the UK Gov API.
-// Returns a Set of date strings like "2026-04-03".
+// Fetch Zivic Nexus Indian Festive & National Holidays + any company-wide holiday calendar_events.
+// Festive holidays (Holi, Diwali, Republic Day, Independence Day, etc.) are NEVER counted/deducted in leaves.
 export async function fetchBankHolidays(): Promise<Set<string>> {
+    const holidays = getIndianFestiveHolidaysSet()
     try {
-        const res = await fetch('https://www.gov.uk/bank-holidays.json', { next: { revalidate: 86400 } })
-        if (!res.ok) return new Set()
-        const data = await res.json()
-        const events: { date: string }[] = data['england-and-wales']?.events ?? []
-        return new Set(events.map(e => e.date))
+        const { data } = await (supabaseAdmin as any)
+            .from('calendar_events')
+            .select('event_date, event_end_date')
+            .eq('event_type', 'holiday')
+            .eq('is_company_wide', true)
+
+        for (const ev of (data ?? []) as Array<{ event_date?: string; event_end_date?: string | null }>) {
+            if (!ev.event_date) continue
+            const start = new Date(ev.event_date)
+            const end = ev.event_end_date ? new Date(ev.event_end_date) : start
+            if (Number.isNaN(start.getTime())) continue
+            const cursor = new Date(start)
+            let guard = 0
+            while (cursor <= end && guard < 60) {
+                holidays.add(cursor.toISOString().slice(0, 10))
+                cursor.setUTCDate(cursor.getUTCDate() + 1)
+                guard++
+            }
+        }
     } catch {
-        return new Set()
+        // Fallback to built-in Indian festive holidays if DB query fails
     }
+    return holidays
 }
 
 const DOW_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const
 
 // Fetch the employee's contracted days from work_schedules.
-// Returns a Set of day keys they work (e.g. {"mon","tue","wed","thu"}).
-// Falls back to Mon–Fri if no schedule exists.
+// Falls back to Zivic Nexus standard Mon–Sat (6-day week) if no custom schedule exists.
 async function fetchWorkedDays(userId: string): Promise<Set<string>> {
     const { data } = await (supabaseAdmin as any)
         .from('work_schedules')
-        .select('hours_by_day')
+        .select('work_days, hours_by_day')
         .eq('user_id', userId)
-        .single()
+        .maybeSingle()
 
-    if (!data?.hours_by_day) {
-        // No schedule — default to Mon–Fri
-        return new Set(['mon', 'tue', 'wed', 'thu', 'fri'])
+    if (Array.isArray(data?.work_days) && data.work_days.length > 0) {
+        return new Set(data.work_days.map((d: string) => String(d).toLowerCase()))
     }
 
-    const hbd = data.hours_by_day as Record<string, number>
-    return new Set(DOW_KEYS.filter(d => (hbd[d] ?? 0) > 0))
+    if (data?.hours_by_day) {
+        const hbd = data.hours_by_day as Record<string, number>
+        const active = DOW_KEYS.filter(d => (hbd[d] ?? 0) > 0)
+        if (active.length > 0) return new Set(active)
+    }
+
+    return new Set(['mon', 'tue', 'wed', 'thu', 'fri', 'sat'])
 }
 
 export async function calcWorkingDays(
@@ -86,7 +109,7 @@ export async function calcWorkingDays(
 
     const [bankHolidays, workedDays] = await Promise.all([
         fetchBankHolidays(),
-        userId ? fetchWorkedDays(userId) : Promise.resolve(new Set(['mon', 'tue', 'wed', 'thu', 'fri'])),
+        userId ? fetchWorkedDays(userId) : Promise.resolve(new Set(['mon', 'tue', 'wed', 'thu', 'fri', 'sat'])),
     ])
 
     const startDate = new Date(start)
@@ -97,7 +120,7 @@ export async function calcWorkingDays(
     while (current <= endDate) {
         const dayKey = DOW_KEYS[current.getDay()]
         const iso = current.toISOString().slice(0, 10)
-        // Only count days the employee is contracted to work, and not bank holidays
+        // Only count contracted working days, excluding festive & national holidays
         if (workedDays.has(dayKey) && !bankHolidays.has(iso)) days++
         current.setDate(current.getDate() + 1)
     }
@@ -123,5 +146,5 @@ export function calcHoursWorked(
         worked -= (beMs - bsMs)
     }
 
-    return Math.max(0, worked / (1000 * 60 * 60))
+    return Math.min(MAX_CREDITED_DAILY_HOURS, Math.max(0, worked / (1000 * 60 * 60)))
 }

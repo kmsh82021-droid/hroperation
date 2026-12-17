@@ -17,6 +17,7 @@ import {
   maskPan,
 } from '@/lib/statutory-profile-mongo'
 import { generatePayslipPdfBuffer } from '@/lib/payslip-pdf'
+import { fetchBankHolidays } from '@/lib/helpers'
 
 export const dynamic = 'force-dynamic'
 
@@ -143,6 +144,7 @@ export async function GET(request: NextRequest) {
   const isIntern =
     String(assign?.track || '').toLowerCase() === 'internship' || /intern/i.test(String(roleTitle))
   const joinedDate = assign?.joined_date || ''
+  const publicHolidays = await fetchBankHolidays()
 
   const payroll = computeMonthlyPayroll({
     year,
@@ -156,6 +158,7 @@ export async function GET(request: NextRequest) {
     attendanceRecords: (attRes.data ?? []) as any[],
     leaveRequests: (leavesRes.data ?? []) as any[],
     wfhRecords: (wfhRes.data ?? []) as any[],
+    publicHolidays,
   })
 
   const earnedGross = round2(payroll.summary.totalEarnedPay)

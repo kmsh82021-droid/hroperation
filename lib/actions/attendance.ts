@@ -5,6 +5,10 @@ import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { sendWfhEmail, sendEarlyClockOutEmail, sendRunningLateEmail } from '@/lib/email'
 import { getEmailFlags } from '@/lib/actions/app-settings'
+import {
+    MAX_CREDITED_DAILY_HOURS,
+    MIN_FULL_DAY_HOURS,
+} from '@/lib/indian-festive-holidays'
 
 export async function getLiveStaffAttendance(): Promise<{
     id: string
@@ -88,8 +92,8 @@ export async function checkWfhClockInBlock(userId: string, today: string): Promi
         return 'You are working from home today — no clock-in required.'
     }
 
-    const ukHour = new Date().toLocaleString('en-GB', { timeZone: 'Europe/London', hour: 'numeric', hour12: false })
-    const hour = parseInt(ukHour)
+    const istHour = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false })
+    const hour = parseInt(istHour)
 
     if (wfh.wfh_type === 'half_am' && hour < 12) {
         return 'You are working from home this morning — you can clock in after 12:00.'
@@ -166,12 +170,14 @@ export async function submitEarlyLeave(
     if (clockIn) {
         let workedMs = now.getTime() - new Date(clockIn).getTime()
         if (breakStart && breakEnd) workedMs -= new Date(breakEnd).getTime() - new Date(breakStart).getTime()
-        totalHours = Math.max(0, workedMs / (1000 * 60 * 60))
+        totalHours = Math.min(MAX_CREDITED_DAILY_HOURS, Math.max(0, workedMs / (1000 * 60 * 60)))
     }
+
+    const attStatus = totalHours >= MIN_FULL_DAY_HOURS ? 'present' : 'half_day'
 
     const { error } = await supabase
         .from('attendance')
-        .update({ clock_out: nowIso, status: 'present', total_hours: parseFloat(totalHours.toFixed(2)), early_leave: true, early_leave_reason: reason })
+        .update({ clock_out: nowIso, status: attStatus as any, total_hours: parseFloat(totalHours.toFixed(2)), early_leave: true, early_leave_reason: reason })
         .eq('user_id', userId)
         .eq('work_date', today)
 

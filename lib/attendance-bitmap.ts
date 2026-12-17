@@ -51,31 +51,51 @@ export function getDaysInMonth(year: number, month1to12: number): number {
   return new Date(Date.UTC(year, month1to12, 0)).getUTCDate()
 }
 
+const MAX_CREDITED_DAILY_HOURS = 9
+const MIN_FULL_DAY_HOURS = 8.5
+
 export function classifyAttendanceRow(row: DailyAttendanceInput): {
   code: DayBitmapCode
   hours: number
 } {
   const statusLower = String(row.status || '').toLowerCase()
   const notesLower = String(row.notes || '').toLowerCase()
-  const rawHours = Number(row.total_hours)
-  const hours = Number.isFinite(rawHours) && rawHours > 0 ? Math.round(rawHours * 100) / 100 : 0
+  let computedRaw = Number(row.total_hours)
+  if ((!Number.isFinite(computedRaw) || computedRaw <= 0) && row.clock_in && row.clock_out) {
+    computedRaw = Math.max(
+      0,
+      (new Date(row.clock_out).getTime() - new Date(row.clock_in).getTime()) / 3_600_000
+    )
+  }
+  const capped =
+    Number.isFinite(computedRaw) && computedRaw > 0
+      ? Math.min(MAX_CREDITED_DAILY_HOURS, computedRaw)
+      : 0
+  const hours = Math.round(capped * 100) / 100
 
   if (statusLower === 'leave' || statusLower === 'on_leave') {
     return { code: 'L', hours: 0 }
   }
   if (notesLower.includes('regularized')) {
-    return { code: 'R', hours: hours || 9 }
+    return { code: 'R', hours: hours || MAX_CREDITED_DAILY_HOURS }
   }
   if (!row.clock_in) {
+    if (statusLower === 'present' && notesLower.startsWith('wfh')) {
+      return { code: 'P', hours: MAX_CREDITED_DAILY_HOURS }
+    }
     return { code: '0', hours: 0 }
   }
-  if (!row.clock_out && hours < 4) {
-    return { code: 'I', hours }
+  if (!row.clock_out) {
+    return { code: 'I', hours: 0 }
   }
-  if (hours >= 4 && hours < 7) {
+  // Minimum 8.5 hours required for Full Day 'P' (< 8.5h = no full day)
+  if (hours >= MIN_FULL_DAY_HOURS) {
+    return { code: 'P', hours }
+  }
+  if (hours >= 4) {
     return { code: 'H', hours }
   }
-  return { code: 'P', hours: hours || 9 }
+  return { code: 'I', hours }
 }
 
 export function encodeMonthlyAttendanceBitmap(

@@ -10,6 +10,7 @@ import {
   round2,
 } from '@/lib/payroll'
 import { computeStatutoryCompensation } from '@/lib/statutory-india'
+import { fetchBankHolidays } from '@/lib/helpers'
 
 export const dynamic = 'force-dynamic'
 
@@ -153,6 +154,8 @@ export async function GET(request: NextRequest) {
 
   const lines = [headers.map(csvEscape).join(',')]
 
+  const publicHolidays = await fetchBankHolidays()
+
   for (const p of activeProfiles) {
     const assign = assignByEmail.get(p.email.toLowerCase()) ?? null
     const grossContract = Number(assign?.monthly_salary ?? assign?.stipend_amount ?? 0)
@@ -180,6 +183,7 @@ export async function GET(request: NextRequest) {
       attendanceRecords: userAtt,
       leaveRequests: leavesByUser.get(p.id) ?? [],
       wfhRecords: wfhByUser.get(p.id) ?? [],
+      publicHolidays,
     })
 
     const earnedGross = round2(payroll.summary.totalEarnedPay)

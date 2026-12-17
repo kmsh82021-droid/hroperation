@@ -190,11 +190,11 @@ export async function PATCH(request: NextRequest) {
     // Credit regularized day in SB1 attendance so payroll & efficiency include it
     try {
       const hours = existing.type === 'half_day' ? 4.5 : 9
-      const clockInIso = `${existing.target_date}T04:30:00.000Z` // 10:00 AM IST
+      const clockInIso = `${existing.target_date}T03:30:00.000Z` // 9:00 AM IST
       const clockOutIso =
         existing.type === 'half_day'
-          ? `${existing.target_date}T09:00:00.000Z` // 2:30 PM IST
-          : `${existing.target_date}T13:30:00.000Z` // 7:00 PM IST
+          ? `${existing.target_date}T08:00:00.000Z` // 1:30 PM IST
+          : `${existing.target_date}T12:30:00.000Z` // 6:00 PM IST
       await (supabaseAdmin as any).from('attendance').upsert(
         {
           user_id: existing.user_id,

@@ -13,6 +13,21 @@
 // 5. Half-day approved paid leave (0.5 day) combines with worked hours (capped at 1.0 day).
 // ============================================================
 
+const MAX_CREDITED_DAILY_HOURS = 9
+const MIN_FULL_DAY_HOURS = 8.5
+
+function capDailyWorkedHours(rawHours: number, maxHours: number = MAX_CREDITED_DAILY_HOURS): number {
+  if (!Number.isFinite(rawHours) || rawHours <= 0) return 0
+  const cap = Number.isFinite(maxHours) && maxHours > 0 ? maxHours : MAX_CREDITED_DAILY_HOURS
+  return Math.min(cap, rawHours)
+}
+
+function getMinFullDayHours(targetHours: number = MAX_CREDITED_DAILY_HOURS): number {
+  if (!Number.isFinite(targetHours) || targetHours <= 0) return MIN_FULL_DAY_HOURS
+  if (targetHours === 9) return MIN_FULL_DAY_HOURS
+  return Math.max(0.5, Math.round((targetHours - 0.5) * 100) / 100)
+}
+
 export interface AttendanceRecordInput {
   work_date: string // YYYY-MM-DD
   clock_in?: string | null
@@ -42,6 +57,7 @@ export interface WfhRecordInput {
 export type DayPayStatus =
   | 'full_day'
   | 'partial_day'
+  | 'public_holiday'
   | 'approved_leave_full'
   | 'approved_leave_half'
   | 'unpaid_leave'
@@ -146,7 +162,7 @@ export function deriveWeeklyOffDays(
  */
 export function computeWorkedHours(
   record: AttendanceRecordInput | null | undefined,
-  opts: { isToday?: boolean; nowIso?: string } = {}
+  opts: { isToday?: boolean; nowIso?: string; maxDailyHours?: number } = {}
 ): {
   workedHours: number
   elapsedHours: number | null
@@ -156,6 +172,11 @@ export function computeWorkedHours(
   if (!record) {
     return { workedHours: 0, elapsedHours: null, inProgress: false, missingClockOut: false }
   }
+
+  const maxCap =
+    opts.maxDailyHours != null && Number.isFinite(opts.maxDailyHours) && opts.maxDailyHours > 0
+      ? opts.maxDailyHours
+      : MAX_CREDITED_DAILY_HOURS
 
   const inMs = record.clock_in ? Date.parse(record.clock_in) : NaN
   const outMs = record.clock_out ? Date.parse(record.clock_out) : NaN
@@ -168,8 +189,9 @@ export function computeWorkedHours(
 
   if (Number.isFinite(inMs) && Number.isFinite(outMs)) {
     const workedMs = Math.max(0, outMs - inMs - breakMs)
+    const rawHours = workedMs / 3_600_000
     return {
-      workedHours: round2(workedMs / 3_600_000),
+      workedHours: round2(capDailyWorkedHours(rawHours, maxCap)),
       elapsedHours: null,
       inProgress: false,
       missingClockOut: false,
@@ -182,7 +204,7 @@ export function computeWorkedHours(
       const elapsedMs = Number.isFinite(nowMs) ? Math.max(0, nowMs - inMs - breakMs) : 0
       return {
         workedHours: 0,
-        elapsedHours: round2(elapsedMs / 3_600_000),
+        elapsedHours: round2(capDailyWorkedHours(elapsedMs / 3_600_000, maxCap)),
         inProgress: true,
         missingClockOut: false,
       }
@@ -194,7 +216,7 @@ export function computeWorkedHours(
   const stored = Number(record.total_hours)
   if (Number.isFinite(stored) && stored > 0) {
     return {
-      workedHours: round2(stored),
+      workedHours: round2(capDailyWorkedHours(stored, maxCap)),
       elapsedHours: null,
       inProgress: false,
       missingClockOut: false,
@@ -234,6 +256,7 @@ export function evaluateDayPay(params: {
   wfh?: WfhRecordInput | null
   weeklyOffDays?: number[] // default [0] (Sunday)
   joinedDate?: string | null
+  publicHolidays?: Set<string> | string[] | null
 }): DayPayBreakdown {
   const {
     date,
@@ -246,10 +269,18 @@ export function evaluateDayPay(params: {
     wfh = null,
     weeklyOffDays = [0],
     joinedDate = null,
+    publicHolidays = null,
   } = params
 
   const dailyRate = Number.isFinite(rawDailyRate) && rawDailyRate > 0 ? rawDailyRate : 0
   const targetHours = Number.isFinite(rawTarget) && rawTarget > 0 ? rawTarget : 9
+  const fullDayMinHours = getMinFullDayHours(targetHours)
+  const isPublicHoliday =
+    publicHolidays instanceof Set
+      ? publicHolidays.has(date)
+      : Array.isArray(publicHolidays)
+      ? publicHolidays.includes(date)
+      : false
 
   const [y, m, d] = date.split('-').map(Number)
   const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay()
@@ -280,6 +311,7 @@ export function evaluateDayPay(params: {
   const { workedHours, elapsedHours, inProgress, missingClockOut } = computeWorkedHours(attendance, {
     isToday,
     nowIso,
+    maxDailyHours: targetHours,
   })
   const workedFraction = targetHours > 0 ? Math.min(1, workedHours / targetHours) : 0
   const primaryLeave = selectPrimaryLeave(leaves)
@@ -306,6 +338,27 @@ export function evaluateDayPay(params: {
       payFraction: 0,
       earnedPay: 0,
       note: 'Weekly off',
+    }
+  }
+
+  // Official Festive / National Holiday (not counted/deducted in leaves; 100% paid working holiday)
+  if (isPublicHoliday && workedHours === 0 && !inProgress) {
+    return {
+      date,
+      weekday,
+      weekdayLabel,
+      clockIn: attendance?.clock_in ?? null,
+      clockOut: attendance?.clock_out ?? null,
+      workedHours: 0,
+      elapsedHours: null,
+      targetHours,
+      leaveStatus: null,
+      leaveType: null,
+      leaveDayType: null,
+      dayStatus: 'public_holiday',
+      payFraction: 1,
+      earnedPay: round2(dailyRate),
+      note: 'Company Festive / National Holiday (100% paid — not counted in leaves)',
     }
   }
 
@@ -382,8 +435,8 @@ export function evaluateDayPay(params: {
   if (primaryLeave && (leaveStatus === 'pending' || leaveStatus === 'rejected')) {
     const isPending = leaveStatus === 'pending'
 
-    // If the employee came to work anyway and completed full target hours, credit full_day
-    if (workedHours >= targetHours) {
+    // If the employee came to work anyway and completed >= fullDayMinHours (8.5h), credit full_day
+    if (workedHours >= fullDayMinHours) {
       return {
         date,
         weekday,
@@ -537,7 +590,7 @@ export function evaluateDayPay(params: {
     }
   }
 
-  if (workedHours >= targetHours) {
+  if (workedHours >= fullDayMinHours) {
     return {
       date,
       weekday,
@@ -553,7 +606,7 @@ export function evaluateDayPay(params: {
       dayStatus: 'full_day',
       payFraction: 1,
       earnedPay: round2(dailyRate),
-      note: `Completed ${workedHours}h / ${targetHours}h — full day pay grade achieved`,
+      note: `Completed ${workedHours}h / ${targetHours}h (min ${fullDayMinHours}h met, capped at ${targetHours}h) — full day pay grade achieved`,
     }
   }
 
@@ -610,6 +663,7 @@ export function computeMonthlyPayroll(input: {
   attendanceRecords: AttendanceRecordInput[]
   leaveRequests: LeaveRequestInput[]
   wfhRecords?: WfhRecordInput[]
+  publicHolidays?: Set<string> | string[] | null
 }): MonthlyPayrollResult {
   const {
     year,
@@ -624,6 +678,7 @@ export function computeMonthlyPayroll(input: {
     attendanceRecords,
     leaveRequests,
     wfhRecords = [],
+    publicHolidays = null,
   } = input
 
   const monthlySalary = Number.isFinite(rawSalary) && rawSalary > 0 ? rawSalary : 0
@@ -677,6 +732,7 @@ export function computeMonthlyPayroll(input: {
       wfh: wfhByDate.get(date) ?? null,
       weeklyOffDays,
       joinedDate,
+      publicHolidays,
     })
 
     days.push(breakdown)
@@ -689,6 +745,7 @@ export function computeMonthlyPayroll(input: {
 
     switch (breakdown.dayStatus) {
       case 'full_day':
+      case 'public_holiday':
         fullDaysCompleted += 1
         break
       case 'partial_day':

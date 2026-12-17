@@ -176,7 +176,8 @@ export async function POST(request: NextRequest) {
         0,
         Math.round(toNumOrNull(body.notice_period_days) ?? (track === 'Full-Time' ? 30 : 15))
       ),
-      work_timings: body.work_timings?.trim() || 'Mon–Sat, 10:00 AM – 6:30 PM IST',
+      work_timings:
+        body.work_timings?.trim() || 'Mon–Sat, 9:00 AM – 6:00 PM IST (Flexible — 9 Hours Daily)',
       highlights: body.highlights?.trim() || '',
       terms_conditions: body.terms_conditions?.trim() || '',
       leaves_per_week: toNumOrNull(body.leaves_per_week),

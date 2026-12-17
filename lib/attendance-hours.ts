@@ -1,3 +1,8 @@
+import {
+  MAX_CREDITED_DAILY_HOURS,
+  MIN_FULL_DAY_HOURS,
+} from './indian-festive-holidays'
+
 export interface AttendanceNineHourSummary {
   rawHours: number
   cappedHours: number
@@ -22,13 +27,14 @@ export function computeAttendanceNineHourSummary(rec: {
     rawHours = Math.max(0, Number(rec.total_hours))
   }
 
-  const cappedHours = Math.min(9, rawHours)
+  const cappedHours = Math.min(MAX_CREDITED_DAILY_HOURS, rawHours)
   const roundedCapped = Math.round(cappedHours * 10) / 10
   const hoursLabel = Number.isInteger(roundedCapped)
     ? String(roundedCapped)
     : roundedCapped.toFixed(1)
-  const ratioLabel = `${hoursLabel}/9`
-  const isPresent = rawHours >= 9
+  const ratioLabel = `${hoursLabel}/${MAX_CREDITED_DAILY_HOURS}`
+  // Minimum 8.5h required for a Full Day (< 8.5h = no full day)
+  const isPresent = rawHours >= MIN_FULL_DAY_HOURS
   const statusMark: 'P' | 'A' = isPresent ? 'P' : 'A'
 
   return {

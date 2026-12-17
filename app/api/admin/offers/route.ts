@@ -248,7 +248,10 @@ export async function POST(request: NextRequest) {
     monthly_salary: finalMonthlySalary,
     daily_target_hours: finalDailyHours,
     working_days_per_month: finalWorkingDays,
-    work_timings: role.work_timings || 'Mon–Sat, 10:00 AM – 6:30 PM IST',
+    work_timings:
+      role.work_timings && !/10:00\s*AM\s*[-–—]\s*6:30\s*PM/i.test(role.work_timings)
+        ? role.work_timings
+        : 'Mon–Sat, 9:00 AM – 6:00 PM IST (Flexible — 9 Hours Daily)',
     notice_period_days:
       role.notice_period_days != null
         ? Number(role.notice_period_days)
@@ -403,7 +406,8 @@ export async function POST(request: NextRequest) {
           <div><strong>Compensation / Stipend:</strong> ${safeCompLabel}</div>
           <div><strong>Work Timings:</strong> ${safeWorkTimings} (${offer.daily_target_hours} hrs/day · ${offer.working_days_per_month} working days/mo)</div>
           <div><strong>Location:</strong> ${safeLocation}</div>
-          <div><strong>Leave Allowance:</strong> ${totalLeaves} Total (${offer.casual_leaves} Casual · ${offer.holiday_leaves} Holiday · ${offer.medical_leaves} Medical)</div>
+          <div><strong>Leave Allowance:</strong> ${totalLeaves} Total (${offer.casual_leaves} Casual · ${offer.holiday_leaves} Holiday · ${offer.medical_leaves} Medical) + Company Festive Holidays (Holi, Diwali, Republic Day, etc. — not counted in leaves)</div>
+          <div><strong>Attendance Rules:</strong> Flexible 9h shift (Recommended 9:00 AM – 6:00 PM IST; max 9.0h counted/day; &lt; 8.5h does not count as Full Day)</div>
           <div><strong>Mandatory Notice Period:</strong> ${offer.notice_period_days} Days</div>
           <div><strong>Tentative Joining Date:</strong> ${safeJoinedDate}</div>
           ${safeLastWorkingDate ? `<div><strong>Last Date of Work:</strong> ${safeLastWorkingDate}</div>` : ''}

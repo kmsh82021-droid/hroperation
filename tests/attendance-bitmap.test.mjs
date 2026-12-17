@@ -34,3 +34,15 @@ test('encodeMonthlyAttendanceBitmap packs a full month into exactly 31 bytes and
   assert.equal(decoded[1].hours, 4.5)
   assert.equal(decoded[3].code, 'R')
 })
+
+test('classifyAttendanceRow caps >9h at 9h and treats <8.5h (e.g. 8.0h) as Half/Partial Day H instead of Full Day P', () => {
+  const encoded = encodeMonthlyAttendanceBitmap(2026, 2, [
+    { work_date: '2026-02-01', clock_in: '2026-02-01T03:30:00Z', clock_out: '2026-02-01T15:30:00Z', total_hours: 12, status: 'present' },
+    { work_date: '2026-02-02', clock_in: '2026-02-02T03:30:00Z', clock_out: '2026-02-02T12:00:00Z', total_hours: 8.5, status: 'present' },
+    { work_date: '2026-02-03', clock_in: '2026-02-03T03:30:00Z', clock_out: '2026-02-03T11:30:00Z', total_hours: 8.0, status: 'present' },
+  ])
+  assert.equal(encoded.bitmap31.slice(0, 3), 'PPH')
+  assert.equal(encoded.packed_hours[0], 9) // capped at 9h
+  assert.equal(encoded.packed_hours[1], 8.5) // >= 8.5h = P
+  assert.equal(encoded.packed_hours[2], 8) // < 8.5h = H (no full day)
+})

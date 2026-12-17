@@ -18,6 +18,7 @@ import {
   sendItHeadOffboardingAssetCollectionEmail,
   sendSeparationOffboardingEmail,
 } from '@/lib/absconding-emails'
+import { fetchBankHolidays } from '@/lib/helpers'
 
 export function addWorkingDaysSkippingSunday(isoDate: string, workingDays: number): string {
   let cursor = isoDate
@@ -119,6 +120,7 @@ export async function computeAutomatedFnf(params: {
   let workedDaysCurrentMonth = 0
 
   if (monthlySalary > 0) {
+    const publicHolidays = await fetchBankHolidays()
     const payroll = computeMonthlyPayroll({
       year,
       month,
@@ -131,6 +133,7 @@ export async function computeAutomatedFnf(params: {
       attendanceRecords: (attRes.data ?? []) as any[],
       leaveRequests: (leavesRes.data ?? []) as any[],
       wfhRecords: (wfhRes.data ?? []) as any[],
+      publicHolidays,
     })
     earnedWagesInr = round2(payroll.summary.totalEarnedPay)
     workedDaysCurrentMonth = round2(
