@@ -95,6 +95,18 @@ interface OpenRole {
   onboarding_date?: string
   onboarding_time?: string
   onboarding_meet_link?: string
+  workplace_type?: "Remote" | "Hybrid" | "On-site"
+  employment_type?: "Internship" | "Full-time" | "Part-time" | "Contract"
+  location_city?: string
+  location_country?: string
+  salary_min?: number | null
+  salary_max?: number | null
+  salary_currency?: string
+  flowmingo_project_id?: string | null
+  flowmingo_job_post_id?: string | null
+  flowmingo_apply_url?: string | null
+  flowmingo_sync_status?: string | null
+  flowmingo_sync_error?: string | null
   status: "Recruiting" | "Not recruiting"
 }
 
@@ -228,6 +240,15 @@ export default function AdminApplicantsPage() {
   const [newProbationNoticeDays, setNewProbationNoticeDays] = useState("15")
   const [newJoiningLocation, setNewJoiningLocation] = useState("Lucknow / Hybrid")
   const [newMonthlyRegularizations, setNewMonthlyRegularizations] = useState("2")
+  const [newWorkplaceType, setNewWorkplaceType] = useState<"Remote" | "Hybrid" | "On-site">("Hybrid")
+  const [newEmploymentType, setNewEmploymentType] = useState<"Internship" | "Full-time" | "Part-time" | "Contract">("Internship")
+  const [newLocationCity, setNewLocationCity] = useState("Lucknow")
+  const [newLocationCountry, setNewLocationCountry] = useState("India")
+  const [newSalaryMin, setNewSalaryMin] = useState("")
+  const [newSalaryMax, setNewSalaryMax] = useState("")
+  const [newSalaryCurrency, setNewSalaryCurrency] = useState("INR")
+  const [newFlowmingoApplyUrl, setNewFlowmingoApplyUrl] = useState("")
+  const [newSyncToFlowmingo, setNewSyncToFlowmingo] = useState(true)
   const [savingRole, setSavingRole] = useState(false)
 
   // Job Assignment modal state (Apply job role, salary & leave terms when hired)
@@ -646,6 +667,15 @@ export default function AdminApplicantsPage() {
     setNewProbationNoticeDays(String((role as any).probation_notice_days ?? 15))
     setNewJoiningLocation((role as any).joining_location || role.location || "Lucknow / Hybrid")
     setNewMonthlyRegularizations(String((role as any).monthly_regularizations ?? 2))
+    setNewWorkplaceType(role.workplace_type || "Hybrid")
+    setNewEmploymentType(role.employment_type || (role.track === "Full-Time" ? "Full-time" : "Internship"))
+    setNewLocationCity(role.location_city || "Lucknow")
+    setNewLocationCountry(role.location_country || "India")
+    setNewSalaryMin(role.salary_min != null ? String(role.salary_min) : "")
+    setNewSalaryMax(role.salary_max != null ? String(role.salary_max) : "")
+    setNewSalaryCurrency(role.salary_currency || "INR")
+    setNewFlowmingoApplyUrl(role.flowmingo_apply_url || "")
+    setNewSyncToFlowmingo(Boolean(role.flowmingo_project_id))
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
 
@@ -683,6 +713,15 @@ export default function AdminApplicantsPage() {
     setNewProbationNoticeDays("15")
     setNewJoiningLocation("Lucknow / Hybrid")
     setNewMonthlyRegularizations("2")
+    setNewWorkplaceType("Hybrid")
+    setNewEmploymentType("Internship")
+    setNewLocationCity("Lucknow")
+    setNewLocationCountry("India")
+    setNewSalaryMin("")
+    setNewSalaryMax("")
+    setNewSalaryCurrency("INR")
+    setNewFlowmingoApplyUrl("")
+    setNewSyncToFlowmingo(true)
   }
 
   async function handleAddRole(e: React.FormEvent) {
@@ -737,6 +776,15 @@ export default function AdminApplicantsPage() {
         probation_notice_days: newProbationNoticeDays === "" ? 15 : Number(newProbationNoticeDays),
         joining_location: newJoiningLocation.trim() || newLocation.trim() || "Lucknow / Hybrid",
         monthly_regularizations: newMonthlyRegularizations === "" ? 2 : Number(newMonthlyRegularizations),
+        workplace_type: newWorkplaceType,
+        employment_type: newEmploymentType,
+        location_city: newLocationCity.trim(),
+        location_country: newLocationCountry.trim() || "India",
+        salary_min: newSalaryMin === "" ? null : Number(newSalaryMin),
+        salary_max: newSalaryMax === "" ? null : Number(newSalaryMax),
+        salary_currency: newSalaryCurrency.trim() || "INR",
+        flowmingo_apply_url: newFlowmingoApplyUrl.trim(),
+        sync_to_flowmingo: newSyncToFlowmingo,
       }
       const res = await fetch("/api/admin/roles", {
         method: editingRoleId ? "PATCH" : "POST",
@@ -747,11 +795,47 @@ export default function AdminApplicantsPage() {
       if (!res.ok) {
         setRolesError(data.error || (editingRoleId ? "Could not update role." : "Could not create role."))
       } else {
+        if (data.flowmingo?.published) {
+          toast.success("Role saved and published live on Flowmingo ATS!")
+        } else if (data.flowmingo?.synced) {
+          toast.success("Role saved and synced to Flowmingo ATS.")
+        } else if (data.flowmingo?.error && newSyncToFlowmingo) {
+          toast.warning(`Role saved, but Flowmingo sync failed: ${data.flowmingo.error}`)
+        } else {
+          toast.success(editingRoleId ? "Role updated!" : "Role created!")
+        }
         resetRoleForm()
         await Promise.all([fetchOpenRoles(), fetchJobAssignments()])
       }
     } finally {
       setSavingRole(false)
+    }
+  }
+
+  async function handlePublishToFlowmingo(role: OpenRole) {
+    setUpdatingId(role.recordId)
+    try {
+      const res = await fetch("/api/admin/roles", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recordId: role.recordId,
+          sync_to_flowmingo: true,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(data.error || "Could not sync role to Flowmingo.")
+        return
+      }
+      if (data.flowmingo?.error) {
+        toast.error(`Flowmingo error: ${data.flowmingo.error}`)
+      } else {
+        toast.success(`"${role.title}" synced & published on Flowmingo!`)
+      }
+      await fetchOpenRoles()
+    } finally {
+      setUpdatingId(null)
     }
   }
 
@@ -1343,6 +1427,7 @@ export default function AdminApplicantsPage() {
                   const t = e.target.value as "Internship" | "Full-Time"
                   setNewTrack(t)
                   setNewDuration(t === "Full-Time" ? "Full-Time" : "3 – 6 Months")
+                  setNewEmploymentType(t === "Full-Time" ? "Full-time" : "Internship")
                 }}
                 className="h-10 rounded-xl border border-border bg-background px-3 text-sm"
               >
@@ -1383,6 +1468,127 @@ export default function AdminApplicantsPage() {
                 placeholder="Work Timings (e.g. Mon–Sat, 10:00 AM – 6:30 PM IST)"
                 className="h-10 rounded-xl border border-border bg-background px-3.5 text-sm focus:border-orange-500 focus:outline-none"
               />
+            </div>
+
+            {/* Structured Flowmingo ATS Job Post Columns */}
+            <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-violet-400">
+                  Flowmingo ATS Job Post Columns (Locks Exact Values — No AI Guessing)
+                </p>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newSyncToFlowmingo}
+                    onChange={(e) => setNewSyncToFlowmingo(e.target.checked)}
+                    className="rounded border-border"
+                  />
+                  {editingRoleId ? "Update Flowmingo Job Post on Save" : "Auto-Publish to Flowmingo"}
+                </label>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Workplace Type
+                  <select
+                    value={newWorkplaceType}
+                    onChange={(e) =>
+                      setNewWorkplaceType(e.target.value as "Remote" | "Hybrid" | "On-site")
+                    }
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-violet-500 focus:outline-none"
+                  >
+                    <option value="Hybrid">Hybrid</option>
+                    <option value="Remote">Remote</option>
+                    <option value="On-site">On-site</option>
+                  </select>
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Employment Type
+                  <select
+                    value={newEmploymentType}
+                    onChange={(e) =>
+                      setNewEmploymentType(
+                        e.target.value as "Internship" | "Full-time" | "Part-time" | "Contract"
+                      )
+                    }
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-violet-500 focus:outline-none"
+                  >
+                    <option value="Internship">Internship</option>
+                    <option value="Full-time">Full-time</option>
+                    <option value="Part-time">Part-time</option>
+                    <option value="Contract">Contract</option>
+                  </select>
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  City
+                  <input
+                    type="text"
+                    value={newLocationCity}
+                    onChange={(e) => setNewLocationCity(e.target.value)}
+                    placeholder="e.g. Lucknow"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-violet-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Country
+                  <input
+                    type="text"
+                    value={newLocationCountry}
+                    onChange={(e) => setNewLocationCountry(e.target.value)}
+                    placeholder="e.g. India"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-violet-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Salary Min (Monthly)
+                  <input
+                    type="number"
+                    min={0}
+                    step="500"
+                    value={newSalaryMin}
+                    onChange={(e) => setNewSalaryMin(e.target.value)}
+                    placeholder="Blank/0 = Unpaid or Negotiable"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-violet-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Salary Max (Monthly)
+                  <input
+                    type="number"
+                    min={0}
+                    step="500"
+                    value={newSalaryMax}
+                    onChange={(e) => setNewSalaryMax(e.target.value)}
+                    placeholder="Blank = Same as Min"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-violet-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Currency
+                  <input
+                    type="text"
+                    value={newSalaryCurrency}
+                    onChange={(e) => setNewSalaryCurrency(e.target.value.toUpperCase())}
+                    placeholder="INR"
+                    maxLength={3}
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm uppercase text-foreground focus:border-violet-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Flowmingo Public Apply URL (Optional)
+                  <input
+                    type="url"
+                    value={newFlowmingoApplyUrl}
+                    onChange={(e) => setNewFlowmingoApplyUrl(e.target.value)}
+                    placeholder="https://flowmingo.ai/..."
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-violet-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+              <p className="text-[10px] text-muted-foreground">
+                Publishes automatically with <strong>CV Evaluation</strong> enabled and short Terms highlight linking to Zivic Nexus. Leave Salary Min/Max blank or 0 for Negotiable/Unpaid.
+              </p>
             </div>
 
             {/* Structured Payroll & Daily Pay Grade */}
@@ -1851,10 +2057,28 @@ export default function AdminApplicantsPage() {
                         >
                           {r.status === "Recruiting" ? "Live on /careers" : "Paused"}
                         </span>
+                        {r.flowmingo_sync_status === "published" ? (
+                          <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-400">
+                            Flowmingo Live
+                          </span>
+                        ) : r.flowmingo_sync_status === "unpublished" ? (
+                          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-400">
+                            Flowmingo Paused
+                          </span>
+                        ) : r.flowmingo_sync_status === "error" ? (
+                          <span
+                            title={r.flowmingo_sync_error || "Flowmingo sync error"}
+                            className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-400"
+                          >
+                            Flowmingo Error
+                          </span>
+                        ) : null}
                       </div>
                       <p className="text-xs text-muted-foreground">
                         {r.department && r.department !== "General" ? `${r.department} · ` : ""}
-                        {r.location} &middot; {r.duration}
+                        {r.workplace_type ? `${r.workplace_type} · ` : ""}
+                        {r.location_city || r.location}
+                        {r.location_country ? `, ${r.location_country}` : ""} &middot; {r.duration}
                         {r.compensation ? ` · ${r.compensation}` : ""}
                         {r.work_timings ? ` · ${r.work_timings}` : ""}
                         {r.highlights ? ` — ${r.highlights}` : ""}
@@ -1903,7 +2127,28 @@ export default function AdminApplicantsPage() {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {r.flowmingo_project_id ? (
+                        <a
+                          href={`https://team.flowmingo.ai/company/hiring-project/${r.flowmingo_project_id}/job-post`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-1.5 text-xs font-semibold text-violet-400 hover:bg-violet-500/20"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          Flowmingo
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={updatingId === r.recordId}
+                          onClick={() => handlePublishToFlowmingo(r)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-1.5 text-xs font-semibold text-violet-400 hover:bg-violet-500/20 cursor-pointer"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          Publish to Flowmingo
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => startEditRole(r)}

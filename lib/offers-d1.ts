@@ -205,6 +205,18 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
     `ALTER TABLE career_role_schedules ADD COLUMN probation_notice_days INTEGER DEFAULT 15`,
     `ALTER TABLE career_role_schedules ADD COLUMN joining_location TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN monthly_regularizations INTEGER DEFAULT 2`,
+    `ALTER TABLE career_role_schedules ADD COLUMN workplace_type TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN employment_type TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN location_city TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN location_country TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN salary_min INTEGER`,
+    `ALTER TABLE career_role_schedules ADD COLUMN salary_max INTEGER`,
+    `ALTER TABLE career_role_schedules ADD COLUMN salary_currency TEXT DEFAULT 'INR'`,
+    `ALTER TABLE career_role_schedules ADD COLUMN flowmingo_project_id TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN flowmingo_job_post_id TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN flowmingo_apply_url TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN flowmingo_sync_status TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN flowmingo_sync_error TEXT`,
   ]) {
     try {
       await d1Query(colSql)
@@ -246,6 +258,18 @@ export interface RoleScheduleRecord {
   probation_notice_days?: number
   joining_location?: string
   monthly_regularizations?: number
+  workplace_type?: string
+  employment_type?: string
+  location_city?: string
+  location_country?: string
+  salary_min?: number | null
+  salary_max?: number | null
+  salary_currency?: string
+  flowmingo_project_id?: string | null
+  flowmingo_job_post_id?: string | null
+  flowmingo_apply_url?: string | null
+  flowmingo_sync_status?: string | null
+  flowmingo_sync_error?: string | null
   updated_at: string
 }
 
@@ -267,36 +291,123 @@ export async function upsertRoleScheduleInD1(params: {
   probationNoticeDays?: number | null
   joiningLocation?: string | null
   monthlyRegularizations?: number | null
+  workplaceType?: string | null
+  employmentType?: string | null
+  locationCity?: string | null
+  locationCountry?: string | null
+  salaryMin?: number | null
+  salaryMax?: number | null
+  salaryCurrency?: string | null
+  flowmingoProjectId?: string | null
+  flowmingoJobPostId?: string | null
+  flowmingoApplyUrl?: string | null
+  flowmingoSyncStatus?: string | null
+  flowmingoSyncError?: string | null
 }): Promise<void> {
   await ensureOfferAcceptancesTable()
+  const existingRows = await d1Query<RoleScheduleRecord>(
+    `SELECT * FROM career_role_schedules WHERE role_id = ? LIMIT 1`,
+    [params.roleId]
+  )
+  const existing = existingRows[0] ?? null
   const basicPct = Math.max(50, Math.min(100, Number(params.basicPct ?? 50)))
   const hraPct = Math.max(0, Math.min(100 - basicPct, Number(params.hraPct ?? 25)))
   const specialAllowancePct = Math.max(0, 100 - basicPct - hraPct)
+  const pickNum = (val: number | null | undefined, prev: number | null | undefined) =>
+    val === undefined ? (prev ?? null) : val
+
   await d1Query(
     `INSERT OR REPLACE INTO career_role_schedules
       (role_id, default_joining_date, default_last_working_date, onboarding_date, onboarding_time, onboarding_meet_link,
        basic_pct, hra_pct, special_allowance_pct, exam_interview_date, exam_interview_method, requirements, prerequisites,
-       probation_period_days, probation_notice_days, joining_location, monthly_regularizations, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       probation_period_days, probation_notice_days, joining_location, monthly_regularizations,
+       workplace_type, employment_type, location_city, location_country, salary_min, salary_max, salary_currency,
+       flowmingo_project_id, flowmingo_job_post_id, flowmingo_apply_url, flowmingo_sync_status, flowmingo_sync_error, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       params.roleId,
-      (params.defaultJoiningDate || '').trim(),
-      (params.defaultLastWorkingDate || '').trim(),
-      (params.onboardingDate || '').trim(),
-      (params.onboardingTime || '').trim(),
-      (params.onboardingMeetLink || '').trim(),
+      (params.defaultJoiningDate ?? existing?.default_joining_date ?? '').trim(),
+      (params.defaultLastWorkingDate ?? existing?.default_last_working_date ?? '').trim(),
+      (params.onboardingDate ?? existing?.onboarding_date ?? '').trim(),
+      (params.onboardingTime ?? existing?.onboarding_time ?? '').trim(),
+      (params.onboardingMeetLink ?? existing?.onboarding_meet_link ?? '').trim(),
       basicPct,
       hraPct,
       specialAllowancePct,
-      (params.examInterviewDate || '').trim(),
-      (params.examInterviewMethod || '').trim(),
-      (params.requirements || '').trim(),
-      (params.prerequisites || '').trim(),
-      Math.max(0, Number(params.probationPeriodDays ?? 90)),
-      Math.max(0, Number(params.probationNoticeDays ?? 15)),
-      (params.joiningLocation || '').trim(),
-      Math.max(0, Number(params.monthlyRegularizations ?? 2)),
+      (params.examInterviewDate ?? existing?.exam_interview_date ?? '').trim(),
+      (params.examInterviewMethod ?? existing?.exam_interview_method ?? '').trim(),
+      (params.requirements ?? existing?.requirements ?? '').trim(),
+      (params.prerequisites ?? existing?.prerequisites ?? '').trim(),
+      Math.max(0, Number(params.probationPeriodDays ?? existing?.probation_period_days ?? 90)),
+      Math.max(0, Number(params.probationNoticeDays ?? existing?.probation_notice_days ?? 15)),
+      (params.joiningLocation ?? existing?.joining_location ?? '').trim(),
+      Math.max(0, Number(params.monthlyRegularizations ?? existing?.monthly_regularizations ?? 2)),
+      (params.workplaceType ?? existing?.workplace_type ?? '').trim(),
+      (params.employmentType ?? existing?.employment_type ?? '').trim(),
+      (params.locationCity ?? existing?.location_city ?? '').trim(),
+      (params.locationCountry ?? existing?.location_country ?? '').trim(),
+      pickNum(params.salaryMin, existing?.salary_min),
+      pickNum(params.salaryMax, existing?.salary_max),
+      (params.salaryCurrency ?? existing?.salary_currency ?? 'INR').trim().toUpperCase(),
+      params.flowmingoProjectId !== undefined
+        ? params.flowmingoProjectId
+        : (existing?.flowmingo_project_id ?? null),
+      params.flowmingoJobPostId !== undefined
+        ? params.flowmingoJobPostId
+        : (existing?.flowmingo_job_post_id ?? null),
+      params.flowmingoApplyUrl !== undefined
+        ? (params.flowmingoApplyUrl || '').trim() || null
+        : (existing?.flowmingo_apply_url ?? null),
+      params.flowmingoSyncStatus !== undefined
+        ? params.flowmingoSyncStatus
+        : (existing?.flowmingo_sync_status ?? null),
+      params.flowmingoSyncError !== undefined
+        ? params.flowmingoSyncError
+        : (existing?.flowmingo_sync_error ?? null),
       new Date().toISOString(),
+    ]
+  )
+}
+
+export async function updateRoleFlowmingoInD1(params: {
+  roleId: string
+  projectId?: string | null
+  jobPostId?: string | null
+  applyUrl?: string | null
+  syncStatus: string
+  syncError?: string | null
+}): Promise<void> {
+  await ensureOfferAcceptancesTable()
+  const existing = await getRoleScheduleFromD1(params.roleId)
+  if (!existing) {
+    await upsertRoleScheduleInD1({
+      roleId: params.roleId,
+      flowmingoProjectId: params.projectId ?? null,
+      flowmingoJobPostId: params.jobPostId ?? null,
+      flowmingoApplyUrl: params.applyUrl ?? null,
+      flowmingoSyncStatus: params.syncStatus,
+      flowmingoSyncError: params.syncError ?? null,
+    })
+    return
+  }
+
+  await d1Query(
+    `UPDATE career_role_schedules
+     SET flowmingo_project_id = COALESCE(?, flowmingo_project_id),
+         flowmingo_job_post_id = COALESCE(?, flowmingo_job_post_id),
+         flowmingo_apply_url = COALESCE(?, flowmingo_apply_url),
+         flowmingo_sync_status = ?,
+         flowmingo_sync_error = ?,
+         updated_at = ?
+     WHERE role_id = ?`,
+    [
+      params.projectId ?? null,
+      params.jobPostId ?? null,
+      params.applyUrl ?? null,
+      params.syncStatus,
+      params.syncError ?? null,
+      new Date().toISOString(),
+      params.roleId,
     ]
   )
 }

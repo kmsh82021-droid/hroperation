@@ -1,0 +1,361 @@
+// ============================================================
+// Flowmingo ATS & Job Post Sync Adapter
+// - Uses Flowmingo Integration API v1 (https://apis.flowmingo.ai/company/integration)
+// - Automatically creates a Hiring Project + Job Post (with CV Evaluation)
+//   and publishes/unpublishes it when roles are created/toggled/deleted in /company.
+// ============================================================
+
+const FLOWMINGO_BASE = 'https://apis.flowmingo.ai/company/integration'
+
+export type FlowmingoWorkplaceType = 'Remote' | 'Hybrid' | 'On-site'
+export type FlowmingoEmploymentType = 'Internship' | 'Full-time' | 'Part-time' | 'Contract'
+
+export interface FlowmingoRoleSyncInput {
+  roleId: string
+  title: string
+  track: 'Internship' | 'Full-Time'
+  department?: string
+  duration?: string
+  workplaceType: FlowmingoWorkplaceType
+  employmentType: FlowmingoEmploymentType
+  locationCity?: string
+  locationCountry?: string
+  salaryMin?: number | null
+  salaryMax?: number | null
+  salaryCurrency?: string
+  compensationLabel?: string
+  dailyTargetHours?: number
+  workingDaysPerMonth?: number
+  workTimings?: string
+  noticePeriodDays?: number
+  probationPeriodDays?: number
+  highlights?: string
+  requirements?: string
+  prerequisites?: string
+  casualLeaves?: number
+  holidayLeaves?: number
+  medicalLeaves?: number
+  leaveClauses?: string
+  itAssetTitle?: string
+  termsConditions?: string
+}
+
+export interface FlowmingoRoleSyncResult {
+  synced: boolean
+  published: boolean
+  projectId?: string | null
+  jobPostId?: string | null
+  dashboardUrl?: string | null
+  missingDetails?: string[] | null
+  error?: string | null
+}
+
+function sanitizeTitle(text: string): string {
+  return text.replace(/[<>]/g, '').replace(/\0/g, '').trim().slice(0, 255)
+}
+
+export function buildFlowmingoJobDescription(input: FlowmingoRoleSyncInput): string {
+  const sections: string[] = []
+
+  const headerParts = [
+    `Role: ${input.title} (${input.employmentType})`,
+    input.department ? `Department: ${input.department}` : '',
+    `Workplace: ${input.workplaceType}`,
+    input.locationCity || input.locationCountry
+      ? `Location: ${[input.locationCity, input.locationCountry].filter(Boolean).join(', ')}`
+      : '',
+    input.duration ? `Duration: ${input.duration}` : '',
+    input.compensationLabel ? `Compensation: ${input.compensationLabel}` : '',
+  ].filter(Boolean)
+
+  sections.push(headerParts.join('\n'))
+
+  if (input.highlights?.trim()) {
+    sections.push(`Role Overview & Key Skills:\n${input.highlights.trim()}`)
+  }
+
+  if (input.requirements?.trim()) {
+    sections.push(`Requirements:\n${input.requirements.trim()}`)
+  }
+
+  if (input.prerequisites?.trim()) {
+    sections.push(`Prerequisites:\n${input.prerequisites.trim()}`)
+  }
+
+  const scheduleLines = [
+    input.workTimings?.trim() ? `Work Timings: ${input.workTimings.trim()}` : '',
+    `Daily Target: ${input.dailyTargetHours ?? 9} hours/day · ${input.workingDaysPerMonth ?? 26} working days/month`,
+    input.noticePeriodDays != null ? `Mandatory Notice Period: ${input.noticePeriodDays} days` : '',
+    input.probationPeriodDays && input.probationPeriodDays > 0
+      ? `Probation Period: ${input.probationPeriodDays} days`
+      : '',
+  ].filter(Boolean)
+
+  if (scheduleLines.length > 0) {
+    sections.push(`Schedule & Policy:\n${scheduleLines.join('\n')}`)
+  }
+
+  const totalLeaves =
+    (input.casualLeaves ?? 0) + (input.holidayLeaves ?? 0) + (input.medicalLeaves ?? 0)
+  if (totalLeaves > 0 || input.leaveClauses?.trim()) {
+    const leaveText = [
+      totalLeaves > 0
+        ? `Leave Allowance: ${totalLeaves} total (${input.casualLeaves ?? 0} Casual, ${input.holidayLeaves ?? 0} Holiday, ${input.medicalLeaves ?? 0} Medical)`
+        : '',
+      input.leaveClauses?.trim() || '',
+    ]
+      .filter(Boolean)
+      .join('\n')
+    sections.push(`Leave Policy:\n${leaveText}`)
+  }
+
+  if (input.itAssetTitle?.trim()) {
+    sections.push(`IT Assets: ${input.itAssetTitle.trim()} (subject to IT Asset Custody policy)`)
+  }
+
+  if (input.termsConditions?.trim()) {
+    const rawTerms = input.termsConditions.trim()
+    const compactTerms =
+      rawTerms.length > 2000
+        ? `${rawTerms.slice(0, 2000).trim()}...\n\nFull role terms & conditions apply and are accepted on https://zivicnexus.com/careers`
+        : `${rawTerms}\n\nFull role details: https://zivicnexus.com/careers`
+    sections.push(`Key Terms & Conditions:\n${compactTerms}`)
+  } else {
+    sections.push(`Full role terms & conditions apply via https://zivicnexus.com/careers`)
+  }
+
+  return sections.join('\n\n').replace(/\0/g, '').slice(0, 14500)
+}
+
+function buildJobPostBlock(input: FlowmingoRoleSyncInput): Record<string, unknown> {
+  const minSal = Number(input.salaryMin ?? 0)
+  const maxSal = Number(input.salaryMax ?? 0)
+
+  let salary: Record<string, unknown> | null = null
+  if (minSal > 0 || maxSal > 0) {
+    const low = minSal > 0 ? minSal : maxSal
+    const high = maxSal >= low ? maxSal : low
+    salary = {
+      min: low,
+      max: high,
+      currency: (input.salaryCurrency || 'INR').trim().toUpperCase(),
+      period: 'monthly',
+    }
+  }
+
+  const block: Record<string, unknown> = {
+    workplace_types: [input.workplaceType],
+    employment_types: [input.employmentType],
+    salary,
+    external_id: input.roleId,
+  }
+
+  const country = (input.locationCountry || '').trim()
+  const city = (input.locationCity || '').trim()
+  if (country) {
+    block.locations = [city ? { country, city } : { country }]
+  }
+
+  return block
+}
+
+async function flowmingoRequest<T>(
+  path: string,
+  init?: RequestInit
+): Promise<{ ok: boolean; status: number; body: T; rawText: string }> {
+  const apiKey = process.env.FLOWMINGO_API_KEY?.trim() || ''
+  if (!apiKey) {
+    throw new Error('FLOWMINGO_API_KEY is not configured.')
+  }
+
+  const res = await fetch(`${FLOWMINGO_BASE}${path}`, {
+    ...init,
+    headers: {
+      'X-API-Key': apiKey,
+      Accept: 'application/json',
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.headers || {}),
+    },
+    cache: 'no-store',
+  })
+
+  const rawText = await res.text().catch(() => '')
+  let body: unknown = {}
+  if (rawText) {
+    try {
+      body = JSON.parse(rawText)
+    } catch {
+      body = { message: rawText }
+    }
+  }
+
+  return { ok: res.ok, status: res.status, body: body as T, rawText }
+}
+
+export async function setFlowmingoJobPostPublished(
+  jobPostId: string,
+  publish: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  const apiKey = process.env.FLOWMINGO_API_KEY?.trim() || ''
+  if (!apiKey || !jobPostId.trim()) {
+    return { ok: false, error: 'Missing Flowmingo API key or job post ID.' }
+  }
+
+  try {
+    const action = publish ? 'publish' : 'unpublish'
+    const res = await flowmingoRequest<{ message?: string }>(
+      `/hiring/job-posts/${encodeURIComponent(jobPostId.trim())}/${action}/v1`,
+      { method: 'POST' }
+    )
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: res.body?.message || `Flowmingo ${action} failed (${res.status})`,
+      }
+    }
+    return { ok: true }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Flowmingo network error',
+    }
+  }
+}
+
+export async function createAndPublishFlowmingoRole(
+  input: FlowmingoRoleSyncInput
+): Promise<FlowmingoRoleSyncResult> {
+  const enabled = process.env.FLOWMINGO_AUTO_PUBLISH?.trim() !== '0'
+  const apiKey = process.env.FLOWMINGO_API_KEY?.trim() || ''
+  if (!enabled || !apiKey) {
+    return {
+      synced: false,
+      published: false,
+      error: !apiKey ? 'FLOWMINGO_API_KEY not configured' : 'FLOWMINGO_AUTO_PUBLISH=0',
+    }
+  }
+
+  const safeTitle = sanitizeTitle(input.title)
+  const description = buildFlowmingoJobDescription(input)
+  const jobPost = buildJobPostBlock(input)
+
+  try {
+    const createRes = await flowmingoRequest<{
+      id?: string
+      job_post?: { id?: string; status?: string } | null
+      missing_details?: string[] | null
+      message?: string
+      code?: string
+    }>('/hiring/projects/v1', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: safeTitle,
+        position: safeTitle,
+        description,
+        external_id: input.roleId,
+        idempotency_key: `zn-role-${input.roleId}`,
+        assessments: ['cv_evaluation'],
+        job_post: jobPost,
+      }),
+    })
+
+    if (!createRes.ok && createRes.status !== 202) {
+      return {
+        synced: false,
+        published: false,
+        error:
+          createRes.body?.message ||
+          createRes.body?.code ||
+          `Flowmingo create failed (${createRes.status})`,
+      }
+    }
+
+    const projectId = createRes.body?.id || null
+    const jobPostId = createRes.body?.job_post?.id || null
+    const dashboardUrl = projectId
+      ? `https://team.flowmingo.ai/company/hiring-project/${projectId}/job-post`
+      : null
+
+    let published = createRes.body?.job_post?.status === 'active'
+    let publishError: string | null = null
+
+    if (jobPostId) {
+      const pub = await setFlowmingoJobPostPublished(jobPostId, true)
+      if (pub.ok) {
+        published = true
+      } else {
+        publishError = pub.error || null
+      }
+    }
+
+    return {
+      synced: Boolean(projectId),
+      published,
+      projectId,
+      jobPostId,
+      dashboardUrl,
+      missingDetails: createRes.body?.missing_details ?? null,
+      error: publishError,
+    }
+  } catch (err) {
+    return {
+      synced: false,
+      published: false,
+      error: err instanceof Error ? err.message : 'Flowmingo network error',
+    }
+  }
+}
+
+export async function updateFlowmingoProject(
+  projectId: string,
+  input: FlowmingoRoleSyncInput
+): Promise<FlowmingoRoleSyncResult> {
+  const apiKey = process.env.FLOWMINGO_API_KEY?.trim() || ''
+  if (!apiKey || !projectId.trim()) {
+    return { synced: false, published: false, error: 'Missing API key or project ID.' }
+  }
+
+  const safeTitle = sanitizeTitle(input.title)
+  const description = buildFlowmingoJobDescription(input)
+
+  try {
+    const res = await flowmingoRequest<{ message?: string; code?: string }>(
+      `/hiring/projects/${encodeURIComponent(projectId.trim())}/update/v1`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          title: safeTitle,
+          position: safeTitle,
+          description,
+          job_post: {
+            title: safeTitle,
+            description,
+          },
+        }),
+      }
+    )
+
+    if (!res.ok) {
+      return {
+        synced: false,
+        published: false,
+        projectId,
+        error: res.body?.message || res.body?.code || `Flowmingo update failed (${res.status})`,
+      }
+    }
+
+    return {
+      synced: true,
+      published: true,
+      projectId,
+      dashboardUrl: `https://team.flowmingo.ai/company/hiring-project/${projectId}/job-post`,
+    }
+  } catch (err) {
+    return {
+      synced: false,
+      published: false,
+      projectId,
+      error: err instanceof Error ? err.message : 'Flowmingo network error',
+    }
+  }
+}

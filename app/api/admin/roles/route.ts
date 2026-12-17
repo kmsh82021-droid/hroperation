@@ -5,6 +5,7 @@ import {
   deleteRoleScheduleInD1,
   getRoleScheduleFromD1,
   listRoleSchedulesFromD1,
+  updateRoleFlowmingoInD1,
   upsertRoleScheduleInD1,
 } from '@/lib/offers-d1'
 import {
@@ -15,12 +16,35 @@ import {
 } from '@/lib/it-assets-d1'
 import { sanitizeHttpUrl } from '@/lib/security-utils'
 import { publishRoleToLinkedIn } from '@/lib/linkedin'
+import {
+  createAndPublishFlowmingoRole,
+  setFlowmingoJobPostPublished,
+  updateFlowmingoProject,
+  type FlowmingoEmploymentType,
+  type FlowmingoRoleSyncResult,
+  type FlowmingoWorkplaceType,
+} from '@/lib/flowmingo'
 import { bustCacheTags, cachedQuery, CACHE_TAGS } from '@/lib/vercel-cache'
 import {
   canManageCareerRoles,
   canReadCareerRoles,
   hasPermission,
 } from '@/lib/rbac'
+
+function normalizeWorkplaceType(val: unknown): FlowmingoWorkplaceType {
+  if (val === 'Remote' || val === 'Hybrid' || val === 'On-site') return val
+  return 'Hybrid'
+}
+
+function normalizeEmploymentType(
+  val: unknown,
+  track: 'Internship' | 'Full-Time'
+): FlowmingoEmploymentType {
+  if (val === 'Internship' || val === 'Full-time' || val === 'Part-time' || val === 'Contract') {
+    return val
+  }
+  return track === 'Full-Time' ? 'Full-time' : 'Internship'
+}
 
 export const dynamic = 'force-dynamic'
 
@@ -121,6 +145,21 @@ export async function GET() {
       joining_location: sched?.joining_location || r.location || 'Lucknow',
       monthly_regularizations:
         sched?.monthly_regularizations != null ? Number(sched.monthly_regularizations) : 2,
+      workplace_type: normalizeWorkplaceType(sched?.workplace_type),
+      employment_type: normalizeEmploymentType(
+        sched?.employment_type,
+        r.track === 'Full-Time' ? 'Full-Time' : 'Internship'
+      ),
+      location_city: sched?.location_city || 'Lucknow',
+      location_country: sched?.location_country || 'India',
+      salary_min: maskSalary ? null : (sched?.salary_min ?? null),
+      salary_max: maskSalary ? null : (sched?.salary_max ?? null),
+      salary_currency: sched?.salary_currency || 'INR',
+      flowmingo_project_id: sched?.flowmingo_project_id || null,
+      flowmingo_job_post_id: sched?.flowmingo_job_post_id || null,
+      flowmingo_apply_url: sched?.flowmingo_apply_url || null,
+      flowmingo_sync_status: sched?.flowmingo_sync_status || null,
+      flowmingo_sync_error: sched?.flowmingo_sync_error || null,
       it_asset_title: itAsset?.asset_title || '',
       it_asset_description: itAsset?.asset_description || '',
       it_asset_cost_inr: itAsset?.asset_cost_inr ?? 0,
@@ -208,7 +247,32 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  const rawApplyUrl = String(body.flowmingo_apply_url || '').trim()
+  const safeApplyUrl = rawApplyUrl ? sanitizeHttpUrl(rawApplyUrl) : ''
+  if (rawApplyUrl && !safeApplyUrl) {
+    return NextResponse.json(
+      { error: 'Flowmingo Apply URL must be a valid http:// or https:// URL.' },
+      { status: 400 }
+    )
+  }
+
+  const workplaceType = normalizeWorkplaceType(body.workplace_type)
+  const employmentType = normalizeEmploymentType(body.employment_type, track)
+  const locationCity = String(body.location_city ?? 'Lucknow').trim()
+  const locationCountry = String(body.location_country ?? 'India').trim()
+  const salaryMin = toNumOrNull(body.salary_min) ?? toNumOrNull(body.monthly_salary)
+  const salaryMax = toNumOrNull(body.salary_max) ?? salaryMin
+  const salaryCurrency = String(body.salary_currency || 'INR').trim().toUpperCase() || 'INR'
+
   if (data?.id) {
+    if (safeApplyUrl) {
+      Promise.resolve(
+        sb2
+          .from('career_roles')
+          .update({ flowmingo_apply_url: safeApplyUrl })
+          .eq('id', data.id)
+      ).catch(() => {})
+    }
     await upsertRoleScheduleInD1({
       roleId: data.id,
       defaultJoiningDate: body.default_joining_date,
@@ -227,6 +291,14 @@ export async function POST(request: NextRequest) {
       probationNoticeDays: toNumOrNull(body.probation_notice_days) ?? 15,
       joiningLocation: body.joining_location || body.location || 'Lucknow / Hybrid',
       monthlyRegularizations: toNumOrNull(body.monthly_regularizations) ?? 2,
+      workplaceType,
+      employmentType,
+      locationCity,
+      locationCountry,
+      salaryMin,
+      salaryMax,
+      salaryCurrency,
+      flowmingoApplyUrl: safeApplyUrl || null,
     }).catch(() => {})
     await upsertRoleItAssetInD1({
       roleId: data.id,
@@ -235,6 +307,61 @@ export async function POST(request: NextRequest) {
       assetCostInr: body.it_asset_cost_inr,
       collectionLocation: body.it_asset_collection_location,
       collectionDate: body.it_asset_collection_date,
+    }).catch(() => {})
+  }
+
+  let flowmingoResult: FlowmingoRoleSyncResult = { synced: false, published: false }
+  if (data?.id && body.sync_to_flowmingo !== false) {
+    flowmingoResult = await createAndPublishFlowmingoRole({
+      roleId: data.id,
+      title,
+      track,
+      department: body.department?.trim() || '',
+      duration: body.duration?.trim() || (track === 'Full-Time' ? 'Full-Time' : '3 – 6 Months'),
+      workplaceType,
+      employmentType,
+      locationCity,
+      locationCountry,
+      salaryMin,
+      salaryMax,
+      salaryCurrency,
+      compensationLabel: body.compensation?.trim() || '',
+      dailyTargetHours: toNumOrNull(body.daily_target_hours) ?? 9,
+      workingDaysPerMonth: Math.max(1, Math.round(toNumOrNull(body.working_days_per_month) ?? 26)),
+      workTimings:
+        body.work_timings?.trim() || 'Mon–Sat, 9:00 AM – 6:00 PM IST (Flexible — 9 Hours Daily)',
+      noticePeriodDays: Math.max(
+        0,
+        Math.round(toNumOrNull(body.notice_period_days) ?? (track === 'Full-Time' ? 30 : 15))
+      ),
+      probationPeriodDays: toNumOrNull(body.probation_period_days) ?? (track === 'Full-Time' ? 90 : 0),
+      highlights: body.highlights?.trim() || '',
+      requirements: body.requirements?.trim() || '',
+      prerequisites: body.prerequisites?.trim() || '',
+      casualLeaves: toNumOrNull(body.casual_leaves) ?? 0,
+      holidayLeaves: toNumOrNull(body.holiday_leaves) ?? 0,
+      medicalLeaves: toNumOrNull(body.medical_leaves) ?? 0,
+      leaveClauses: body.leave_clauses?.trim() || '',
+      itAssetTitle: body.it_asset_title?.trim() || '',
+      termsConditions: body.terms_conditions?.trim() || '',
+    }).catch((err) => ({
+      synced: false,
+      published: false,
+      error: err instanceof Error ? err.message : 'Flowmingo sync error',
+    }))
+
+    await updateRoleFlowmingoInD1({
+      roleId: data.id,
+      projectId: flowmingoResult.projectId ?? null,
+      jobPostId: flowmingoResult.jobPostId ?? null,
+      syncStatus: flowmingoResult.published
+        ? 'published'
+        : flowmingoResult.synced
+        ? 'synced'
+        : flowmingoResult.error
+        ? 'error'
+        : 'skipped',
+      syncError: flowmingoResult.error ?? null,
     }).catch(() => {})
   }
 
@@ -250,7 +377,12 @@ export async function POST(request: NextRequest) {
     highlights: body.highlights?.trim() || '',
   }).catch(() => ({ posted: false }))
 
-  return NextResponse.json({ success: true, recordId: data?.id, linkedIn: linkedInResult })
+  return NextResponse.json({
+    success: true,
+    recordId: data?.id,
+    linkedIn: linkedInResult,
+    flowmingo: flowmingoResult,
+  })
 }
 
 export async function PATCH(request: NextRequest) {
@@ -314,8 +446,13 @@ export async function PATCH(request: NextRequest) {
   }
   if (body.leave_clauses !== undefined) patch.leave_clauses = body.leave_clauses.trim()
 
-  const { error } = await sb2.from('career_roles').update(patch).eq('id', body.recordId)
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  const hasPatchFields = Object.keys(patch).length > 1
+  if (hasPatchFields) {
+    const { error } = await sb2.from('career_roles').update(patch).eq('id', body.recordId)
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  }
+
+  const existingSched = await getRoleScheduleFromD1(body.recordId).catch(() => null)
 
   if (
     body.default_joining_date !== undefined ||
@@ -333,7 +470,15 @@ export async function PATCH(request: NextRequest) {
     body.probation_period_days !== undefined ||
     body.probation_notice_days !== undefined ||
     body.joining_location !== undefined ||
-    body.monthly_regularizations !== undefined
+    body.monthly_regularizations !== undefined ||
+    body.workplace_type !== undefined ||
+    body.employment_type !== undefined ||
+    body.location_city !== undefined ||
+    body.location_country !== undefined ||
+    body.salary_min !== undefined ||
+    body.salary_max !== undefined ||
+    body.salary_currency !== undefined ||
+    body.flowmingo_apply_url !== undefined
   ) {
     const rawMeet = body.onboarding_meet_link !== undefined ? String(body.onboarding_meet_link || '').trim() : undefined
     if (rawMeet) {
@@ -345,7 +490,25 @@ export async function PATCH(request: NextRequest) {
         )
       }
     }
-    const existingSched = await getRoleScheduleFromD1(body.recordId).catch(() => null)
+    const rawApplyUrl =
+      body.flowmingo_apply_url !== undefined ? String(body.flowmingo_apply_url || '').trim() : undefined
+    if (rawApplyUrl) {
+      const checkedApply = sanitizeHttpUrl(rawApplyUrl)
+      if (!checkedApply) {
+        return NextResponse.json(
+          { error: 'Flowmingo Apply URL must be a valid http:// or https:// URL.' },
+          { status: 400 }
+        )
+      }
+    }
+    if (rawApplyUrl !== undefined) {
+      Promise.resolve(
+        sb2
+          .from('career_roles')
+          .update({ flowmingo_apply_url: rawApplyUrl ? sanitizeHttpUrl(rawApplyUrl) || '' : '' })
+          .eq('id', body.recordId)
+      ).catch(() => {})
+    }
     await upsertRoleScheduleInD1({
       roleId: body.recordId,
       defaultJoiningDate:
@@ -396,7 +559,111 @@ export async function PATCH(request: NextRequest) {
         body.monthly_regularizations !== undefined
           ? toNumOrNull(body.monthly_regularizations) ?? 2
           : existingSched?.monthly_regularizations ?? 2,
+      workplaceType:
+        body.workplace_type !== undefined
+          ? normalizeWorkplaceType(body.workplace_type)
+          : existingSched?.workplace_type,
+      employmentType:
+        body.employment_type !== undefined
+          ? normalizeEmploymentType(body.employment_type, body.track === 'Full-Time' ? 'Full-Time' : 'Internship')
+          : existingSched?.employment_type,
+      locationCity:
+        body.location_city !== undefined ? String(body.location_city).trim() : existingSched?.location_city,
+      locationCountry:
+        body.location_country !== undefined
+          ? String(body.location_country).trim()
+          : existingSched?.location_country,
+      salaryMin:
+        body.salary_min !== undefined ? toNumOrNull(body.salary_min) : existingSched?.salary_min,
+      salaryMax:
+        body.salary_max !== undefined ? toNumOrNull(body.salary_max) : existingSched?.salary_max,
+      salaryCurrency:
+        body.salary_currency !== undefined
+          ? String(body.salary_currency || 'INR').trim().toUpperCase()
+          : existingSched?.salary_currency,
+      flowmingoApplyUrl:
+        rawApplyUrl !== undefined
+          ? (rawApplyUrl ? sanitizeHttpUrl(rawApplyUrl) : '')
+          : existingSched?.flowmingo_apply_url,
     }).catch(() => {})
+  }
+
+  let flowmingoResult: FlowmingoRoleSyncResult | undefined
+  if (body.status && existingSched?.flowmingo_job_post_id) {
+    const publish = body.status === 'Recruiting'
+    const pubRes = await setFlowmingoJobPostPublished(
+      existingSched.flowmingo_job_post_id,
+      publish
+    )
+    await updateRoleFlowmingoInD1({
+      roleId: body.recordId,
+      syncStatus: pubRes.ok ? (publish ? 'published' : 'unpublished') : 'error',
+      syncError: pubRes.ok ? null : pubRes.error || null,
+    }).catch(() => {})
+    flowmingoResult = {
+      synced: true,
+      published: pubRes.ok ? publish : false,
+      projectId: existingSched.flowmingo_project_id,
+      jobPostId: existingSched.flowmingo_job_post_id,
+      error: pubRes.ok ? null : pubRes.error || null,
+    }
+  }
+
+  if (body.sync_to_flowmingo === true) {
+    const [{ data: roleRow }, latestSched, latestAsset] = await Promise.all([
+      sb2.from('career_roles').select('*').eq('id', body.recordId).single(),
+      getRoleScheduleFromD1(body.recordId).catch(() => existingSched),
+      getRoleItAssetFromD1(body.recordId).catch(() => null),
+    ])
+
+    if (roleRow) {
+      const roleTrack = roleRow.track === 'Full-Time' ? 'Full-Time' : 'Internship'
+      const syncInput = {
+        roleId: body.recordId,
+        title: roleRow.title,
+        track: roleTrack as 'Internship' | 'Full-Time',
+        department: roleRow.department || '',
+        duration: roleRow.duration || '',
+        workplaceType: normalizeWorkplaceType(latestSched?.workplace_type),
+        employmentType: normalizeEmploymentType(latestSched?.employment_type, roleTrack),
+        locationCity: latestSched?.location_city || 'Lucknow',
+        locationCountry: latestSched?.location_country || 'India',
+        salaryMin: latestSched?.salary_min ?? (Number(roleRow.monthly_salary) || null),
+        salaryMax: latestSched?.salary_max ?? (Number(roleRow.monthly_salary) || null),
+        salaryCurrency: latestSched?.salary_currency || 'INR',
+        compensationLabel: roleRow.compensation || '',
+        dailyTargetHours: Number(roleRow.daily_target_hours) || 9,
+        workingDaysPerMonth: Number(roleRow.working_days_per_month) || 26,
+        workTimings: roleRow.work_timings || '',
+        noticePeriodDays: Number(roleRow.notice_period_days) || 15,
+        probationPeriodDays: latestSched?.probation_period_days ?? 0,
+        highlights: roleRow.highlights || '',
+        requirements: latestSched?.requirements || '',
+        prerequisites: latestSched?.prerequisites || '',
+        casualLeaves: Number(roleRow.casual_leaves) || 0,
+        holidayLeaves: Number(roleRow.holiday_leaves) || 0,
+        medicalLeaves: Number(roleRow.medical_leaves) || 0,
+        leaveClauses: roleRow.leave_clauses || '',
+        itAssetTitle: latestAsset?.asset_title || '',
+        termsConditions: roleRow.terms_conditions || '',
+      }
+
+      flowmingoResult = latestSched?.flowmingo_project_id
+        ? await updateFlowmingoProject(latestSched.flowmingo_project_id, syncInput)
+        : await createAndPublishFlowmingoRole(syncInput)
+
+      await updateRoleFlowmingoInD1({
+        roleId: body.recordId,
+        projectId: flowmingoResult.projectId ?? latestSched?.flowmingo_project_id ?? null,
+        jobPostId: flowmingoResult.jobPostId ?? latestSched?.flowmingo_job_post_id ?? null,
+        syncStatus: flowmingoResult.published
+          ? 'published'
+          : flowmingoResult.synced
+          ? 'synced'
+          : 'error',
+        syncError: flowmingoResult.error ?? null,
+      }).catch(() => {})
+    }
   }
 
   if (
@@ -431,7 +698,10 @@ export async function PATCH(request: NextRequest) {
   }
 
   bustCacheTags(CACHE_TAGS.CAREER_ROLES)
-  return NextResponse.json({ success: true })
+  return NextResponse.json({
+    success: true,
+    ...(flowmingoResult ? { flowmingo: flowmingoResult } : {}),
+  })
 }
 
 export async function DELETE(request: NextRequest) {
@@ -449,6 +719,11 @@ export async function DELETE(request: NextRequest) {
 
   const recordId = new URL(request.url).searchParams.get('recordId')?.trim()
   if (!recordId) return NextResponse.json({ error: 'recordId is required.' }, { status: 400 })
+
+  const existingSched = await getRoleScheduleFromD1(recordId).catch(() => null)
+  if (existingSched?.flowmingo_job_post_id) {
+    await setFlowmingoJobPostPublished(existingSched.flowmingo_job_post_id, false).catch(() => {})
+  }
 
   const { error } = await sb2.from('career_roles').delete().eq('id', recordId)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
