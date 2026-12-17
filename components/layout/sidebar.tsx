@@ -149,6 +149,7 @@ const navGroups: NavGroup[] = [
       { href: "/admin/users", label: "Access & Users", icon: Shield, tiers: ["founder", "admin", "director", "hr_admin"] },
       { href: "/admin/org", label: "Org & Departments", icon: Building2, tiers: ["founder", "admin", "director", "hr_admin"] },
       { href: "/admin/applicants", label: "Hiring & Applicants", icon: Briefcase, tiers: ["founder", "admin", "director", "hr_admin", "hr_executive", "manager"] },
+      { href: "/admin/holidays", label: "Holiday Calendar", icon: CalendarDays, tiers: ["founder", "admin", "director", "hr_admin"] },
       { href: "/admin/leave", label: "Leave Allowances", icon: CalendarDays, tiers: ["founder", "admin", "director", "hr_admin", "accounts"] },
       { href: "/admin/leave-accrual", label: "Leave Accruals", icon: CalendarClock, tiers: ["founder", "admin", "accounts"] },
       { href: "/admin/leave-records", label: "Leave Records", icon: FileText, tiers: ["founder", "admin", "director", "hr_admin", "hr_executive", "accounts"] },
