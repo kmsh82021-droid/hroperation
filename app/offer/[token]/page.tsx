@@ -426,11 +426,11 @@ export default function PublicOfferAcceptancePage() {
                   </a>{" "}
                   in your browser, then open{" "}
                   <a
-                    href="https://zivicnexus.com/company"
+                    href="https://company.zivicnexus.com"
                     target="_top"
                     className="underline font-semibold text-sky-300"
                   >
-                    zivicnexus.com/company
+                    company.zivicnexus.com
                   </a>{" "}
                   and sign in using <strong>Lark</strong>.
                 </p>

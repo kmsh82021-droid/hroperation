@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { randomBytes } from 'node:crypto'
 
 const ALLOWED_RETURN_ORIGINS = new Set([
+  'https://company.zivicnexus.com',
   'https://zivicnexus.com',
   'https://www.zivicnexus.com',
 ])
@@ -10,6 +11,7 @@ function isZivicNexusReturn(raw: string | null): boolean {
   if (!raw) return false
   try {
     const parsed = new URL(raw)
+    if (parsed.origin === 'https://company.zivicnexus.com') return true
     return ALLOWED_RETURN_ORIGINS.has(parsed.origin) && parsed.pathname.startsWith('/company')
   } catch {
     return false

@@ -319,7 +319,7 @@ export async function POST(request: NextRequest) {
                 <strong>Coordinates:</strong> ${workLat.toFixed(5)}, ${workLng.toFixed(5)}
               </p>
               <p>They cannot mark attendance until you approve their work address.</p>
-              <p><a href="https://zivicnexus.com/company/onboarding" style="background: #16a34a; color: #fff; padding: 10px 16px; border-radius: 6px; text-decoration: none; display: inline-block; font-weight: bold;">Approve Work Address in Portal</a></p>
+              <p><a href="https://company.zivicnexus.com/onboarding" style="background: #16a34a; color: #fff; padding: 10px 16px; border-radius: 6px; text-decoration: none; display: inline-block; font-weight: bold;">Approve Work Address in Portal</a></p>
             </div>
           `,
         }).catch(() => {})

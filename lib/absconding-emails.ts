@@ -3,7 +3,7 @@ import { escapeHtml } from '@/lib/security-utils'
 
 export function getPortalBaseUrl(): string {
   return (
-    process.env.PORTAL_PUBLIC_URL?.trim() || 'https://zivicnexus.com/company'
+    process.env.PORTAL_PUBLIC_URL?.trim() || 'https://company.zivicnexus.com'
   ).replace(/\/$/, '')
 }
 

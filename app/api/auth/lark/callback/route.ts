@@ -367,7 +367,7 @@ export async function GET(request: NextRequest) {
     })
 
     const redirectTarget = state.endsWith('.zn')
-      ? 'https://zivicnexus.com/company'
+      ? 'https://company.zivicnexus.com'
       : `${origin}/`
 
     const response = NextResponse.redirect(redirectTarget)

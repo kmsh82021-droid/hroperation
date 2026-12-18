@@ -22,7 +22,7 @@ const PROPRIETOR_NAME = 'Kumar Shaswat'
 const PROPRIETOR_TITLE = 'Founder & Proprietor'
 const COMPANY_ADDRESS =
   '568/390, Om Nagar, Kailashpuri, Alambagh, Lucknow - 226005, Uttar Pradesh, India'
-const PORTAL_URL = 'https://zivicnexus.com/company'
+const PORTAL_URL = 'https://company.zivicnexus.com'
 
 function fmtRs(amount: number | undefined | null): string {
   const n = Math.round((Number(amount || 0) + Number.EPSILON) * 100) / 100

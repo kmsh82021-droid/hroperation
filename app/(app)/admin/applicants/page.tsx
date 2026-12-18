@@ -914,7 +914,7 @@ export default function AdminApplicantsPage() {
             Hiring &amp; Applicants
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Live OTP-verified applications &amp; open roles synced with zivicnexus.com/careers and Lark Base.
+            Live OTP-verified applications &amp; open roles synced with company.zivicnexus.com/careers and Lark Base.
           </p>
         </div>
 
@@ -1053,12 +1053,12 @@ export default function AdminApplicantsPage() {
               <div className="p-12 text-center text-sm text-muted-foreground">
                 No applications yet. Share{" "}
                 <a
-                  href="https://zivicnexus.com/careers"
+                  href="/careers"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="font-semibold text-orange-500 underline"
                 >
-                  zivicnexus.com/careers
+                  company.zivicnexus.com/careers
                 </a>{" "}
                 to start receiving OTP-verified intern &amp; full-time applications!
               </div>
@@ -1401,8 +1401,8 @@ export default function AdminApplicantsPage() {
                   <Plus className="h-4 w-4 text-orange-500" />
                 )}
                 {editingRoleId
-                  ? "Edit Open Role (Updates live on zivicnexus.com/careers)"
-                  : "Create Open Role (Publishes live to zivicnexus.com/careers)"}
+                  ? "Edit Open Role (Updates live on company.zivicnexus.com/careers)"
+                  : "Create Open Role (Publishes live to company.zivicnexus.com/careers)"}
               </h2>
               {editingRoleId ? (
                 <button

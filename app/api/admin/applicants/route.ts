@@ -239,7 +239,7 @@ async function purgeRejectedCandidate(recordId: string, emailHint?: string) {
               <p>Dear <strong>${escapeHtml(candidateName)}</strong>,</p>
               <p>Thank you for taking the time to apply and for your interest in joining <strong>Zivic Nexus</strong>.</p>
               <p>After careful review of your application and current role requirements, we regret to inform you that we will not be moving forward with your candidature at this stage.</p>
-              <p>We appreciate your effort and encourage you to apply again for future openings at <a href="https://zivicnexus.com/careers">zivicnexus.com/careers</a> that match your skills and experience.</p>
+              <p>We appreciate your effort and encourage you to apply again for future openings at <a href="https://company.zivicnexus.com/careers">company.zivicnexus.com/careers</a> that match your skills and experience.</p>
               <p style="margin-top:20px;">Wishing you all the best in your career,<br/><strong>Human Resources Team</strong><br/>Zivic Nexus</p>
             </div>
           </div>

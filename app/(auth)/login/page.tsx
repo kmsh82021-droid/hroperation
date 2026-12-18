@@ -37,10 +37,10 @@ export default function LoginPage() {
     if (oauthError) {
       setError(oauthError)
     }
-    // If embedded inside zivicnexus.com/company iframe, return there after Lark OAuth
+    // If embedded inside an iframe, return to company.zivicnexus.com after Lark OAuth
     if (window.self !== window.top) {
       setLarkAuthHref(
-        "/api/auth/lark/start?returnTo=" + encodeURIComponent("https://zivicnexus.com/company")
+        "/api/auth/lark/start?returnTo=" + encodeURIComponent("https://company.zivicnexus.com")
       )
     }
   }, [])
@@ -351,14 +351,13 @@ export default function LoginPage() {
                 </span>{" "}
                 can access this portal
               </p>
-              <a
-                href="https://zivicnexus.com/careers"
-                target="_top"
+              <Link
+                href="/careers"
                 className="flex w-full items-center justify-center gap-2 rounded-xl border border-orange-200/80 bg-gradient-to-r from-orange-50 to-red-50/70 hover:from-orange-100 hover:to-red-100/80 px-4 py-2.5 text-xs font-bold text-orange-800 transition-all"
               >
                 <span>Want to join us? Apply on Careers</span>
                 <ArrowRight className="h-3.5 w-3.5 text-red-600" />
-              </a>
+              </Link>
             </div>
           </div>
 

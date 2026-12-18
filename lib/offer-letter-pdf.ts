@@ -48,7 +48,7 @@ const COMPANY_ADDRESS =
 const COMPANY_EMAIL = 'founder@team.zivicnexus.com'
 const COMPANY_SUPPORT_EMAIL = 'contact@zivicnexus.com'
 const COMPANY_WEBSITE = 'https://zivicnexus.com'
-const PORTAL_URL = 'https://zivicnexus.com/company'
+const PORTAL_URL = 'https://company.zivicnexus.com'
 
 // ── Helpers ──────────────────────────────────────────────────
 

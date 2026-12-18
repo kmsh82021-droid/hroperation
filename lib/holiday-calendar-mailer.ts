@@ -56,7 +56,7 @@ export function buildAnnualHolidayCalendarEmailHtml(params: {
   holidays: HolidayCalendarEntry[]
   portalUrl?: string
 }): { subject: string; html: string; text: string } {
-  const { year, employeeName, holidays, portalUrl = 'https://zivicnexus.com/company' } = params
+  const { year, employeeName, holidays, portalUrl = 'https://company.zivicnexus.com' } = params
   const sorted = [...holidays].sort((a, b) => a.event_date.localeCompare(b.event_date))
   const firstName = (employeeName || 'Team Member').trim().split(' ')[0]
 
@@ -273,7 +273,7 @@ export async function generateAnnualHolidayCalendarPdf(params: {
       .fontSize(8)
       .fillColor('#64748B')
       .text(
-        `Zivic Nexus · Mon-Sat, 9:00 AM - 6:00 PM IST (Flexible 9h Daily; Weekly Off: Sunday) · Portal: https://zivicnexus.com/company/calendar`,
+        `Zivic Nexus · Mon-Sat, 9:00 AM - 6:00 PM IST (Flexible 9h Daily; Weekly Off: Sunday) · Portal: https://company.zivicnexus.com/calendar`,
         M_L,
         y,
         { width: CONTENT_W, align: 'center' }

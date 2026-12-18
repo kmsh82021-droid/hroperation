@@ -301,9 +301,9 @@ export async function POST(request: NextRequest) {
     valid_days: validDays,
   })
 
-  // Professional branded entry point: candidates accept inside zivicnexus.com/company (never expose the raw Vercel host)
-  const publicOrigin = (process.env.PUBLIC_MAIN_SITE_URL || 'https://zivicnexus.com').replace(/\/+$/, '')
-  const acceptUrl = `${publicOrigin}/company?offer=${offer.token}`
+  // Branded portal URL directly on company.zivicnexus.com
+  const portalOrigin = (process.env.PUBLIC_HR_PORTAL_URL || 'https://company.zivicnexus.com').replace(/\/+$/, '')
+  const acceptUrl = `${portalOrigin}/offer/${offer.token}`
   const offerRef = buildOfferRef(offer)
   const expiryDateDisplay = new Date(getOfferExpiryIso(offer)).toLocaleDateString('en-IN', {
     day: 'numeric',
@@ -452,7 +452,7 @@ export async function POST(request: NextRequest) {
 
         <div style="margin:22px 0;padding:14px 16px;background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;font-size:13px;line-height:1.7;color:#1e293b;">
           <strong>How to accept digitally:</strong> open
-          <a href="${safeAcceptUrl}" style="color:#ea580c;font-weight:bold;">zivicnexus.com/company</a>
+          <a href="${safeAcceptUrl}" style="color:#ea580c;font-weight:bold;">company.zivicnexus.com</a>
           using the link above, review your offer, and sign. Your offer letter PDF is attached to this email.
         </div>
 
@@ -490,7 +490,7 @@ export async function POST(request: NextRequest) {
                   ${itAssetInfo.collectionLocation ? `<li><strong>Collection Location:</strong> ${escapeHtml(itAssetInfo.collectionLocation)}</li>` : ''}
                   ${safeOnboardingDate ? `<li><strong>HR Onboarding Date:</strong> ${safeOnboardingDate}</li>` : ''}
                 </ul>
-                <p>Please keep the asset ready and log the exact serial number, cost, and issue date in the HR Portal (<code>zivicnexus.com/company/onboarding</code>) when handed over.</p>
+                <p>Please keep the asset ready and log the exact serial number, cost, and issue date in the HR Portal (<code>company.zivicnexus.com/onboarding</code>) when handed over.</p>
               </div>
             </div>
           `,

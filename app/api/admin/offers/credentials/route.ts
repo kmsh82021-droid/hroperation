@@ -149,7 +149,7 @@ export async function POST(request: NextRequest) {
         <ol style="font-size:13.5px;line-height:1.75;color:#334155;padding-left:20px;margin:16px 0;">
           <li>Open <a href="https://www.larksuite.com/" style="color:#ea580c;font-weight:bold;">www.larksuite.com</a> in your browser and log in with the official email ID and temporary password above.</li>
           <li>Change your password when Lark asks you to.</li>
-          <li>Then open <a href="https://zivicnexus.com/company" style="color:#ea580c;font-weight:bold;">zivicnexus.com/company</a> and sign in using <strong>Lark</strong>.</li>
+          <li>Then open <a href="https://company.zivicnexus.com" style="color:#ea580c;font-weight:bold;">company.zivicnexus.com</a> and sign in using <strong>Lark</strong>.</li>
         </ol>
         <p style="font-size:12.5px;color:#991b1b;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px 12px;line-height:1.6;">
           Keep these credentials private. Zivic Nexus will never ask you to share your password.

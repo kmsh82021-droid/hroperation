@@ -37,7 +37,7 @@ export async function publishRoleToLinkedIn(
     role.compensation ? `Compensation: ${role.compensation}` : '',
     role.highlights ? `\nKey Details: ${role.highlights}` : '',
     '',
-    'Apply directly at: https://zivicnexus.com/careers',
+    'Apply directly at: https://company.zivicnexus.com/careers',
     '#Hiring #ZivicNexus #Careers #Internship #LucknowJobs',
   ]
     .filter((l, idx, arr) => l !== '' || (idx > 0 && arr[idx - 1] !== ''))
@@ -61,7 +61,7 @@ export async function publishRoleToLinkedIn(
             media: [
               {
                 status: 'READY',
-                originalUrl: 'https://zivicnexus.com/careers',
+                originalUrl: 'https://company.zivicnexus.com/careers',
                 title: { text: `${role.title} (${role.track}) — Zivic Nexus` },
               },
             ],

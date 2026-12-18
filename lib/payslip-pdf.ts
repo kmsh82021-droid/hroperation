@@ -22,7 +22,7 @@ const EMERALD = '#059669'
 const COMPANY_LEGAL = 'ZIVIC NEXUS (SOLE PROPRIETORSHIP)'
 const COMPANY_ADDRESS =
   '568/390, Om Nagar, Kailashpuri, Alambagh, Lucknow - 226005, Uttar Pradesh, India'
-const PORTAL_URL = 'https://zivicnexus.com/company'
+const PORTAL_URL = 'https://company.zivicnexus.com'
 
 function fmtRs(n: number | null | undefined): string {
   const v = Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100

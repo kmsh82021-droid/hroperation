@@ -174,7 +174,7 @@ export async function POST(request: NextRequest) {
       ]
 
       const portalUrl =
-        process.env.PUBLIC_HR_PORTAL_URL || 'https://zivicnexus.com/company'
+        process.env.PUBLIC_HR_PORTAL_URL || 'https://company.zivicnexus.com'
 
       let recipients: Array<{ email: string; name: string }> = []
       if (testEmail) {
