@@ -208,6 +208,7 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
     `ALTER TABLE career_role_schedules ADD COLUMN workplace_type TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN employment_type TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN location_city TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN location_state TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN location_country TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN salary_min INTEGER`,
     `ALTER TABLE career_role_schedules ADD COLUMN salary_max INTEGER`,
@@ -261,6 +262,7 @@ export interface RoleScheduleRecord {
   workplace_type?: string
   employment_type?: string
   location_city?: string
+  location_state?: string
   location_country?: string
   salary_min?: number | null
   salary_max?: number | null
@@ -294,6 +296,7 @@ export async function upsertRoleScheduleInD1(params: {
   workplaceType?: string | null
   employmentType?: string | null
   locationCity?: string | null
+  locationState?: string | null
   locationCountry?: string | null
   salaryMin?: number | null
   salaryMax?: number | null
@@ -321,9 +324,9 @@ export async function upsertRoleScheduleInD1(params: {
       (role_id, default_joining_date, default_last_working_date, onboarding_date, onboarding_time, onboarding_meet_link,
        basic_pct, hra_pct, special_allowance_pct, exam_interview_date, exam_interview_method, requirements, prerequisites,
        probation_period_days, probation_notice_days, joining_location, monthly_regularizations,
-       workplace_type, employment_type, location_city, location_country, salary_min, salary_max, salary_currency,
+       workplace_type, employment_type, location_city, location_state, location_country, salary_min, salary_max, salary_currency,
        flowmingo_project_id, flowmingo_job_post_id, flowmingo_apply_url, flowmingo_sync_status, flowmingo_sync_error, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       params.roleId,
       (params.defaultJoiningDate ?? existing?.default_joining_date ?? '').trim(),
@@ -345,6 +348,7 @@ export async function upsertRoleScheduleInD1(params: {
       (params.workplaceType ?? existing?.workplace_type ?? '').trim(),
       (params.employmentType ?? existing?.employment_type ?? '').trim(),
       (params.locationCity ?? existing?.location_city ?? '').trim(),
+      (params.locationState ?? existing?.location_state ?? '').trim(),
       (params.locationCountry ?? existing?.location_country ?? '').trim(),
       pickNum(params.salaryMin, existing?.salary_min),
       pickNum(params.salaryMax, existing?.salary_max),

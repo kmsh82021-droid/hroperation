@@ -98,6 +98,7 @@ interface OpenRole {
   workplace_type?: "Remote" | "Hybrid" | "On-site"
   employment_type?: "Internship" | "Full-time" | "Part-time" | "Contract"
   location_city?: string
+  location_state?: string
   location_country?: string
   salary_min?: number | null
   salary_max?: number | null
@@ -243,6 +244,7 @@ export default function AdminApplicantsPage() {
   const [newWorkplaceType, setNewWorkplaceType] = useState<"Remote" | "Hybrid" | "On-site">("Hybrid")
   const [newEmploymentType, setNewEmploymentType] = useState<"Internship" | "Full-time" | "Part-time" | "Contract">("Internship")
   const [newLocationCity, setNewLocationCity] = useState("Lucknow")
+  const [newLocationState, setNewLocationState] = useState("Uttar Pradesh")
   const [newLocationCountry, setNewLocationCountry] = useState("India")
   const [newSalaryMin, setNewSalaryMin] = useState("")
   const [newSalaryMax, setNewSalaryMax] = useState("")
@@ -670,6 +672,7 @@ export default function AdminApplicantsPage() {
     setNewWorkplaceType(role.workplace_type || "Hybrid")
     setNewEmploymentType(role.employment_type || (role.track === "Full-Time" ? "Full-time" : "Internship"))
     setNewLocationCity(role.location_city || "Lucknow")
+    setNewLocationState(role.location_state || "Uttar Pradesh")
     setNewLocationCountry(role.location_country || "India")
     setNewSalaryMin(role.salary_min != null ? String(role.salary_min) : "")
     setNewSalaryMax(role.salary_max != null ? String(role.salary_max) : "")
@@ -716,6 +719,7 @@ export default function AdminApplicantsPage() {
     setNewWorkplaceType("Hybrid")
     setNewEmploymentType("Internship")
     setNewLocationCity("Lucknow")
+    setNewLocationState("Uttar Pradesh")
     setNewLocationCountry("India")
     setNewSalaryMin("")
     setNewSalaryMax("")
@@ -779,6 +783,7 @@ export default function AdminApplicantsPage() {
         workplace_type: newWorkplaceType,
         employment_type: newEmploymentType,
         location_city: newLocationCity.trim(),
+        location_state: newLocationState.trim(),
         location_country: newLocationCountry.trim() || "India",
         salary_min: newSalaryMin === "" ? null : Number(newSalaryMin),
         salary_max: newSalaryMax === "" ? null : Number(newSalaryMax),
@@ -1486,7 +1491,7 @@ export default function AdminApplicantsPage() {
                   {editingRoleId ? "Update Flowmingo Job Post on Save" : "Auto-Publish to Flowmingo"}
                 </label>
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
                   Workplace Type
                   <select
@@ -1525,6 +1530,16 @@ export default function AdminApplicantsPage() {
                     value={newLocationCity}
                     onChange={(e) => setNewLocationCity(e.target.value)}
                     placeholder="e.g. Lucknow"
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-violet-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  State
+                  <input
+                    type="text"
+                    value={newLocationState}
+                    onChange={(e) => setNewLocationState(e.target.value)}
+                    placeholder="e.g. Uttar Pradesh"
                     className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-violet-500 focus:outline-none"
                   />
                 </label>

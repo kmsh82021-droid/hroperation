@@ -151,6 +151,7 @@ export async function GET() {
         r.track === 'Full-Time' ? 'Full-Time' : 'Internship'
       ),
       location_city: sched?.location_city || 'Lucknow',
+      location_state: sched?.location_state || 'Uttar Pradesh',
       location_country: sched?.location_country || 'India',
       salary_min: maskSalary ? null : (sched?.salary_min ?? null),
       salary_max: maskSalary ? null : (sched?.salary_max ?? null),
@@ -259,6 +260,7 @@ export async function POST(request: NextRequest) {
   const workplaceType = normalizeWorkplaceType(body.workplace_type)
   const employmentType = normalizeEmploymentType(body.employment_type, track)
   const locationCity = String(body.location_city ?? 'Lucknow').trim()
+  const locationState = String(body.location_state ?? '').trim()
   const locationCountry = String(body.location_country ?? 'India').trim()
   const salaryMin = toNumOrNull(body.salary_min) ?? toNumOrNull(body.monthly_salary)
   const salaryMax = toNumOrNull(body.salary_max) ?? salaryMin
@@ -294,6 +296,7 @@ export async function POST(request: NextRequest) {
       workplaceType,
       employmentType,
       locationCity,
+      locationState,
       locationCountry,
       salaryMin,
       salaryMax,
@@ -321,6 +324,7 @@ export async function POST(request: NextRequest) {
       workplaceType,
       employmentType,
       locationCity,
+      locationState,
       locationCountry,
       salaryMin,
       salaryMax,
@@ -474,6 +478,7 @@ export async function PATCH(request: NextRequest) {
     body.workplace_type !== undefined ||
     body.employment_type !== undefined ||
     body.location_city !== undefined ||
+    body.location_state !== undefined ||
     body.location_country !== undefined ||
     body.salary_min !== undefined ||
     body.salary_max !== undefined ||
@@ -569,6 +574,8 @@ export async function PATCH(request: NextRequest) {
           : existingSched?.employment_type,
       locationCity:
         body.location_city !== undefined ? String(body.location_city).trim() : existingSched?.location_city,
+      locationState:
+        body.location_state !== undefined ? String(body.location_state).trim() : existingSched?.location_state,
       locationCountry:
         body.location_country !== undefined
           ? String(body.location_country).trim()
@@ -627,6 +634,7 @@ export async function PATCH(request: NextRequest) {
         workplaceType: normalizeWorkplaceType(latestSched?.workplace_type),
         employmentType: normalizeEmploymentType(latestSched?.employment_type, roleTrack),
         locationCity: latestSched?.location_city || 'Lucknow',
+        locationState: latestSched?.location_state || '',
         locationCountry: latestSched?.location_country || 'India',
         salaryMin: latestSched?.salary_min ?? (Number(roleRow.monthly_salary) || null),
         salaryMax: latestSched?.salary_max ?? (Number(roleRow.monthly_salary) || null),
