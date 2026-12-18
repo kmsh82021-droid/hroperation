@@ -4,13 +4,13 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/lib/providers"
-import { LayoutDashboard, Clock, CalendarDays, UserPlus, Settings, Monitor, ClipboardList, Shield, ShieldAlert } from "lucide-react"
+import { LayoutDashboard, Clock, CalendarDays, CheckSquare, Settings, Monitor, ClipboardList, Shield } from "lucide-react"
 
 const mobileItems = [
   { href: "/", label: "Home", icon: LayoutDashboard, roles: ["employee", "manager", "admin", "hr", "reception"] },
   { href: "/attendance", label: "Attend", icon: Clock, roles: ["employee", "manager", "admin", "hr", "reception"] },
   { href: "/leave", label: "Leave", icon: CalendarDays, roles: ["employee", "manager", "admin", "hr"] },
-  { href: "/visitors", label: "Visitors", icon: UserPlus, roles: ["employee", "manager", "admin", "reception"] },
+  { href: "/tasks", label: "Tasks", icon: CheckSquare, roles: ["employee", "manager", "admin", "hr", "reception"] },
   { href: "/reception", label: "Desk", icon: Monitor, roles: ["reception"] },
   { href: "/manager/approvals", label: "Approve", icon: ClipboardList, roles: ["manager", "hr"] },
   { href: "/admin/users", label: "Admin", icon: Shield, roles: ["admin"] },
