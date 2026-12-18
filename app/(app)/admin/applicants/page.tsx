@@ -65,6 +65,20 @@ interface Applicant {
   verified: boolean
   tags: string[]
   resumes: ResumeItem[]
+  cvLink?: string | null
+  cvScore?: number | null
+  accessCode?: string | null
+  roleTitle?: string | null
+  flowmingoApplyUrl?: string | null
+  mcqStatus?: string | null
+  megaexamScore?: number | null
+  megaexamTotal?: number | null
+  tabSwitches?: number
+  flowmingoStatus?: string | null
+  flowmingoScore?: number | null
+  examInviteSentAt?: string | null
+  promotedOfferId?: string | null
+  source?: string
 }
 
 interface OpenRole {
@@ -201,6 +215,10 @@ export default function AdminApplicantsPage() {
   const [query, setQuery] = useState("")
   const [filterEval, setFilterEval] = useState("ALL")
   const [updatingId, setUpdatingId] = useState<string | null>(null)
+  const [dataStore, setDataStore] = useState<string>("turso")
+  const [syncingFlowmingo, setSyncingFlowmingo] = useState(false)
+  const [sendingExamId, setSendingExamId] = useState<string | null>(null)
+  const [openingCoordinator, setOpeningCoordinator] = useState(false)
 
   // New / Edit Role form state (Founder / Admin only)
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null)
@@ -295,11 +313,76 @@ export default function AdminApplicantsPage() {
       } else {
         setApplicants(data.applicants || [])
         if (data.baseUrl) setBaseUrl(data.baseUrl)
+        if (data.store) setDataStore(data.store)
       }
     } catch {
       setError("Network error while fetching applicants.")
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function handleSyncFlowmingo() {
+    setSyncingFlowmingo(true)
+    try {
+      const res = await fetch("/api/admin/applicants", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "sync_flowmingo" }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || "Failed to sync applicants from Flowmingo.")
+      } else {
+        toast.success(
+          `Synced ${data.fetched ?? 0} Flowmingo applicant(s) into Turso (${data.inserted ?? 0} new, ${data.updated ?? 0} updated).`
+        )
+        await fetchApplicants()
+      }
+    } catch {
+      toast.error("Network error while syncing from Flowmingo.")
+    } finally {
+      setSyncingFlowmingo(false)
+    }
+  }
+
+  async function handleSendExamInvite(a: Applicant) {
+    setSendingExamId(a.recordId)
+    try {
+      const res = await fetch("/api/admin/applicants", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "send_exam_invite",
+          recordId: a.recordId,
+          email: a.email,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || "Failed to send assessment invite.")
+      } else {
+        toast.success(`Assessment invite emailed to ${a.email} (Code: ${data.accessCode}).`)
+        await fetchApplicants()
+      }
+    } catch {
+      toast.error("Network error while sending assessment invite.")
+    } finally {
+      setSendingExamId(null)
+    }
+  }
+
+  async function handleOpenExamCoordinator() {
+    setOpeningCoordinator(true)
+    try {
+      const res = await fetch("/api/admin/assessment-sso", { cache: "no-store" })
+      const data = await res.json()
+      const targetUrl = data?.url || "https://assessment.zivicnexus.com/admin/"
+      window.open(targetUrl, "_blank", "noopener,noreferrer")
+    } catch {
+      window.open("https://assessment.zivicnexus.com/admin/", "_blank", "noopener,noreferrer")
+    } finally {
+      setOpeningCoordinator(false)
     }
   }
 
@@ -914,7 +997,8 @@ export default function AdminApplicantsPage() {
             Hiring &amp; Applicants
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Live OTP-verified applications &amp; open roles synced with company.zivicnexus.com/careers and Lark Base.
+            Pre-hire applicants &amp; assessment scores stay in{" "}
+            <span className="font-semibold text-foreground">Turso</span>; only selected hires enter Core HR databases (D1 / Supabase / MongoDB).
           </p>
         </div>
 
@@ -926,18 +1010,36 @@ export default function AdminApplicantsPage() {
               if (isStrictAdmin) fetchOpenRoles()
             }}
             disabled={loading || rolesLoading}
-            className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-xs font-semibold hover:bg-accent transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-semibold hover:bg-accent transition-colors cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading || rolesLoading ? "animate-spin" : ""}`} />
             Refresh
+          </button>
+          <button
+            type="button"
+            onClick={handleSyncFlowmingo}
+            disabled={syncingFlowmingo}
+            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-red-600 to-orange-500 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95 transition-opacity disabled:opacity-60 cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncingFlowmingo ? "animate-spin" : ""}`} />
+            {syncingFlowmingo ? "Syncing..." : "Sync Flowmingo → Turso"}
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenExamCoordinator}
+            disabled={openingCoordinator}
+            className="inline-flex items-center gap-2 rounded-xl border border-orange-500/40 bg-orange-500/10 px-3.5 py-2 text-xs font-bold text-orange-500 hover:bg-orange-500/20 transition-colors cursor-pointer"
+          >
+            <span>Exam Coordinator</span>
+            <ExternalLink className="h-3.5 w-3.5" />
           </button>
           <a
             href={baseUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-red-600 to-orange-500 px-4 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95 transition-opacity"
+            className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-semibold hover:bg-accent transition-colors"
           >
-            <span>Open in Lark Base</span>
+            <span>{dataStore === "turso" ? "Flowmingo ATS" : "Open in Lark Base"}</span>
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
         </div>
@@ -1047,11 +1149,19 @@ export default function AdminApplicantsPage() {
           <div className="overflow-hidden rounded-2xl border border-border bg-card">
             {loading ? (
               <div className="p-12 text-center text-sm text-muted-foreground">
-                Loading live applications from Lark Base...
+                Loading live applications from Turso recruiting store...
               </div>
             ) : filtered.length === 0 ? (
               <div className="p-12 text-center text-sm text-muted-foreground">
-                No applications yet. Share{" "}
+                No applications in Turso yet. Click{" "}
+                <button
+                  type="button"
+                  onClick={handleSyncFlowmingo}
+                  className="font-semibold text-orange-500 underline cursor-pointer"
+                >
+                  Sync Flowmingo → Turso
+                </button>{" "}
+                or share{" "}
                 <a
                   href="/careers"
                   target="_blank"
@@ -1059,8 +1169,8 @@ export default function AdminApplicantsPage() {
                   className="font-semibold text-orange-500 underline"
                 >
                   company.zivicnexus.com/careers
-                </a>{" "}
-                to start receiving OTP-verified intern &amp; full-time applications!
+                </a>
+                !
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -1069,7 +1179,8 @@ export default function AdminApplicantsPage() {
                     <tr>
                       <th className="px-4 py-3 font-semibold">Candidate</th>
                       <th className="px-4 py-3 font-semibold">Contact</th>
-                      <th className="px-4 py-3 font-semibold">Resume</th>
+                      <th className="px-4 py-3 font-semibold">CV &amp; Fit</th>
+                      <th className="px-4 py-3 font-semibold">Assessment (R1 / R2)</th>
                       <th className="px-4 py-3 font-semibold">Evaluation</th>
                       <th className="px-4 py-3 font-semibold">Interview</th>
                       <th className="px-4 py-3 font-semibold">Hiring</th>
@@ -1141,8 +1252,23 @@ export default function AdminApplicantsPage() {
                           )}
                         </td>
 
-                        <td className="px-4 py-3.5 align-top">
-                          {a.resumes.length > 0 ? (
+                        <td className="px-4 py-3.5 align-top space-y-1.5">
+                          {a.cvScore !== null && a.cvScore !== undefined && (
+                            <div className="inline-flex items-center rounded-md bg-orange-500/15 border border-orange-500/30 px-2 py-0.5 text-[11px] font-bold text-orange-500">
+                              CV Fit: {a.cvScore}
+                            </div>
+                          )}
+                          {a.cvLink ? (
+                            <a
+                              href={a.cvLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-orange-500/30 bg-orange-500/10 px-2.5 py-1 text-xs font-semibold text-orange-500 hover:bg-orange-500/20 w-fit"
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              <span>View CV PDF</span>
+                            </a>
+                          ) : a.resumes.length > 0 ? (
                             <div className="flex flex-col gap-1.5">
                               {a.resumes.map((r) => (
                                 <a
@@ -1158,7 +1284,61 @@ export default function AdminApplicantsPage() {
                               ))}
                             </div>
                           ) : (
-                            <span className="text-xs text-muted-foreground">No file</span>
+                            <span className="text-xs text-muted-foreground">No CV link</span>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5 align-top space-y-1.5 text-xs">
+                          {a.accessCode ? (
+                            <>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] text-muted-foreground">Code:</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(a.accessCode || "")
+                                    toast.success(`Copied access code ${a.accessCode}`)
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-bold hover:bg-accent cursor-pointer"
+                                  title="Copy assessment access code"
+                                >
+                                  {a.accessCode}
+                                  <Copy className="h-2.5 w-2.5 opacity-60" />
+                                </button>
+                              </div>
+                              <div className="text-[11px] text-muted-foreground">
+                                R1:{" "}
+                                <span className="font-semibold text-foreground">
+                                  {a.megaexamScore !== null && a.megaexamScore !== undefined
+                                    ? `${a.megaexamScore}/${a.megaexamTotal ?? "?"}`
+                                    : (a.mcqStatus || "not_started").replace(/_/g, " ")}
+                                </span>
+                                {a.tabSwitches ? ` (${a.tabSwitches} tabs)` : ""}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground">
+                                R2:{" "}
+                                <span className="font-semibold text-foreground">
+                                  {a.flowmingoScore !== null && a.flowmingoScore !== undefined
+                                    ? `${a.flowmingoScore}`
+                                    : (a.flowmingoStatus || "pending").replace(/_/g, " ")}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={sendingExamId === a.recordId}
+                                onClick={() => handleSendExamInvite(a)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-orange-500/30 bg-orange-500/10 px-2 py-1 text-[11px] font-semibold text-orange-500 hover:bg-orange-500/20 disabled:opacity-50 cursor-pointer"
+                              >
+                                <Send className="h-3 w-3" />
+                                {sendingExamId === a.recordId
+                                  ? "Sending..."
+                                  : a.examInviteSentAt
+                                    ? "Resend Exam Link"
+                                    : "Send Exam Link"}
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
                           )}
                         </td>
 

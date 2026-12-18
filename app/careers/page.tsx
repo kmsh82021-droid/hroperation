@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { listRoleSchedulesFromD1 } from '@/lib/offers-d1'
+import { listHiringRolesFromTurso } from '@/lib/turso-recruiting'
 
 export const revalidate = 120
 
@@ -54,13 +55,14 @@ async function fetchActiveCareerRoles(): Promise<CareerRoleCard[]> {
   if (!sb2) return []
 
   try {
-    const [rolesRes, scheduleMap] = await Promise.all([
+    const [rolesRes, scheduleMap, tursoRoleMap] = await Promise.all([
       sb2
         .from('career_roles')
         .select('*')
         .eq('status', 'Recruiting')
         .order('created_at', { ascending: true }),
       listRoleSchedulesFromD1().catch(() => new Map()),
+      listHiringRolesFromTurso().catch(() => new Map()),
     ])
 
     if (rolesRes.error || !Array.isArray(rolesRes.data)) {
@@ -72,8 +74,9 @@ async function fetchActiveCareerRoles(): Promise<CareerRoleCard[]> {
         r.track === 'Full-Time' ? 'Full-Time' : 'Internship'
       const dept = String(r.department || '').trim()
       const sched = scheduleMap.get(r.id)
+      const tursoRole = tursoRoleMap.get(r.id)
       const applyUrl = String(
-        sched?.flowmingo_apply_url || r.flowmingo_apply_url || ''
+        tursoRole?.flowmingo_apply_url || sched?.flowmingo_apply_url || r.flowmingo_apply_url || ''
       ).trim()
 
       return {

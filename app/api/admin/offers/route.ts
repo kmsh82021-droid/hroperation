@@ -3,6 +3,7 @@ import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getLarkTenantAccessToken } from '@/lib/lark'
 import { sendEmail } from '@/lib/email'
 import { checkNreByEmailInD1, createOfferInD1, getRoleScheduleFromD1, listOffersFromD1 } from '@/lib/offers-d1'
+import { markTursoCandidatePromotedToOffer } from '@/lib/turso-recruiting'
 import {
   computeAssetCollectionMiddleDate,
   getRoleItAssetFromD1,
@@ -300,6 +301,9 @@ export async function POST(request: NextRequest) {
     sent_by_name: caller.displayName,
     valid_days: validDays,
   })
+
+  // Mark the pre-hire candidate row in Turso as Selected/Promoted now that an Offer exists in Core HR D1
+  await markTursoCandidatePromotedToOffer(candidateEmail, offer.id, role.title).catch(() => {})
 
   // Branded portal URL directly on company.zivicnexus.com
   const portalOrigin = (process.env.PUBLIC_HR_PORTAL_URL || 'https://company.zivicnexus.com').replace(/\/+$/, '')

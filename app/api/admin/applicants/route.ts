@@ -8,6 +8,16 @@ import { sendEmail } from '@/lib/email'
 import { escapeHtml } from '@/lib/security-utils'
 import { listRoleSchedulesFromD1 } from '@/lib/offers-d1'
 import {
+  deleteTursoCandidate,
+  getTursoCandidate,
+  isTursoRecruitingConfigured,
+  listTursoCandidates,
+  markTursoCandidateExamInvited,
+  pullFlowmingoApplicantsIntoTurso,
+  updateTursoCandidateStage,
+  type TursoCandidateRecord,
+} from '@/lib/turso-recruiting'
+import {
   canPurgeApplicants,
   canUpdateApplicantStage,
   canViewApplicants,
@@ -44,6 +54,68 @@ function readTextField(val: unknown): string {
   return ''
 }
 
+function mapTursoCandidateToApplicant(c: TursoCandidateRecord) {
+  return {
+    recordId: c.id,
+    candidateName: c.name || c.email.split('@')[0],
+    dob: null as string | null,
+    email: c.email,
+    phone: c.phone || '',
+    passportPhotoUrl: null as string | null,
+    channel: c.role_title || (c.source === 'flowmingo' ? 'Flowmingo' : 'Assessment Portal'),
+    resumeEvaluation: c.resume_evaluation || 'To be evaluated',
+    interviewProgress: c.interview_progress || '',
+    offerStatus: c.offer_status || '',
+    hiringStatus: c.hiring_status || '',
+    verified: true,
+    tags: [c.role_title, c.source].filter(Boolean) as string[],
+    resumes: [] as Array<{ file_token: string; name: string; size: number }>,
+    cvLink: c.cv_link,
+    cvScore: c.cv_score,
+    accessCode: c.access_code,
+    roleId: c.role_id,
+    roleTitle: c.role_title,
+    flowmingoProjectId: c.flowmingo_project_id,
+    flowmingoApplyUrl: c.flowmingo_apply_url,
+    mcqStatus: c.mcq_status,
+    megaexamScore: c.megaexam_score,
+    megaexamTotal: c.megaexam_total,
+    tabSwitches: c.tab_switches,
+    flowmingoStatus: c.flowmingo_status,
+    flowmingoScore: c.flowmingo_score,
+    examInviteSentAt: c.exam_invite_sent_at,
+    promotedOfferId: c.promoted_offer_id,
+    source: 'turso' as const,
+  }
+}
+
+async function sendRejectionEmail(candidateEmail: string, candidateName: string): Promise<boolean> {
+  if (!candidateEmail) return false
+  try {
+    await sendEmail({
+      to: candidateEmail,
+      subject: 'Update on Your Application — Zivic Nexus',
+      html: `
+        <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#111827;line-height:1.6;">
+          <div style="background:#0f172a;color:#fff;padding:20px 24px;border-radius:10px 10px 0 0;">
+            <h2 style="margin:0;font-size:18px;">Zivic Nexus — Application Update</h2>
+          </div>
+          <div style="border:1px solid #e5e7eb;border-top:none;padding:24px;border-radius:0 0 10px 10px;">
+            <p>Dear <strong>${escapeHtml(candidateName)}</strong>,</p>
+            <p>Thank you for taking the time to apply and for your interest in joining <strong>Zivic Nexus</strong>.</p>
+            <p>After careful review of your application and current role requirements, we regret to inform you that we will not be moving forward with your candidature at this stage.</p>
+            <p>We appreciate your effort and encourage you to apply again for future openings at <a href="https://company.zivicnexus.com/careers">company.zivicnexus.com/careers</a> that match your skills and experience.</p>
+            <p style="margin-top:20px;">Wishing you all the best in your career,<br/><strong>Human Resources Team</strong><br/>Zivic Nexus</p>
+          </div>
+        </div>
+      `,
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export async function GET() {
   const caller = await getServerAccessContext()
   if (!caller) {
@@ -57,9 +129,6 @@ export async function GET() {
   }
 
   try {
-    const token = await getLarkTenantAccessToken()
-    const sb2 = getSupabase2Admin()
-
     // If caller is a Manager (not HR/Admin/Founder/Director), resolve their department name for strict scoping
     let managerDeptName: string | null = null
     if (caller.access.accessLevel === 'manager' && caller.departmentId) {
@@ -70,6 +139,34 @@ export async function GET() {
         .maybeSingle()
       managerDeptName = deptRow?.name?.trim().toLowerCase() ?? null
     }
+
+    // Primary Pre-Hire Store: Shared Turso Recruiting Database (zero Core HR DB bloat)
+    if (isTursoRecruitingConfigured()) {
+      const tursoRows = await listTursoCandidates()
+      let items = tursoRows.map(mapTursoCandidateToApplicant)
+
+      if (caller.access.accessLevel === 'manager') {
+        if (!managerDeptName) {
+          items = []
+        } else {
+          items = items.filter((row) => {
+            const hay = `${row.channel} ${row.tags.join(' ')}`.toLowerCase()
+            return hay.includes(managerDeptName!)
+          })
+        }
+      }
+
+      return NextResponse.json({
+        applicants: items,
+        store: 'turso',
+        baseUrl: 'https://team.flowmingo.ai',
+        canPurge: canPurgeApplicants(caller.access.accessLevel),
+        canEditStage: canUpdateApplicantStage(caller.access.accessLevel),
+      })
+    }
+
+    const token = await getLarkTenantAccessToken()
+    const sb2 = getSupabase2Admin()
 
     const fetchAllLarkApplicants = async () => {
       const items: Array<{ record_id: string; fields?: Record<string, unknown> }> = []
@@ -302,6 +399,93 @@ async function purgeRejectedCandidate(recordId: string, emailHint?: string) {
   return { purged: true, email: candidateEmail, deletedResumes, deletedPhotos, rejectionEmailSent }
 }
 
+export async function POST(request: NextRequest) {
+  const caller = await getServerAccessContext()
+  if (!caller) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+  if (!canUpdateApplicantStage(caller.access.accessLevel)) {
+    return NextResponse.json(
+      { error: 'Only Founder, Admin, Director, HR Admin & HR Executive can manage recruiting sync and exam invites.' },
+      { status: 403 }
+    )
+  }
+
+  if (!isTursoRecruitingConfigured()) {
+    return NextResponse.json(
+      { error: 'TURSO_DATABASE_URL / TURSO_AUTH_TOKEN are not configured in this environment.' },
+      { status: 500 }
+    )
+  }
+
+  try {
+    const body = (await request.json()) as {
+      action?: 'sync_flowmingo' | 'send_exam_invite'
+      recordId?: string
+      email?: string
+    }
+
+    if (body.action === 'sync_flowmingo') {
+      const result = await pullFlowmingoApplicantsIntoTurso()
+      return NextResponse.json({ success: true, ...result })
+    }
+
+    if (body.action === 'send_exam_invite') {
+      const targetKey = (body.recordId || body.email || '').trim()
+      if (!targetKey) {
+        return NextResponse.json({ error: 'recordId or email is required.' }, { status: 400 })
+      }
+      const cand = await getTursoCandidate(targetKey)
+      if (!cand || !cand.email) {
+        return NextResponse.json({ error: 'Candidate not found in Turso.' }, { status: 404 })
+      }
+
+      const assessmentUrl = (
+        process.env.ASSESSMENT_PORTAL_URL || 'https://assessment.zivicnexus.com'
+      ).replace(/\/+$/, '')
+
+      await sendEmail({
+        to: cand.email,
+        subject: `Online Assessment Invitation${cand.role_title ? ` — ${cand.role_title}` : ''} | Zivic Nexus`,
+        html: `
+          <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#111827;line-height:1.6;">
+            <div style="background:linear-gradient(90deg,#ea580c,#dc2626);color:#fff;padding:20px 24px;border-radius:10px 10px 0 0;">
+              <h2 style="margin:0;font-size:18px;">Zivic Nexus — Online Assessment Invitation</h2>
+            </div>
+            <div style="border:1px solid #e5e7eb;border-top:none;padding:24px;border-radius:0 0 10px 10px;">
+              <p>Dear <strong>${escapeHtml(cand.name || 'Candidate')}</strong>,</p>
+              <p>Congratulations! You have been shortlisted for the <strong>Online Assessment</strong>${
+                cand.role_title ? ` for <strong>${escapeHtml(cand.role_title)}</strong>` : ''
+              } at <strong>Zivic Nexus</strong>.</p>
+              <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:16px;margin:18px 0;">
+                <p style="margin:0 0 8px 0;"><strong>Assessment Portal:</strong> <a href="${assessmentUrl}">${assessmentUrl}</a></p>
+                <p style="margin:0 0 8px 0;"><strong>Registered Email:</strong> ${escapeHtml(cand.email)}</p>
+                <p style="margin:0;"><strong>Access Code:</strong> <span style="font-family:monospace;font-size:16px;font-weight:700;letter-spacing:2px;color:#ea580c;">${escapeHtml(cand.access_code)}</span></p>
+              </div>
+              <p style="font-size:13px;color:#475569;">Please use a laptop/desktop with a stable internet connection. Do not switch browser tabs during Round 1, as tab activity is monitored. Upon completing Round 1, your Round 2 practical test link will be emailed automatically.</p>
+              <p style="margin-top:20px;">Best regards,<br/><strong>Human Resources Team</strong><br/>Zivic Nexus</p>
+            </div>
+          </div>
+        `,
+      })
+
+      await markTursoCandidateExamInvited(cand.id)
+      return NextResponse.json({
+        success: true,
+        emailSent: true,
+        accessCode: cand.access_code,
+      })
+    }
+
+    return NextResponse.json({ error: 'Unsupported action.' }, { status: 400 })
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Recruiting action failed' },
+      { status: 500 }
+    )
+  }
+}
+
 export async function PATCH(request: NextRequest) {
   const caller = await getServerAccessContext()
   if (!caller) {
@@ -326,6 +510,84 @@ export async function PATCH(request: NextRequest) {
 
     if (!body.recordId) {
       return NextResponse.json({ error: 'recordId is required' }, { status: 400 })
+    }
+
+    // Handle Turso-backed pre-hire candidates (keeps Core HR DBs 100% untouched until selected/offer)
+    if (isTursoRecruitingConfigured()) {
+      const tursoCand = await getTursoCandidate(body.recordId) || (body.email ? await getTursoCandidate(body.email) : null)
+      if (tursoCand) {
+        if (body.resumeEvaluation === 'Rejected' || body.hiringStatus === 'Not hired') {
+          if (!canPurgeApplicants(caller.access.accessLevel)) {
+            return NextResponse.json(
+              { error: 'Only Founder, Admin, Director, or HR Admin can reject and purge candidate records.' },
+              { status: 403 }
+            )
+          }
+          const rejectionEmailSent = await sendRejectionEmail(
+            tursoCand.email,
+            cleanCandidateDisplayName(tursoCand.name)
+          )
+          await deleteTursoCandidate(tursoCand.id)
+          return NextResponse.json({
+            success: true,
+            purged: true,
+            email: tursoCand.email,
+            rejectionEmailSent,
+            store: 'turso',
+          })
+        }
+
+        await updateTursoCandidateStage(tursoCand.id, {
+          resumeEvaluation: body.resumeEvaluation,
+          interviewProgress: body.interviewProgress,
+          offerStatus: body.offerStatus,
+          hiringStatus: body.hiringStatus,
+        })
+
+        let notificationEmailSent = false
+        const stageText = `${body.resumeEvaluation || ''} ${body.interviewProgress || ''}`.toLowerCase()
+        const isShortlistOrInterview =
+          stageText.includes('shortlist') ||
+          stageText.includes('passed') ||
+          stageText.includes('interview') ||
+          stageText.includes('scheduled') ||
+          stageText.includes('exam')
+
+        if (isShortlistOrInterview && tursoCand.email) {
+          try {
+            const assessmentUrl = (
+              process.env.ASSESSMENT_PORTAL_URL || 'https://assessment.zivicnexus.com'
+            ).replace(/\/+$/, '')
+            await sendEmail({
+              to: tursoCand.email,
+              subject: 'Shortlisted for Next Round — Zivic Nexus',
+              html: `
+                <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#111827;line-height:1.6;">
+                  <div style="background:#0f172a;color:#fff;padding:20px 24px;border-radius:10px 10px 0 0;">
+                    <h2 style="margin:0;font-size:18px;">Zivic Nexus — Application Shortlisted</h2>
+                  </div>
+                  <div style="border:1px solid #e5e7eb;border-top:none;padding:24px;border-radius:0 0 10px 10px;">
+                    <p>Dear <strong>${escapeHtml(cleanCandidateDisplayName(tursoCand.name))}</strong>,</p>
+                    <p>Congratulations! Your application with <strong>Zivic Nexus</strong> has been updated to: <strong>${escapeHtml(body.interviewProgress || body.resumeEvaluation || 'Shortlisted')}</strong>.</p>
+                    <p>When your online assessment window opens, sign in at <a href="${assessmentUrl}">${assessmentUrl}</a> using your registered email (<strong>${escapeHtml(tursoCand.email)}</strong>) and access code <strong style="font-family:monospace;">${escapeHtml(tursoCand.access_code)}</strong>.</p>
+                    <p style="margin-top:20px;">Best regards,<br/><strong>Human Resources Team</strong><br/>Zivic Nexus</p>
+                  </div>
+                </div>
+              `,
+            })
+            notificationEmailSent = true
+          } catch {
+            // Non-fatal
+          }
+        }
+
+        return NextResponse.json({
+          success: true,
+          purged: false,
+          notificationEmailSent,
+          store: 'turso',
+        })
+      }
     }
 
     if (body.resumeEvaluation === 'Rejected' || body.hiringStatus === 'Not hired') {
@@ -477,6 +739,23 @@ export async function DELETE(request: NextRequest) {
     const email = url.searchParams.get('email')?.trim() || undefined
     if (!recordId) {
       return NextResponse.json({ error: 'recordId is required' }, { status: 400 })
+    }
+    if (isTursoRecruitingConfigured()) {
+      const tursoCand = (await getTursoCandidate(recordId)) || (email ? await getTursoCandidate(email) : null)
+      if (tursoCand) {
+        const rejectionEmailSent = await sendRejectionEmail(
+          tursoCand.email,
+          cleanCandidateDisplayName(tursoCand.name)
+        )
+        await deleteTursoCandidate(tursoCand.id)
+        return NextResponse.json({
+          success: true,
+          purged: true,
+          email: tursoCand.email,
+          rejectionEmailSent,
+          store: 'turso',
+        })
+      }
     }
     const result = await purgeRejectedCandidate(recordId, email)
     return NextResponse.json({ success: true, ...result })

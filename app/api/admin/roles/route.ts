@@ -9,6 +9,11 @@ import {
   upsertRoleScheduleInD1,
 } from '@/lib/offers-d1'
 import {
+  deleteHiringRoleInTurso,
+  listHiringRolesFromTurso,
+  upsertHiringRoleInTurso,
+} from '@/lib/turso-recruiting'
+import {
   deleteRoleItAssetInD1,
   getRoleItAssetFromD1,
   listRoleItAssetsFromD1,
@@ -65,26 +70,29 @@ export async function GET() {
     return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
   }
 
-  const [{ data, error }, scheduleMap, itAssetMap] = await cachedQuery(
+  const [{ data, error }, scheduleMap, itAssetMap, tursoRoleMap] = await cachedQuery(
     ['admin-career-roles-all'],
     [CACHE_TAGS.CAREER_ROLES],
     300,
     async () => {
-      const [rolesRes, scheds, assets] = await Promise.all([
+      const [rolesRes, scheds, assets, tursoRoles] = await Promise.all([
         sb2.from('career_roles').select('*').order('created_at', { ascending: true }),
         listRoleSchedulesFromD1().catch(() => new Map()),
         listRoleItAssetsFromD1().catch(() => new Map()),
+        listHiringRolesFromTurso().catch(() => new Map()),
       ])
       return [
         rolesRes,
         Array.from(scheds.entries()),
         Array.from(assets.entries()),
+        Array.from(tursoRoles.entries()),
       ] as const
     }
-  ).then(([rolesRes, schedEntries, assetEntries]) => [
+  ).then(([rolesRes, schedEntries, assetEntries, tursoEntries]) => [
     rolesRes,
     new Map(schedEntries),
     new Map(assetEntries),
+    new Map(tursoEntries),
   ] as const)
 
   if (error) {
@@ -99,6 +107,7 @@ export async function GET() {
   const roles = (data || []).map((r: any) => {
     const sched = scheduleMap.get(r.id)
     const itAsset = itAssetMap.get(r.id)
+    const tursoRole = tursoRoleMap.get(r.id)
     return {
       recordId: r.id,
       title: r.title,
@@ -156,9 +165,9 @@ export async function GET() {
       salary_min: maskSalary ? null : (sched?.salary_min ?? null),
       salary_max: maskSalary ? null : (sched?.salary_max ?? null),
       salary_currency: sched?.salary_currency || 'INR',
-      flowmingo_project_id: sched?.flowmingo_project_id || null,
-      flowmingo_job_post_id: sched?.flowmingo_job_post_id || null,
-      flowmingo_apply_url: sched?.flowmingo_apply_url || null,
+      flowmingo_project_id: tursoRole?.flowmingo_project_id || sched?.flowmingo_project_id || null,
+      flowmingo_job_post_id: tursoRole?.flowmingo_job_post_id || sched?.flowmingo_job_post_id || null,
+      flowmingo_apply_url: tursoRole?.flowmingo_apply_url || sched?.flowmingo_apply_url || null,
       flowmingo_sync_status: sched?.flowmingo_sync_status || null,
       flowmingo_sync_error: sched?.flowmingo_sync_error || null,
       it_asset_title: itAsset?.asset_title || '',
@@ -366,6 +375,19 @@ export async function POST(request: NextRequest) {
         ? 'error'
         : 'skipped',
       syncError: flowmingoResult.error ?? null,
+    }).catch(() => {})
+  }
+
+  if (data?.id) {
+    await upsertHiringRoleInTurso({
+      roleId: data.id,
+      title,
+      track,
+      department: body.department?.trim() || 'Operations',
+      status: 'Recruiting',
+      flowmingoProjectId: flowmingoResult.projectId ?? null,
+      flowmingoJobPostId: flowmingoResult.jobPostId ?? null,
+      flowmingoApplyUrl: safeApplyUrl || null,
     }).catch(() => {})
   }
 
@@ -674,6 +696,35 @@ export async function PATCH(request: NextRequest) {
     }
   }
 
+  // Mirror role recruiting metadata (Flowmingo IDs & Apply URL) into shared Turso store
+  try {
+    const { data: latestRole } = await sb2
+      .from('career_roles')
+      .select('id, title, track, department, status')
+      .eq('id', body.recordId)
+      .maybeSingle()
+    if (latestRole) {
+      const applyUrlVal =
+        rawApplyUrl !== undefined
+          ? (rawApplyUrl ? sanitizeHttpUrl(rawApplyUrl) : '')
+          : existingSched?.flowmingo_apply_url || null
+      await upsertHiringRoleInTurso({
+        roleId: body.recordId,
+        title: latestRole.title,
+        track: latestRole.track === 'Full-Time' ? 'Full-Time' : 'Internship',
+        department: latestRole.department || '',
+        status: latestRole.status || 'Recruiting',
+        flowmingoProjectId:
+          flowmingoResult?.projectId ?? existingSched?.flowmingo_project_id ?? null,
+        flowmingoJobPostId:
+          flowmingoResult?.jobPostId ?? existingSched?.flowmingo_job_post_id ?? null,
+        flowmingoApplyUrl: applyUrlVal,
+      })
+    }
+  } catch {
+    // Non-fatal
+  }
+
   if (
     body.it_asset_title !== undefined ||
     body.it_asset_description !== undefined ||
@@ -736,6 +787,7 @@ export async function DELETE(request: NextRequest) {
   const { error } = await sb2.from('career_roles').delete().eq('id', recordId)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   await deleteRoleScheduleInD1(recordId).catch(() => {})
+  await deleteHiringRoleInTurso(recordId).catch(() => {})
   await deleteRoleItAssetInD1(recordId).catch(() => {})
   bustCacheTags(CACHE_TAGS.CAREER_ROLES)
   return NextResponse.json({ success: true })
