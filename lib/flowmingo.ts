@@ -19,6 +19,7 @@ export interface FlowmingoRoleSyncInput {
   workplaceType: FlowmingoWorkplaceType
   employmentType: FlowmingoEmploymentType
   locationCity?: string
+  locationState?: string
   locationCountry?: string
   salaryMin?: number | null
   salaryMax?: number | null
@@ -127,6 +128,103 @@ export function buildFlowmingoJobDescription(input: FlowmingoRoleSyncInput): str
   return sections.join('\n\n').replace(/\0/g, '').slice(0, 14500)
 }
 
+const INDIAN_CITY_TO_STATE: Record<string, string> = {
+  lucknow: 'Uttar Pradesh',
+  kanpur: 'Uttar Pradesh',
+  noida: 'Uttar Pradesh',
+  'greater noida': 'Uttar Pradesh',
+  ghaziabad: 'Uttar Pradesh',
+  agra: 'Uttar Pradesh',
+  varanasi: 'Uttar Pradesh',
+  prayagraj: 'Uttar Pradesh',
+  allahabad: 'Uttar Pradesh',
+  meerut: 'Uttar Pradesh',
+  gorakhpur: 'Uttar Pradesh',
+  delhi: 'Delhi',
+  'new delhi': 'Delhi',
+  mumbai: 'Maharashtra',
+  pune: 'Maharashtra',
+  nagpur: 'Maharashtra',
+  thane: 'Maharashtra',
+  'navi mumbai': 'Maharashtra',
+  nashik: 'Maharashtra',
+  bengaluru: 'Karnataka',
+  bangalore: 'Karnataka',
+  mysuru: 'Karnataka',
+  mysore: 'Karnataka',
+  hyderabad: 'Telangana',
+  chennai: 'Tamil Nadu',
+  coimbatore: 'Tamil Nadu',
+  madurai: 'Tamil Nadu',
+  kolkata: 'West Bengal',
+  ahmedabad: 'Gujarat',
+  surat: 'Gujarat',
+  vadodara: 'Gujarat',
+  rajkot: 'Gujarat',
+  jaipur: 'Rajasthan',
+  udaipur: 'Rajasthan',
+  jodhpur: 'Rajasthan',
+  gurugram: 'Haryana',
+  gurgaon: 'Haryana',
+  faridabad: 'Haryana',
+  chandigarh: 'Chandigarh',
+  mohali: 'Punjab',
+  ludhiana: 'Punjab',
+  amritsar: 'Punjab',
+  bhopal: 'Madhya Pradesh',
+  indore: 'Madhya Pradesh',
+  patna: 'Bihar',
+  ranchi: 'Jharkhand',
+  bhubaneswar: 'Odisha',
+  kochi: 'Kerala',
+  thiruvananthapuram: 'Kerala',
+  dehradun: 'Uttarakhand',
+  guwahati: 'Assam',
+  visakhapatnam: 'Andhra Pradesh',
+  vijayawada: 'Andhra Pradesh',
+  raipur: 'Chhattisgarh',
+  panaji: 'Goa',
+  srinagar: 'Jammu and Kashmir',
+  jammu: 'Jammu and Kashmir',
+  shimla: 'Himachal Pradesh',
+}
+
+function buildFlowmingoLocation(
+  rawCity?: string,
+  rawState?: string,
+  rawCountry?: string
+): Record<string, string> | null {
+  const country = (rawCountry || '').trim()
+  if (!country) return null
+
+  let city = (rawCity || '').trim()
+  let state = (rawState || '').trim()
+
+  // Support "City, State" entered in the City field
+  if (city.includes(',') && !state) {
+    const parts = city.split(',').map((p) => p.trim()).filter(Boolean)
+    if (parts.length >= 2) {
+      city = parts[0]
+      state = parts[1]
+    }
+  }
+
+  if (!city) {
+    return state ? { country, state } : { country }
+  }
+
+  if (!state && country.toLowerCase() === 'india') {
+    state = INDIAN_CITY_TO_STATE[city.toLowerCase()] || ''
+  }
+
+  // Flowmingo requires `state` whenever `city` is provided
+  if (!state) {
+    state = city
+  }
+
+  return { country, state, city }
+}
+
 function buildJobPostBlock(input: FlowmingoRoleSyncInput): Record<string, unknown> {
   const minSal = Number(input.salaryMin ?? 0)
   const maxSal = Number(input.salaryMax ?? 0)
@@ -150,10 +248,13 @@ function buildJobPostBlock(input: FlowmingoRoleSyncInput): Record<string, unknow
     external_id: input.roleId,
   }
 
-  const country = (input.locationCountry || '').trim()
-  const city = (input.locationCity || '').trim()
-  if (country) {
-    block.locations = [city ? { country, city } : { country }]
+  const location = buildFlowmingoLocation(
+    input.locationCity,
+    input.locationState,
+    input.locationCountry
+  )
+  if (location) {
+    block.locations = [location]
   }
 
   return block
