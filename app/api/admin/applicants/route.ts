@@ -322,7 +322,11 @@ export async function GET() {
   }
 }
 
-async function purgeRejectedCandidate(recordId: string, emailHint?: string) {
+async function purgeRejectedCandidate(
+  recordId: string,
+  emailHint?: string,
+  options?: { sendEmail?: boolean }
+) {
   const token = await getLarkTenantAccessToken()
   let candidateEmail = (emailHint || '').trim().toLowerCase()
   let candidateName = 'Candidate'
@@ -344,32 +348,11 @@ async function purgeRejectedCandidate(recordId: string, emailHint?: string) {
     // Proceed with deletion
   }
 
-  // Send polite rejection email BEFORE purging record so every applicant receives a response
+  // Per Zivic Nexus 4-Round Selection Notice, rejection emails are suppressed by default
+  // (only sent if explicitly opted in via sendEmail: true).
   let rejectionEmailSent = false
-  if (candidateEmail) {
-    try {
-      await sendEmail({
-        to: candidateEmail,
-        subject: 'Update on Your Application — Zivic Nexus',
-        html: `
-          <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#111827;line-height:1.6;">
-            <div style="background:#0f172a;color:#fff;padding:20px 24px;border-radius:10px 10px 0 0;">
-              <h2 style="margin:0;font-size:18px;">Zivic Nexus — Application Update</h2>
-            </div>
-            <div style="border:1px solid #e5e7eb;border-top:none;padding:24px;border-radius:0 0 10px 10px;">
-              <p>Dear <strong>${escapeHtml(candidateName)}</strong>,</p>
-              <p>Thank you for taking the time to apply and for your interest in joining <strong>Zivic Nexus</strong>.</p>
-              <p>After careful review of your application and current role requirements, we regret to inform you that we will not be moving forward with your candidature at this stage.</p>
-              <p>We appreciate your effort and encourage you to apply again for future openings at <a href="https://company.zivicnexus.com/careers">company.zivicnexus.com/careers</a> that match your skills and experience.</p>
-              <p style="margin-top:20px;">Wishing you all the best in your career,<br/><strong>Human Resources Team</strong><br/>Zivic Nexus</p>
-            </div>
-          </div>
-        `,
-      })
-      rejectionEmailSent = true
-    } catch {
-      // Non-fatal: continue purging record
-    }
+  if (options?.sendEmail === true && candidateEmail) {
+    rejectionEmailSent = await sendRejectionEmail(candidateEmail, candidateName)
   }
 
   const delRes = await fetch(
@@ -530,6 +513,7 @@ export async function PATCH(request: NextRequest) {
       interviewProgress?: string
       offerStatus?: string
       hiringStatus?: string
+      sendRejectionEmail?: boolean
     }
 
     if (!body.recordId) {
@@ -547,10 +531,13 @@ export async function PATCH(request: NextRequest) {
               { status: 403 }
             )
           }
-          const rejectionEmailSent = await sendRejectionEmail(
-            tursoCand.email,
-            cleanCandidateDisplayName(tursoCand.name)
-          )
+          const rejectionEmailSent =
+            body.sendRejectionEmail === true
+              ? await sendRejectionEmail(
+                  tursoCand.email,
+                  cleanCandidateDisplayName(tursoCand.name)
+                )
+              : false
           await deleteTursoCandidate(tursoCand.id, { reason: 'rejected' })
           await cleanupUnlinkedJobAssignment(tursoCand.email)
           return NextResponse.json({
@@ -622,7 +609,9 @@ export async function PATCH(request: NextRequest) {
           { status: 403 }
         )
       }
-      const result = await purgeRejectedCandidate(body.recordId, body.email)
+      const result = await purgeRejectedCandidate(body.recordId, body.email, {
+        sendEmail: body.sendRejectionEmail === true,
+      })
       return NextResponse.json({ success: true, ...result })
     }
 
@@ -763,7 +752,7 @@ export async function DELETE(request: NextRequest) {
     const recordId = url.searchParams.get('recordId')?.trim()
     const email = url.searchParams.get('email')?.trim() || undefined
     const sendEmailParam = (url.searchParams.get('sendEmail') || '').trim().toLowerCase()
-    const shouldSendEmail = sendEmailParam !== '0' && sendEmailParam !== 'false'
+    const shouldSendEmail = sendEmailParam === '1' || sendEmailParam === 'true'
     if (!recordId) {
       return NextResponse.json({ error: 'recordId is required' }, { status: 400 })
     }
@@ -792,7 +781,9 @@ export async function DELETE(request: NextRequest) {
         await cleanupUnlinkedJobAssignment(email)
       }
     }
-    const result = await purgeRejectedCandidate(recordId, email)
+    const result = await purgeRejectedCandidate(recordId, email, {
+      sendEmail: shouldSendEmail,
+    })
     return NextResponse.json({ success: true, ...result })
   } catch (err) {
     return NextResponse.json(

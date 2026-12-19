@@ -41,6 +41,13 @@ export interface FlowmingoRoleSyncInput {
   highlights?: string
   requirements?: string
   prerequisites?: string
+  examInterviewMethod?: string
+  r2ExamDate?: string
+  r2ExamTime?: string
+  r3InterviewDate?: string
+  r3InterviewTime?: string
+  r4HrDate?: string
+  r4HrTime?: string
   casualLeaves?: number
   holidayLeaves?: number
   medicalLeaves?: number
@@ -64,6 +71,39 @@ export interface FlowmingoRoleSyncResult {
 
 function sanitizeTitle(text: string): string {
   return text.replace(/[<>]/g, '').replace(/\0/g, '').trim().slice(0, 255)
+}
+
+export const MANDATORY_HIRING_PROCESS_NOTICE = {
+  title: 'Mandatory 4-Round Hiring Process & Selection Notice',
+  rounds: [
+    {
+      round: 'Round 1',
+      name: 'Automated CV & Profile Screening',
+      detail: 'Reviewed automatically upon application submission.',
+    },
+    {
+      round: 'Round 2',
+      name: 'Online Assessment (Technical / Coding or MCQ)',
+      detail: 'Role-specific technical, coding, or MCQ/practical evaluation depending on the job profile.',
+    },
+    {
+      round: 'Round 3',
+      name: 'AI Interview',
+      detail: 'Structured online AI interview assessment.',
+    },
+    {
+      round: 'Round 4',
+      name: 'Final HR Interview (Zivic Nexus)',
+      detail: 'Direct HR & culture-fit interview conducted by the Zivic Nexus team.',
+    },
+  ],
+  selectionPolicy:
+    'Important Notice: Due to high application volume, only shortlisted candidates are notified via email for each subsequent round. If you do not receive an email invitation for the next round, please consider your application not selected for the current hiring cycle.',
+} as const
+
+function formatRoundScheduleSuffix(date?: string, time?: string): string {
+  const parts = [date?.trim(), time?.trim()].filter(Boolean)
+  return parts.length > 0 ? ` — Scheduled: ${parts.join(' | ')}` : ''
 }
 
 export function buildFlowmingoJobDescription(input: FlowmingoRoleSyncInput): string {
@@ -93,6 +133,21 @@ export function buildFlowmingoJobDescription(input: FlowmingoRoleSyncInput): str
   if (input.prerequisites?.trim()) {
     sections.push(`Prerequisites:\n${input.prerequisites.trim()}`)
   }
+
+  const r2Schedule = formatRoundScheduleSuffix(input.r2ExamDate, input.r2ExamTime)
+  const r3Schedule = formatRoundScheduleSuffix(input.r3InterviewDate, input.r3InterviewTime)
+  const r4Schedule = formatRoundScheduleSuffix(input.r4HrDate, input.r4HrTime)
+  const hiringProcessLines = [
+    `Every role at Zivic Nexus follows a mandatory 4-round selection process:`,
+    `• Round 1 — Automated CV & Profile Screening: Reviewed automatically upon application submission.`,
+    `• Round 2 — Online Assessment (Technical / Coding or MCQ depending on job profile)${r2Schedule}${
+      input.examInterviewMethod?.trim() ? ` [${input.examInterviewMethod.trim()}]` : ''
+    }`,
+    `• Round 3 — AI Interview${r3Schedule}`,
+    `• Round 4 — Final HR Interview (Zivic Nexus)${r4Schedule}`,
+    MANDATORY_HIRING_PROCESS_NOTICE.selectionPolicy,
+  ]
+  sections.push(`${MANDATORY_HIRING_PROCESS_NOTICE.title}:\n${hiringProcessLines.join('\n')}`)
 
   const scheduleLines = [
     input.workTimings?.trim() ? `Work Timings: ${input.workTimings.trim()}` : '',

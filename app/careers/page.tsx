@@ -4,16 +4,19 @@ import {
   ArrowRight,
   Briefcase,
   Building2,
+  Calendar,
   CheckCircle2,
   Clock,
   ExternalLink,
   GraduationCap,
   MapPin,
+  ShieldAlert,
   Sparkles,
 } from 'lucide-react'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { listRoleSchedulesFromD1 } from '@/lib/offers-d1'
 import { listHiringRolesFromTurso } from '@/lib/turso-recruiting'
+import { MANDATORY_HIRING_PROCESS_NOTICE } from '@/lib/flowmingo'
 
 export const revalidate = 120
 
@@ -48,6 +51,13 @@ interface CareerRoleCard {
   state: string
   country: string
   flowmingoApplyUrl: string
+  examInterviewMethod: string
+  r2ExamDate: string
+  r2ExamTime: string
+  r3InterviewDate: string
+  r3InterviewTime: string
+  r4HrDate: string
+  r4HrTime: string
 }
 
 async function fetchActiveCareerRoles(): Promise<CareerRoleCard[]> {
@@ -104,6 +114,13 @@ async function fetchActiveCareerRoles(): Promise<CareerRoleCard[]> {
         state: (sched?.location_state || 'Uttar Pradesh').trim(),
         country: (sched?.location_country || 'India').trim(),
         flowmingoApplyUrl: applyUrl,
+        examInterviewMethod: (sched?.exam_interview_method || '').trim(),
+        r2ExamDate: (sched?.r2_exam_date || '').trim(),
+        r2ExamTime: (sched?.r2_exam_time || '').trim(),
+        r3InterviewDate: (sched?.r3_interview_date || '').trim(),
+        r3InterviewTime: (sched?.r3_interview_time || '').trim(),
+        r4HrDate: (sched?.r4_hr_date || '').trim(),
+        r4HrTime: (sched?.r4_hr_time || '').trim(),
       }
     })
   } catch (err) {
@@ -125,15 +142,37 @@ export default async function CareersPage() {
     .toISOString()
     .slice(0, 10)
 
+  const mandatoryProcessSummary = [
+    MANDATORY_HIRING_PROCESS_NOTICE.title,
+    ...MANDATORY_HIRING_PROCESS_NOTICE.rounds.map(
+      (item) => `${item.round} (${item.name}): ${item.detail}`
+    ),
+    MANDATORY_HIRING_PROCESS_NOTICE.selectionPolicy,
+  ].join('\n')
+
   const jobPostingJsonLd = allRoles.map((role) => {
     const isRemote = /remote|work from home|wfh/i.test(role.mode)
+    const roundScheduleText = [
+      role.r2ExamDate || role.r2ExamTime
+        ? `Round 2 Schedule: ${[role.r2ExamDate, role.r2ExamTime].filter(Boolean).join(' | ')}`
+        : '',
+      role.r3InterviewDate || role.r3InterviewTime
+        ? `Round 3 AI Interview Schedule: ${[role.r3InterviewDate, role.r3InterviewTime].filter(Boolean).join(' | ')}`
+        : '',
+      role.r4HrDate || role.r4HrTime
+        ? `Round 4 HR Interview Schedule: ${[role.r4HrDate, role.r4HrTime].filter(Boolean).join(' | ')}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n')
     return {
       '@context': 'https://schema.org/',
       '@type': 'JobPosting',
       title: role.title,
       description:
-        [role.highlights, role.termsConditions].filter(Boolean).join('\n\n') ||
-        `${role.title} (${role.track}) at Zivic Nexus.`,
+        [role.highlights, roundScheduleText, mandatoryProcessSummary, role.termsConditions]
+          .filter(Boolean)
+          .join('\n\n') || `${role.title} (${role.track}) at Zivic Nexus.`,
       datePosted: todayIso,
       validThrough: validThroughIso,
       employmentType: role.track === 'Full-Time' ? 'FULL_TIME' : 'INTERN',
@@ -285,6 +324,50 @@ export default async function CareersPage() {
           </div>
         </section>
 
+        {/* Mandatory 4-Round Hiring Process & Selection Notice */}
+        <section className="mt-8 rounded-2xl border border-amber-300/80 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-950/20 p-5 sm:p-6 shadow-sm">
+          <div className="flex flex-wrap items-center gap-2.5 mb-3">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300">
+              <ShieldAlert className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 className="text-sm sm:text-base font-extrabold tracking-tight text-zinc-900 dark:text-white">
+                {MANDATORY_HIRING_PROCESS_NOTICE.title}
+              </h2>
+              <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300/90">
+                Applies to all Internship and Full-Time openings at Zivic Nexus
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {MANDATORY_HIRING_PROCESS_NOTICE.rounds.map((item) => (
+              <div
+                key={item.round}
+                className="rounded-xl border border-amber-200/80 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/80 p-3"
+              >
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600 dark:text-orange-400">
+                  {item.round}
+                </div>
+                <div className="mt-0.5 text-xs font-bold text-zinc-900 dark:text-white">
+                  {item.name}
+                </div>
+                <p className="mt-1 text-[11px] text-zinc-600 dark:text-zinc-400 leading-snug">
+                  {item.detail}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <p className="mt-3.5 rounded-xl border border-amber-300/60 dark:border-amber-500/25 bg-white/80 dark:bg-zinc-950/60 px-3.5 py-2.5 text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">
+            <strong className="text-amber-800 dark:text-amber-300">Mandatory Notice: </strong>
+            Due to high application volume, only shortlisted candidates are notified via email for each subsequent round.{' '}
+            <strong>
+              If you do not receive an email invitation for the next round, please consider your application not selected for the current hiring cycle.
+            </strong>
+          </p>
+        </section>
+
         {/* Open Roles: Internships & Full-Time */}
         <section id="open-roles" className="mt-12 space-y-10">
           {/* Internships Track */}
@@ -350,6 +433,38 @@ export default async function CareersPage() {
                             <span className="inline-flex items-center rounded-lg bg-amber-50 dark:bg-amber-500/15 px-2.5 py-1 text-amber-700 dark:text-amber-300 border border-amber-200/70 dark:border-amber-500/30">
                               Mandatory Notice: {role.noticePeriodDays} Days
                             </span>
+                          )}
+                        </div>
+                      )}
+                      {(role.r2ExamDate ||
+                        role.r2ExamTime ||
+                        role.r3InterviewDate ||
+                        role.r3InterviewTime ||
+                        role.r4HrDate ||
+                        role.r4HrTime) && (
+                        <div className="mt-3 rounded-xl border border-sky-200/80 dark:border-sky-500/25 bg-sky-50/70 dark:bg-sky-950/20 px-3 py-2.5 text-[11px] space-y-1">
+                          <div className="flex items-center gap-1.5 font-bold text-sky-800 dark:text-sky-300">
+                            <Calendar className="h-3.5 w-3.5" />
+                            <span>Examination &amp; Interview Schedule (R1 CV Auto-Reviewed)</span>
+                          </div>
+                          {(role.r2ExamDate || role.r2ExamTime) && (
+                            <p className="text-zinc-700 dark:text-zinc-300">
+                              <strong>Round 2 (Assessment):</strong>{' '}
+                              {[role.r2ExamDate, role.r2ExamTime].filter(Boolean).join(' · ')}
+                              {role.examInterviewMethod ? ` (${role.examInterviewMethod})` : ''}
+                            </p>
+                          )}
+                          {(role.r3InterviewDate || role.r3InterviewTime) && (
+                            <p className="text-zinc-700 dark:text-zinc-300">
+                              <strong>Round 3 (AI Interview):</strong>{' '}
+                              {[role.r3InterviewDate, role.r3InterviewTime].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
+                          {(role.r4HrDate || role.r4HrTime) && (
+                            <p className="text-zinc-700 dark:text-zinc-300">
+                              <strong>Round 4 (Zivic Nexus HR Interview):</strong>{' '}
+                              {[role.r4HrDate, role.r4HrTime].filter(Boolean).join(' · ')}
+                            </p>
                           )}
                         </div>
                       )}
@@ -503,6 +618,38 @@ export default async function CareersPage() {
                             <span className="inline-flex items-center rounded-lg bg-amber-50 dark:bg-amber-500/15 px-2.5 py-1 text-amber-700 dark:text-amber-300 border border-amber-200/70 dark:border-amber-500/30">
                               Mandatory Notice: {role.noticePeriodDays} Days
                             </span>
+                          )}
+                        </div>
+                      )}
+                      {(role.r2ExamDate ||
+                        role.r2ExamTime ||
+                        role.r3InterviewDate ||
+                        role.r3InterviewTime ||
+                        role.r4HrDate ||
+                        role.r4HrTime) && (
+                        <div className="mt-3 rounded-xl border border-sky-200/80 dark:border-sky-500/25 bg-sky-50/70 dark:bg-sky-950/20 px-3 py-2.5 text-[11px] space-y-1">
+                          <div className="flex items-center gap-1.5 font-bold text-sky-800 dark:text-sky-300">
+                            <Calendar className="h-3.5 w-3.5" />
+                            <span>Examination &amp; Interview Schedule (R1 CV Auto-Reviewed)</span>
+                          </div>
+                          {(role.r2ExamDate || role.r2ExamTime) && (
+                            <p className="text-zinc-700 dark:text-zinc-300">
+                              <strong>Round 2 (Assessment):</strong>{' '}
+                              {[role.r2ExamDate, role.r2ExamTime].filter(Boolean).join(' · ')}
+                              {role.examInterviewMethod ? ` (${role.examInterviewMethod})` : ''}
+                            </p>
+                          )}
+                          {(role.r3InterviewDate || role.r3InterviewTime) && (
+                            <p className="text-zinc-700 dark:text-zinc-300">
+                              <strong>Round 3 (AI Interview):</strong>{' '}
+                              {[role.r3InterviewDate, role.r3InterviewTime].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
+                          {(role.r4HrDate || role.r4HrTime) && (
+                            <p className="text-zinc-700 dark:text-zinc-300">
+                              <strong>Round 4 (Zivic Nexus HR Interview):</strong>{' '}
+                              {[role.r4HrDate, role.r4HrTime].filter(Boolean).join(' · ')}
+                            </p>
                           )}
                         </div>
                       )}

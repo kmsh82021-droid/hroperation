@@ -155,6 +155,12 @@ export async function GET() {
       special_allowance_pct: sched?.special_allowance_pct != null ? Number(sched.special_allowance_pct) : 25,
       exam_interview_date: sched?.exam_interview_date || '',
       exam_interview_method: sched?.exam_interview_method || '',
+      r2_exam_date: sched?.r2_exam_date || '',
+      r2_exam_time: sched?.r2_exam_time || '',
+      r3_interview_date: sched?.r3_interview_date || '',
+      r3_interview_time: sched?.r3_interview_time || '',
+      r4_hr_date: sched?.r4_hr_date || '',
+      r4_hr_time: sched?.r4_hr_time || '',
       requirements: sched?.requirements || '',
       prerequisites: sched?.prerequisites || '',
       probation_period_days:
@@ -242,6 +248,12 @@ export async function GET() {
         special_allowance_pct: 25,
         exam_interview_date: '',
         exam_interview_method: '',
+        r2_exam_date: '',
+        r2_exam_time: '',
+        r3_interview_date: '',
+        r3_interview_time: '',
+        r4_hr_date: '',
+        r4_hr_time: '',
         requirements: '',
         prerequisites: '',
         probation_period_days: inferredTrack === 'Full-Time' ? 90 : 0,
@@ -389,6 +401,12 @@ export async function POST(request: NextRequest) {
       specialAllowancePct: toNumOrNull(body.special_allowance_pct) ?? 25,
       examInterviewDate: body.exam_interview_date,
       examInterviewMethod: body.exam_interview_method,
+      r2ExamDate: body.r2_exam_date,
+      r2ExamTime: body.r2_exam_time,
+      r3InterviewDate: body.r3_interview_date,
+      r3InterviewTime: body.r3_interview_time,
+      r4HrDate: body.r4_hr_date,
+      r4HrTime: body.r4_hr_time,
       requirements: body.requirements,
       prerequisites: body.prerequisites,
       probationPeriodDays: toNumOrNull(body.probation_period_days) ?? (track === 'Full-Time' ? 90 : 0),
@@ -469,6 +487,13 @@ export async function POST(request: NextRequest) {
       highlights: body.highlights?.trim() || '',
       requirements: body.requirements?.trim() || '',
       prerequisites: body.prerequisites?.trim() || '',
+      examInterviewMethod: body.exam_interview_method?.trim() || '',
+      r2ExamDate: body.r2_exam_date?.trim() || '',
+      r2ExamTime: body.r2_exam_time?.trim() || '',
+      r3InterviewDate: body.r3_interview_date?.trim() || '',
+      r3InterviewTime: body.r3_interview_time?.trim() || '',
+      r4HrDate: body.r4_hr_date?.trim() || '',
+      r4HrTime: body.r4_hr_time?.trim() || '',
       casualLeaves: toNumOrNull(body.casual_leaves) ?? 0,
       holidayLeaves: toNumOrNull(body.holiday_leaves) ?? 0,
       medicalLeaves: toNumOrNull(body.medical_leaves) ?? 0,
@@ -615,6 +640,12 @@ export async function PATCH(request: NextRequest) {
     body.special_allowance_pct !== undefined ||
     body.exam_interview_date !== undefined ||
     body.exam_interview_method !== undefined ||
+    body.r2_exam_date !== undefined ||
+    body.r2_exam_time !== undefined ||
+    body.r3_interview_date !== undefined ||
+    body.r3_interview_time !== undefined ||
+    body.r4_hr_date !== undefined ||
+    body.r4_hr_time !== undefined ||
     body.requirements !== undefined ||
     body.prerequisites !== undefined ||
     body.probation_period_days !== undefined ||
@@ -692,6 +723,22 @@ export async function PATCH(request: NextRequest) {
         body.exam_interview_method !== undefined
           ? body.exam_interview_method
           : existingSched?.exam_interview_method,
+      r2ExamDate:
+        body.r2_exam_date !== undefined ? body.r2_exam_date : existingSched?.r2_exam_date,
+      r2ExamTime:
+        body.r2_exam_time !== undefined ? body.r2_exam_time : existingSched?.r2_exam_time,
+      r3InterviewDate:
+        body.r3_interview_date !== undefined
+          ? body.r3_interview_date
+          : existingSched?.r3_interview_date,
+      r3InterviewTime:
+        body.r3_interview_time !== undefined
+          ? body.r3_interview_time
+          : existingSched?.r3_interview_time,
+      r4HrDate:
+        body.r4_hr_date !== undefined ? body.r4_hr_date : existingSched?.r4_hr_date,
+      r4HrTime:
+        body.r4_hr_time !== undefined ? body.r4_hr_time : existingSched?.r4_hr_time,
       requirements:
         body.requirements !== undefined ? body.requirements : existingSched?.requirements,
       prerequisites:
@@ -794,6 +841,13 @@ export async function PATCH(request: NextRequest) {
         highlights: roleRow.highlights || '',
         requirements: latestSched?.requirements || '',
         prerequisites: latestSched?.prerequisites || '',
+        examInterviewMethod: latestSched?.exam_interview_method || '',
+        r2ExamDate: latestSched?.r2_exam_date || '',
+        r2ExamTime: latestSched?.r2_exam_time || '',
+        r3InterviewDate: latestSched?.r3_interview_date || '',
+        r3InterviewTime: latestSched?.r3_interview_time || '',
+        r4HrDate: latestSched?.r4_hr_date || '',
+        r4HrTime: latestSched?.r4_hr_time || '',
         casualLeaves: Number(roleRow.casual_leaves) || 0,
         holidayLeaves: Number(roleRow.holiday_leaves) || 0,
         medicalLeaves: Number(roleRow.medical_leaves) || 0,

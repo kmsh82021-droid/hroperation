@@ -116,6 +116,14 @@ interface OpenRole {
   onboarding_date?: string
   onboarding_time?: string
   onboarding_meet_link?: string
+  exam_interview_date?: string
+  exam_interview_method?: string
+  r2_exam_date?: string
+  r2_exam_time?: string
+  r3_interview_date?: string
+  r3_interview_time?: string
+  r4_hr_date?: string
+  r4_hr_time?: string
   workplace_type?: "Remote" | "Hybrid" | "On-site"
   employment_type?: "Internship" | "Full-time" | "Part-time" | "Contract"
   location_city?: string
@@ -264,6 +272,12 @@ export default function AdminApplicantsPage() {
   const [newHraPct, setNewHraPct] = useState("25")
   const [newExamDate, setNewExamDate] = useState("")
   const [newExamMethod, setNewExamMethod] = useState("")
+  const [newR2ExamDate, setNewR2ExamDate] = useState("")
+  const [newR2ExamTime, setNewR2ExamTime] = useState("")
+  const [newR3InterviewDate, setNewR3InterviewDate] = useState("")
+  const [newR3InterviewTime, setNewR3InterviewTime] = useState("")
+  const [newR4HrDate, setNewR4HrDate] = useState("")
+  const [newR4HrTime, setNewR4HrTime] = useState("")
   const [newRequirements, setNewRequirements] = useState("")
   const [newPrerequisites, setNewPrerequisites] = useState("")
   const [newProbationDays, setNewProbationDays] = useState("0")
@@ -695,7 +709,7 @@ export default function AdminApplicantsPage() {
 
     if (isRejection) {
       const ok = window.confirm(
-        `Reject "${targetApplicant?.candidateName || "this candidate"}"?\n\nA polite rejection email will be sent, all applicant data and scores will be permanently deleted from Company Portal & Assessment Portal (Turso), and Flowmingo sync will not re-import them.`
+        `Reject "${targetApplicant?.candidateName || "this candidate"}"?\n\nNo rejection email will be sent (per Zivic Nexus 4-Round selection policy). All applicant data and scores will be permanently deleted from Company Portal & Assessment Portal (Turso), and Flowmingo sync will not re-import them.`
       )
       if (!ok) return
     }
@@ -796,6 +810,12 @@ export default function AdminApplicantsPage() {
     setNewHraPct(String((role as any).hra_pct ?? 25))
     setNewExamDate((role as any).exam_interview_date || "")
     setNewExamMethod((role as any).exam_interview_method || "")
+    setNewR2ExamDate(role.r2_exam_date || "")
+    setNewR2ExamTime(role.r2_exam_time || "")
+    setNewR3InterviewDate(role.r3_interview_date || "")
+    setNewR3InterviewTime(role.r3_interview_time || "")
+    setNewR4HrDate(role.r4_hr_date || "")
+    setNewR4HrTime(role.r4_hr_time || "")
     setNewRequirements((role as any).requirements || "")
     setNewPrerequisites((role as any).prerequisites || "")
     setNewProbationDays(String((role as any).probation_period_days ?? (role.track === "Full-Time" ? 90 : 0)))
@@ -843,6 +863,12 @@ export default function AdminApplicantsPage() {
     setNewHraPct("25")
     setNewExamDate("")
     setNewExamMethod("")
+    setNewR2ExamDate("")
+    setNewR2ExamTime("")
+    setNewR3InterviewDate("")
+    setNewR3InterviewTime("")
+    setNewR4HrDate("")
+    setNewR4HrTime("")
     setNewRequirements("")
     setNewPrerequisites("")
     setNewProbationDays("0")
@@ -913,6 +939,12 @@ export default function AdminApplicantsPage() {
         special_allowance_pct: Math.max(0, 100 - Math.max(50, Number(newBasicPct) || 50) - Math.max(0, Number(newHraPct) || 25)),
         exam_interview_date: newExamDate.trim(),
         exam_interview_method: newExamMethod.trim(),
+        r2_exam_date: newR2ExamDate.trim(),
+        r2_exam_time: newR2ExamTime.trim(),
+        r3_interview_date: newR3InterviewDate.trim(),
+        r3_interview_time: newR3InterviewTime.trim(),
+        r4_hr_date: newR4HrDate.trim(),
+        r4_hr_time: newR4HrTime.trim(),
         requirements: newRequirements.trim(),
         prerequisites: newPrerequisites.trim(),
         probation_period_days: newProbationDays === "" ? (newTrack === "Full-Time" ? 90 : 0) : Number(newProbationDays),
@@ -1919,9 +1951,9 @@ export default function AdminApplicantsPage() {
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {[
-                    { id: "cv_evaluation", label: "CV Evaluation (Auto)", locked: true },
-                    { id: "skill_test", label: "R1: Skill Test (60m)", locked: false },
-                    { id: "technical_test", label: "R2: Technical Test (60m)", locked: false },
+                    { id: "cv_evaluation", label: "R1: CV Evaluation (Auto)", locked: true },
+                    { id: "skill_test", label: "R2: Skill / MCQ Test (20m)", locked: false },
+                    { id: "technical_test", label: "R2: Technical / Coding Test (20m)", locked: false },
                     { id: "showcase", label: "R2 Alt: Showcase", locked: false },
                     { id: "role_play", label: "R2 Alt: Role-Play", locked: false },
                     { id: "ai_interview", label: "R3: AI Interview (20m)", locked: false },
@@ -1957,7 +1989,7 @@ export default function AdminApplicantsPage() {
                 </div>
               </div>
               <p className="text-[10px] text-muted-foreground">
-                Creates all checked assessments in Flowmingo automatically. Open Flowmingo once per role to customize questions, answers &amp; 60-min timers before inviting candidates from <strong>assessment.zivicnexus.com/admin</strong>.
+                Creates all checked assessments in Flowmingo automatically (free plan: up to 20 mins per round). Open Flowmingo once per role to customize questions &amp; answers before inviting candidates from <strong>assessment.zivicnexus.com/admin</strong>.
               </p>
             </div>
 
@@ -2121,13 +2153,100 @@ export default function AdminApplicantsPage() {
             </div>
 
             {/* Examination / Interview Schedule, Requirements & Prerequisites */}
-            <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 p-3.5 space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-sky-400">
-                Examination / Interview Schedule, Requirements &amp; Prerequisites
+            <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-sky-400">
+                  Examination / Interview Schedule, Requirements &amp; Prerequisites
+                </p>
+                <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                  Mandatory 4-Round Notice Auto-Attached to Every Job Post
+                </span>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                <strong>Round 1 (CV Screening)</strong> is reviewed automatically upon submission. Set optional Dates &amp; Timings for <strong>Round 2</strong>, <strong>Round 3</strong>, and <strong>Round 4</strong> below — these publish automatically to <span className="text-foreground font-medium">/careers</span> and Flowmingo.
               </p>
+
+              {/* Per-Round Schedule Rows: R2, R3, R4 */}
+              <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-3">
+                <div className="rounded-lg border border-sky-500/20 bg-background/60 p-2.5 space-y-2">
+                  <p className="text-[11px] font-bold text-sky-400">
+                    Round 2 — Technical / Coding / MCQ
+                  </p>
+                  <label className="flex flex-col text-[10px] font-semibold text-muted-foreground gap-1">
+                    R2 Date
+                    <input
+                      type="date"
+                      value={newR2ExamDate}
+                      onChange={(e) => setNewR2ExamDate(e.target.value)}
+                      className="h-9 rounded-lg border border-border bg-background px-2.5 text-sm text-foreground focus:border-sky-500 focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex flex-col text-[10px] font-semibold text-muted-foreground gap-1">
+                    R2 Timings
+                    <input
+                      type="text"
+                      value={newR2ExamTime}
+                      onChange={(e) => setNewR2ExamTime(e.target.value)}
+                      placeholder="e.g. 11:00 AM – 11:20 AM IST"
+                      className="h-9 rounded-lg border border-border bg-background px-2.5 text-sm text-foreground focus:border-sky-500 focus:outline-none"
+                    />
+                  </label>
+                </div>
+
+                <div className="rounded-lg border border-sky-500/20 bg-background/60 p-2.5 space-y-2">
+                  <p className="text-[11px] font-bold text-sky-400">
+                    Round 3 — AI Interview
+                  </p>
+                  <label className="flex flex-col text-[10px] font-semibold text-muted-foreground gap-1">
+                    R3 Date
+                    <input
+                      type="date"
+                      value={newR3InterviewDate}
+                      onChange={(e) => setNewR3InterviewDate(e.target.value)}
+                      className="h-9 rounded-lg border border-border bg-background px-2.5 text-sm text-foreground focus:border-sky-500 focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex flex-col text-[10px] font-semibold text-muted-foreground gap-1">
+                    R3 Timings
+                    <input
+                      type="text"
+                      value={newR3InterviewTime}
+                      onChange={(e) => setNewR3InterviewTime(e.target.value)}
+                      placeholder="e.g. 2:00 PM – 2:20 PM IST"
+                      className="h-9 rounded-lg border border-border bg-background px-2.5 text-sm text-foreground focus:border-sky-500 focus:outline-none"
+                    />
+                  </label>
+                </div>
+
+                <div className="rounded-lg border border-sky-500/20 bg-background/60 p-2.5 space-y-2">
+                  <p className="text-[11px] font-bold text-sky-400">
+                    Round 4 — HR Interview (Zivic Nexus)
+                  </p>
+                  <label className="flex flex-col text-[10px] font-semibold text-muted-foreground gap-1">
+                    R4 Date
+                    <input
+                      type="date"
+                      value={newR4HrDate}
+                      onChange={(e) => setNewR4HrDate(e.target.value)}
+                      className="h-9 rounded-lg border border-border bg-background px-2.5 text-sm text-foreground focus:border-sky-500 focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex flex-col text-[10px] font-semibold text-muted-foreground gap-1">
+                    R4 Timings
+                    <input
+                      type="text"
+                      value={newR4HrTime}
+                      onChange={(e) => setNewR4HrTime(e.target.value)}
+                      placeholder="e.g. 4:00 PM – 5:30 PM IST"
+                      className="h-9 rounded-lg border border-border bg-background px-2.5 text-sm text-foreground focus:border-sky-500 focus:outline-none"
+                    />
+                  </label>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
-                  Date of Examination / Interview
+                  Overall Exam / Interview Date (Optional Summary)
                   <input
                     type="date"
                     value={newExamDate}
@@ -2136,12 +2255,12 @@ export default function AdminApplicantsPage() {
                   />
                 </label>
                 <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
-                  Method of Examination / Interview
+                  Method of Examination / Interview (Round 2 Type)
                   <input
                     type="text"
                     value={newExamMethod}
                     onChange={(e) => setNewExamMethod(e.target.value)}
-                    placeholder="e.g. Online Coding Test + Google Meet Technical Interview"
+                    placeholder="e.g. Online Coding Test / MCQ Assessment + AI & HR Interview"
                     className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
                   />
                 </label>
@@ -2503,6 +2622,20 @@ export default function AdminApplicantsPage() {
                       {r.terms_conditions && (
                         <p className="text-[11px] text-amber-400/90 line-clamp-1">
                           <strong>T&amp;C:</strong> {r.terms_conditions}
+                        </p>
+                      )}
+                      {(r.r2_exam_date || r.r2_exam_time || r.r3_interview_date || r.r3_interview_time || r.r4_hr_date || r.r4_hr_time) && (
+                        <p className="text-[11px] text-sky-400/90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="font-semibold">Exam / Rounds:</span>
+                          {(r.r2_exam_date || r.r2_exam_time) && (
+                            <span>R2: {[r.r2_exam_date, r.r2_exam_time].filter(Boolean).join(" · ")}</span>
+                          )}
+                          {(r.r3_interview_date || r.r3_interview_time) && (
+                            <span>| R3 AI: {[r.r3_interview_date, r.r3_interview_time].filter(Boolean).join(" · ")}</span>
+                          )}
+                          {(r.r4_hr_date || r.r4_hr_time) && (
+                            <span>| R4 HR: {[r.r4_hr_date, r.r4_hr_time].filter(Boolean).join(" · ")}</span>
+                          )}
                         </p>
                       )}
                       {(r.default_joining_date || r.default_last_working_date || r.onboarding_date || r.onboarding_time || r.onboarding_meet_link) && (
