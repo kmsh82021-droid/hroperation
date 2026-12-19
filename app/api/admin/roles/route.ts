@@ -22,7 +22,9 @@ import {
 import { sanitizeHttpUrl } from '@/lib/security-utils'
 import { publishRoleToLinkedIn } from '@/lib/linkedin'
 import {
+  archiveFlowmingoProject,
   createAndPublishFlowmingoRole,
+  listActiveFlowmingoProjects,
   setFlowmingoJobPostPublished,
   updateFlowmingoProject,
   type FlowmingoEmploymentType,
@@ -70,34 +72,42 @@ export async function GET() {
     return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
   }
 
-  const [{ data, error }, scheduleMap, itAssetMap, tursoRoleMap] = await cachedQuery(
-    ['admin-career-roles-all'],
-    [CACHE_TAGS.CAREER_ROLES],
-    300,
-    async () => {
-      const [rolesRes, scheds, assets, tursoRoles] = await Promise.all([
-        sb2.from('career_roles').select('*').order('created_at', { ascending: true }),
-        listRoleSchedulesFromD1().catch(() => new Map()),
-        listRoleItAssetsFromD1().catch(() => new Map()),
-        listHiringRolesFromTurso().catch(() => new Map()),
-      ])
-      return [
+  const [[{ data, error }, scheduleMap, itAssetMap, tursoRoleMap], flowmingoProjects] =
+    await Promise.all([
+      cachedQuery(
+        ['admin-career-roles-all'],
+        [CACHE_TAGS.CAREER_ROLES],
+        300,
+        async () => {
+          const [rolesRes, scheds, assets, tursoRoles] = await Promise.all([
+            sb2.from('career_roles').select('*').order('created_at', { ascending: true }),
+            listRoleSchedulesFromD1().catch(() => new Map()),
+            listRoleItAssetsFromD1().catch(() => new Map()),
+            listHiringRolesFromTurso().catch(() => new Map()),
+          ])
+          return [
+            rolesRes,
+            Array.from(scheds.entries()),
+            Array.from(assets.entries()),
+            Array.from(tursoRoles.entries()),
+          ] as const
+        }
+      ).then(([rolesRes, schedEntries, assetEntries, tursoEntries]) => [
         rolesRes,
-        Array.from(scheds.entries()),
-        Array.from(assets.entries()),
-        Array.from(tursoRoles.entries()),
-      ] as const
-    }
-  ).then(([rolesRes, schedEntries, assetEntries, tursoEntries]) => [
-    rolesRes,
-    new Map(schedEntries),
-    new Map(assetEntries),
-    new Map(tursoEntries),
-  ] as const)
+        new Map(schedEntries),
+        new Map(assetEntries),
+        new Map(tursoEntries),
+      ] as const),
+      listActiveFlowmingoProjects().catch(() => []),
+    ])
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
+
+  const flowmingoByProjectId = new Map(flowmingoProjects.map((p) => [p.id, p]))
+  const matchedProjectIds = new Set<string>()
+  const matchedRoleIds = new Set<string>()
 
   // Mask salary bands for HR Executive unless granted `view_compensation`
   const maskSalary =
@@ -108,6 +118,10 @@ export async function GET() {
     const sched = scheduleMap.get(r.id)
     const itAsset = itAssetMap.get(r.id)
     const tursoRole = tursoRoleMap.get(r.id)
+    const fmProjectId = tursoRole?.flowmingo_project_id || sched?.flowmingo_project_id || null
+    const fmProject = fmProjectId ? flowmingoByProjectId.get(fmProjectId) : undefined
+    matchedRoleIds.add(String(r.id))
+    if (fmProjectId) matchedProjectIds.add(String(fmProjectId))
     return {
       recordId: r.id,
       title: r.title,
@@ -165,11 +179,15 @@ export async function GET() {
       salary_min: maskSalary ? null : (sched?.salary_min ?? null),
       salary_max: maskSalary ? null : (sched?.salary_max ?? null),
       salary_currency: sched?.salary_currency || 'INR',
-      flowmingo_project_id: tursoRole?.flowmingo_project_id || sched?.flowmingo_project_id || null,
-      flowmingo_job_post_id: tursoRole?.flowmingo_job_post_id || sched?.flowmingo_job_post_id || null,
+      flowmingo_project_id: fmProjectId,
+      flowmingo_job_post_id:
+        tursoRole?.flowmingo_job_post_id || sched?.flowmingo_job_post_id || fmProject?.jobPostId || null,
       flowmingo_apply_url: tursoRole?.flowmingo_apply_url || sched?.flowmingo_apply_url || null,
       flowmingo_sync_status: sched?.flowmingo_sync_status || null,
       flowmingo_sync_error: sched?.flowmingo_sync_error || null,
+      flowmingo_project_status: fmProject?.status || null,
+      flowmingo_candidates_count: fmProject ? fmProject.candidates : null,
+      isFlowmingoOnly: false,
       it_asset_title: itAsset?.asset_title || '',
       it_asset_description: itAsset?.asset_description || '',
       it_asset_cost_inr: itAsset?.asset_cost_inr ?? 0,
@@ -179,8 +197,83 @@ export async function GET() {
     }
   })
 
+  // Include active Flowmingo projects that aren't yet linked to a Supabase career_roles row
+  const flowmingoOnlyRoles = flowmingoProjects
+    .filter(
+      (p) =>
+        !matchedProjectIds.has(p.id) &&
+        !(p.externalId && matchedRoleIds.has(p.externalId))
+    )
+    .map((p) => {
+      const inferredTrack = /intern/i.test(`${p.title} ${p.position || ''}`)
+        ? ('Internship' as const)
+        : ('Full-Time' as const)
+      return {
+        recordId: `flowmingo:${p.id}`,
+        isFlowmingoOnly: true,
+        title: p.title,
+        track: inferredTrack,
+        department: p.position && p.position !== p.title ? p.position : 'Flowmingo ATS',
+        location: 'Flowmingo ATS',
+        duration: '',
+        compensation: '',
+        monthly_salary: maskSalary ? null : 0,
+        daily_target_hours: 9,
+        working_days_per_month: 26,
+        notice_period_days: inferredTrack === 'Full-Time' ? 30 : 15,
+        work_timings: '',
+        highlights: '',
+        terms_conditions: '',
+        leaves_per_week: null,
+        leaves_per_month: null,
+        leaves_per_year: null,
+        leaves_total: null,
+        casual_leaves: null,
+        holiday_leaves: null,
+        medical_leaves: null,
+        leave_clauses: '',
+        default_joining_date: '',
+        default_last_working_date: '',
+        onboarding_date: '',
+        onboarding_time: '',
+        onboarding_meet_link: '',
+        basic_pct: 50,
+        hra_pct: 25,
+        special_allowance_pct: 25,
+        exam_interview_date: '',
+        exam_interview_method: '',
+        requirements: '',
+        prerequisites: '',
+        probation_period_days: inferredTrack === 'Full-Time' ? 90 : 0,
+        probation_notice_days: 15,
+        joining_location: '',
+        monthly_regularizations: 2,
+        workplace_type: 'Hybrid' as const,
+        employment_type: inferredTrack === 'Full-Time' ? ('Full-time' as const) : ('Internship' as const),
+        location_city: 'Lucknow',
+        location_state: 'Uttar Pradesh',
+        location_country: 'India',
+        salary_min: null,
+        salary_max: null,
+        salary_currency: 'INR',
+        flowmingo_project_id: p.id,
+        flowmingo_job_post_id: p.jobPostId,
+        flowmingo_apply_url: null,
+        flowmingo_sync_status: p.jobPostActive ? 'published' : 'unpublished',
+        flowmingo_sync_error: null,
+        flowmingo_project_status: p.status,
+        flowmingo_candidates_count: p.candidates,
+        it_asset_title: '',
+        it_asset_description: '',
+        it_asset_cost_inr: 0,
+        it_asset_collection_location: '',
+        it_asset_collection_date: '',
+        status: p.jobPostActive ? ('Recruiting' as const) : ('Not recruiting' as const),
+      }
+    })
+
   return NextResponse.json({
-    roles,
+    roles: [...roles, ...flowmingoOnlyRoles],
     canManageRoles: canManageCareerRoles(caller.access),
   })
 }
@@ -322,8 +415,33 @@ export async function POST(request: NextRequest) {
     }).catch(() => {})
   }
 
+  const importProjectId =
+    typeof body.import_flowmingo_project_id === 'string'
+      ? body.import_flowmingo_project_id.trim()
+      : ''
+  const importJobPostId =
+    typeof body.import_flowmingo_job_post_id === 'string'
+      ? body.import_flowmingo_job_post_id.trim()
+      : ''
+
   let flowmingoResult: FlowmingoRoleSyncResult = { synced: false, published: false }
-  if (data?.id && body.sync_to_flowmingo !== false) {
+  if (importProjectId && data?.id) {
+    // Linking an existing Flowmingo project into HR Portal without creating a duplicate
+    flowmingoResult = {
+      synced: true,
+      published: true,
+      projectId: importProjectId,
+      jobPostId: importJobPostId || null,
+      dashboardUrl: `https://team.flowmingo.ai/company/hiring-project/${importProjectId}/job-post`,
+    }
+    await updateRoleFlowmingoInD1({
+      roleId: data.id,
+      projectId: importProjectId,
+      jobPostId: importJobPostId || null,
+      syncStatus: 'published',
+      syncError: null,
+    }).catch(() => {})
+  } else if (data?.id && body.sync_to_flowmingo !== false) {
     flowmingoResult = await createAndPublishFlowmingoRole({
       roleId: data.id,
       title,
@@ -710,9 +828,13 @@ export async function PATCH(request: NextRequest) {
       .eq('id', body.recordId)
       .maybeSingle()
     if (latestRole) {
+      const patchApplyUrl =
+        body.flowmingo_apply_url !== undefined
+          ? String(body.flowmingo_apply_url || '').trim()
+          : undefined
       const applyUrlVal =
-        rawApplyUrl !== undefined
-          ? (rawApplyUrl ? sanitizeHttpUrl(rawApplyUrl) : '')
+        patchApplyUrl !== undefined
+          ? (patchApplyUrl ? sanitizeHttpUrl(patchApplyUrl) : '')
           : existingSched?.flowmingo_apply_url || null
       await upsertHiringRoleInTurso({
         roleId: body.recordId,
@@ -785,19 +907,68 @@ export async function DELETE(request: NextRequest) {
   const sb2 = getSupabase2Admin()
   if (!sb2) return NextResponse.json({ error: 'Supabase 2 is not configured.' }, { status: 500 })
 
-  const recordId = new URL(request.url).searchParams.get('recordId')?.trim()
+  const url = new URL(request.url)
+  const recordId = url.searchParams.get('recordId')?.trim()
+  const qsProjectId = url.searchParams.get('flowmingoProjectId')?.trim() || null
+  const qsJobPostId = url.searchParams.get('flowmingoJobPostId')?.trim() || null
   if (!recordId) return NextResponse.json({ error: 'recordId is required.' }, { status: 400 })
 
-  const existingSched = await getRoleScheduleFromD1(recordId).catch(() => null)
-  if (existingSched?.flowmingo_job_post_id) {
-    await setFlowmingoJobPostPublished(existingSched.flowmingo_job_post_id, false).catch(() => {})
+  // Case A: Flowmingo-only project (not stored in Supabase career_roles)
+  if (recordId.startsWith('flowmingo:')) {
+    const projectId = recordId.slice('flowmingo:'.length).trim() || qsProjectId
+    const fm = await archiveFlowmingoProject({
+      projectId,
+      jobPostId: qsJobPostId,
+    })
+    if (projectId) {
+      await deleteHiringRoleInTurso(projectId, projectId).catch(() => {})
+    }
+    bustCacheTags(CACHE_TAGS.CAREER_ROLES)
+    if (!fm.ok) {
+      return NextResponse.json(
+        { error: fm.error || 'Could not archive project in Flowmingo.', flowmingo: fm },
+        { status: 502 }
+      )
+    }
+    return NextResponse.json({ success: true, flowmingo: fm })
+  }
+
+  // Case B: Normal HR Portal role (remove from Supabase 2, D1, Turso + archive/unpublish in Flowmingo)
+  const [existingSched, tursoRoles] = await Promise.all([
+    getRoleScheduleFromD1(recordId).catch(() => null),
+    listHiringRolesFromTurso().catch(() => new Map()),
+  ])
+  const tursoRole = tursoRoles.get(recordId)
+  const projectId =
+    qsProjectId ||
+    existingSched?.flowmingo_project_id ||
+    tursoRole?.flowmingo_project_id ||
+    null
+  const jobPostId =
+    qsJobPostId ||
+    existingSched?.flowmingo_job_post_id ||
+    tursoRole?.flowmingo_job_post_id ||
+    null
+
+  let fm: Awaited<ReturnType<typeof archiveFlowmingoProject>> | undefined
+  if (projectId || jobPostId) {
+    fm = await archiveFlowmingoProject({ projectId, jobPostId }).catch((err) => ({
+      ok: false,
+      archived: false,
+      unpublished: false,
+      projectId,
+      jobPostId,
+      error: err instanceof Error ? err.message : 'Flowmingo archive error',
+    }))
   }
 
   const { error } = await sb2.from('career_roles').delete().eq('id', recordId)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  await deleteRoleScheduleInD1(recordId).catch(() => {})
-  await deleteHiringRoleInTurso(recordId).catch(() => {})
-  await deleteRoleItAssetInD1(recordId).catch(() => {})
+  await Promise.all([
+    deleteRoleScheduleInD1(recordId).catch(() => {}),
+    deleteHiringRoleInTurso(recordId, projectId).catch(() => {}),
+    deleteRoleItAssetInD1(recordId).catch(() => {}),
+  ])
   bustCacheTags(CACHE_TAGS.CAREER_ROLES)
-  return NextResponse.json({ success: true })
+  return NextResponse.json({ success: true, ...(fm ? { flowmingo: fm } : {}) })
 }

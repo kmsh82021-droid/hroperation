@@ -514,3 +514,207 @@ export async function updateFlowmingoProject(
     }
   }
 }
+
+export interface FlowmingoProjectSummary {
+  id: string
+  title: string
+  position: string | null
+  status: 'active' | 'draft' | 'archived' | string
+  externalId: string | null
+  candidates: number
+  createdAt: string | null
+  jobPostId: string | null
+  jobPostStatus: string | null
+  jobPostPublicState: string | null
+  jobPostActive: boolean
+  description: string | null
+}
+
+export async function listActiveFlowmingoProjects(): Promise<FlowmingoProjectSummary[]> {
+  const apiKey = process.env.FLOWMINGO_API_KEY?.trim() || ''
+  if (!apiKey) return []
+
+  const [projRes, postsRes] = await Promise.all([
+    flowmingoRequest<{
+      data?: Array<{
+        id: string
+        title?: string
+        external_id?: string | null
+        candidates?: number
+        created_at?: string | null
+      }>
+    }>('/hiring/projects/v1?limit=100'),
+    flowmingoRequest<{
+      data?: Array<{
+        id: string
+        title?: string
+        status?: number | string
+        com_project_id?: string | null
+        external_id?: string | null
+      }>
+    }>('/hiring/job-posts/v1?limit=100').catch(() => ({
+      ok: false,
+      status: 500,
+      body: { data: [] as Array<{ id: string; status?: number | string; com_project_id?: string | null }> },
+      rawText: '',
+    })),
+  ])
+
+  if (!projRes.ok || !Array.isArray(projRes.body?.data)) {
+    return []
+  }
+
+  const postByProjectId = new Map<
+    string,
+    { id: string; status?: number | string; com_project_id?: string | null }
+  >()
+  if (Array.isArray(postsRes.body?.data)) {
+    for (const jp of postsRes.body.data) {
+      if (jp.com_project_id) {
+        postByProjectId.set(jp.com_project_id, jp)
+      }
+    }
+  }
+
+  const list = projRes.body.data.slice(0, 30)
+  const details = await Promise.all(
+    list.map((p) =>
+      flowmingoRequest<{
+        id?: string
+        title?: string
+        position?: string | null
+        status?: string
+        description?: string | null
+        external_id?: string | null
+        created_at?: string | null
+        job_post?: {
+          id?: string
+          status?: string
+          public_state?: string
+          description?: string | null
+        } | null
+      }>(`/hiring/projects/${encodeURIComponent(p.id)}/v1`)
+        .then((res) => (res.ok ? res.body : null))
+        .catch(() => null)
+    )
+  )
+
+  const out: FlowmingoProjectSummary[] = []
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i]
+    const d = details[i]
+    const status = String(d?.status || 'active').toLowerCase()
+    if (status === 'archived') continue
+
+    const jpList = postByProjectId.get(p.id)
+    const jpStatusRaw = d?.job_post?.status ?? (jpList?.status === 1 ? 'active' : jpList?.status === 0 ? 'inactive' : null)
+    const jobPostStatus = jpStatusRaw != null ? String(jpStatusRaw) : null
+    const jobPostPublicState = d?.job_post?.public_state ? String(d.job_post.public_state) : null
+    const jobPostActive =
+      jobPostStatus === 'active' ||
+      jobPostPublicState === 'on' ||
+      jobPostPublicState === 'live' ||
+      jpList?.status === 1
+
+    out.push({
+      id: p.id,
+      title: String(d?.title || p.title || 'Untitled Project').trim(),
+      position: d?.position ? String(d.position).trim() : null,
+      status,
+      externalId: d?.external_id ?? p.external_id ?? null,
+      candidates: typeof p.candidates === 'number' ? p.candidates : 0,
+      createdAt: d?.created_at ?? p.created_at ?? null,
+      jobPostId: d?.job_post?.id ?? jpList?.id ?? null,
+      jobPostStatus,
+      jobPostPublicState,
+      jobPostActive,
+      description: d?.job_post?.description ?? d?.description ?? null,
+    })
+  }
+
+  return out
+}
+
+export async function archiveFlowmingoProject(params: {
+  projectId?: string | null
+  jobPostId?: string | null
+}): Promise<{
+  ok: boolean
+  archived: boolean
+  unpublished: boolean
+  projectId: string | null
+  jobPostId: string | null
+  error?: string
+}> {
+  const apiKey = process.env.FLOWMINGO_API_KEY?.trim() || ''
+  const projectId = params.projectId?.trim() || null
+  let jobPostId = params.jobPostId?.trim() || null
+
+  if (!apiKey || (!projectId && !jobPostId)) {
+    return {
+      ok: false,
+      archived: false,
+      unpublished: false,
+      projectId,
+      jobPostId,
+      error: !apiKey ? 'FLOWMINGO_API_KEY not configured' : 'Missing Flowmingo project/job post ID',
+    }
+  }
+
+  // Discover jobPostId from project detail if missing
+  if (projectId && !jobPostId) {
+    try {
+      const detail = await flowmingoRequest<{ job_post?: { id?: string } | null }>(
+        `/hiring/projects/${encodeURIComponent(projectId)}/v1`
+      )
+      if (detail.ok && detail.body?.job_post?.id) {
+        jobPostId = String(detail.body.job_post.id)
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  let unpublished = false
+  let archived = false
+  const errors: string[] = []
+
+  if (jobPostId) {
+    const unpub = await setFlowmingoJobPostPublished(jobPostId, false)
+    if (unpub.ok) {
+      unpublished = true
+    } else if (unpub.error) {
+      errors.push(unpub.error)
+    }
+  }
+
+  if (projectId) {
+    try {
+      const archRes = await flowmingoRequest<{ message?: string; code?: string }>(
+        `/hiring/projects/${encodeURIComponent(projectId)}/status/v1`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ status: 'archived' }),
+        }
+      )
+      if (archRes.ok) {
+        archived = true
+      } else {
+        errors.push(
+          archRes.body?.message || archRes.body?.code || `Flowmingo archive failed (${archRes.status})`
+        )
+      }
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : 'Flowmingo archive network error')
+    }
+  }
+
+  return {
+    ok: archived || unpublished,
+    archived,
+    unpublished,
+    projectId,
+    jobPostId,
+    ...(errors.length > 0 ? { error: errors.join(' | ') } : {}),
+  }
+}

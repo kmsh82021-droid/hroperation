@@ -564,11 +564,17 @@ export async function listHiringRolesFromTurso(): Promise<Map<string, TursoHirin
   return map
 }
 
-export async function deleteHiringRoleInTurso(roleId: string): Promise<void> {
+export async function deleteHiringRoleInTurso(
+  roleId: string,
+  flowmingoProjectId?: string | null
+): Promise<void> {
   if (!isTursoRecruitingConfigured()) return
   await ensureTursoRecruitingSchema()
   await runTursoPipeline([
-    { sql: 'DELETE FROM hiring_roles_sync WHERE role_id = ?', args: [roleId] },
+    {
+      sql: 'DELETE FROM hiring_roles_sync WHERE role_id = ? OR flowmingo_project_id = ?',
+      args: [roleId, flowmingoProjectId || roleId],
+    },
   ])
 }
 

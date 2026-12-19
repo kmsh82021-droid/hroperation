@@ -129,6 +129,9 @@ interface OpenRole {
   flowmingo_apply_url?: string | null
   flowmingo_sync_status?: string | null
   flowmingo_sync_error?: string | null
+  flowmingo_project_status?: string | null
+  flowmingo_candidates_count?: number | null
+  isFlowmingoOnly?: boolean
   status: "Recruiting" | "Not recruiting"
 }
 
@@ -966,16 +969,65 @@ export default function AdminApplicantsPage() {
     }
   }
 
-  async function handleDeleteRole(recordId: string) {
-    setUpdatingId(recordId)
+  async function handleImportFlowmingoRole(role: OpenRole) {
+    if (!role.flowmingo_project_id) return
+    setUpdatingId(role.recordId)
     try {
-      const res = await fetch(`/api/admin/roles?recordId=${encodeURIComponent(recordId)}`, {
+      const res = await fetch("/api/admin/roles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: role.title,
+          track: role.track,
+          department: role.department && role.department !== "Flowmingo ATS" ? role.department : "Operations",
+          location: "Lucknow / Hybrid",
+          import_flowmingo_project_id: role.flowmingo_project_id,
+          import_flowmingo_job_post_id: role.flowmingo_job_post_id || "",
+          sync_to_flowmingo: false,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(data.error || "Could not import role from Flowmingo.")
+        return
+      }
+      toast.success(`"${role.title}" imported to Company Portal (/careers)! Click Edit to add salary & T&C.`)
+      await Promise.all([fetchOpenRoles(), fetchJobAssignments()])
+    } finally {
+      setUpdatingId(null)
+    }
+  }
+
+  async function handleDeleteRole(role: OpenRole) {
+    const confirmMsg = role.isFlowmingoOnly
+      ? `Delete "${role.title}" from Flowmingo?\n\nThis will unpublish its job post, archive the project in Flowmingo, and remove it from the Assessment Portal (Turso).`
+      : `Delete "${role.title}"?\n\nThis will remove it from Company Portal (/careers) and Assessment Portal (Turso), and unpublish + archive it in Flowmingo.`
+    if (!window.confirm(confirmMsg)) return
+
+    setUpdatingId(role.recordId)
+    try {
+      const qs = new URLSearchParams({ recordId: role.recordId })
+      if (role.flowmingo_project_id) qs.set("flowmingoProjectId", role.flowmingo_project_id)
+      if (role.flowmingo_job_post_id) qs.set("flowmingoJobPostId", role.flowmingo_job_post_id)
+
+      const res = await fetch(`/api/admin/roles?${qs.toString()}`, {
         method: "DELETE",
       })
-      if (res.ok) {
-        setOpenRoles((prev) => prev.filter((r) => r.recordId !== recordId))
-        await fetchJobAssignments()
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(data.error || `Could not delete "${role.title}".`)
+        return
       }
+
+      setOpenRoles((prev) => prev.filter((r) => r.recordId !== role.recordId))
+      if (data.flowmingo?.ok) {
+        toast.success(`Deleted "${role.title}" and archived/unpublished in Flowmingo.`)
+      } else if (data.flowmingo?.error) {
+        toast.warning(`Deleted locally, but Flowmingo returned: ${data.flowmingo.error}`)
+      } else {
+        toast.success(`Deleted "${role.title}".`)
+      }
+      await Promise.all([fetchOpenRoles(), fetchJobAssignments()])
     } finally {
       setUpdatingId(null)
     }
@@ -2294,8 +2346,22 @@ export default function AdminApplicantsPage() {
 
           {/* Existing Roles List */}
           <div className="overflow-hidden rounded-2xl border border-border bg-card">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 bg-muted/20">
+              <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Open Roles &amp; Flowmingo Projects ({openRoles.length})
+              </div>
+              <button
+                type="button"
+                disabled={rolesLoading}
+                onClick={() => void fetchOpenRoles()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-accent disabled:opacity-60 cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${rolesLoading ? "animate-spin" : ""}`} />
+                Refresh from Flowmingo
+              </button>
+            </div>
             {rolesLoading ? (
-              <div className="p-10 text-center text-sm text-muted-foreground">Loading open roles...</div>
+              <div className="p-10 text-center text-sm text-muted-foreground">Loading open roles &amp; Flowmingo projects...</div>
             ) : openRoles.length === 0 ? (
               <div className="p-10 text-center text-sm text-muted-foreground">
                 No roles configured yet. Add your first Internship or Full-Time role above!
@@ -2319,15 +2385,26 @@ export default function AdminApplicantsPage() {
                         >
                           {r.track}
                         </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            r.status === "Recruiting"
-                              ? "bg-emerald-500/15 text-emerald-500"
-                              : "bg-muted text-muted-foreground"
-                          }`}
-                        >
-                          {r.status === "Recruiting" ? "Live on /careers" : "Paused"}
-                        </span>
+                        {r.isFlowmingoOnly ? (
+                          <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-400">
+                            Flowmingo Only
+                          </span>
+                        ) : (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              r.status === "Recruiting"
+                                ? "bg-emerald-500/15 text-emerald-500"
+                                : "bg-muted text-muted-foreground"
+                            }`}
+                          >
+                            {r.status === "Recruiting" ? "Live on /careers" : "Paused"}
+                          </span>
+                        )}
+                        {r.flowmingo_candidates_count != null && (
+                          <span className="rounded-full bg-blue-500/15 px-2 py-0.5 text-[10px] font-bold text-blue-400">
+                            {r.flowmingo_candidates_count} candidate{r.flowmingo_candidates_count === 1 ? "" : "s"}
+                          </span>
+                        )}
                         {r.flowmingo_sync_status === "published" ? (
                           <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-400">
                             Flowmingo Live
@@ -2409,7 +2486,7 @@ export default function AdminApplicantsPage() {
                           <ExternalLink className="h-3.5 w-3.5" />
                           Flowmingo
                         </a>
-                      ) : (
+                      ) : !r.isFlowmingoOnly ? (
                         <button
                           type="button"
                           disabled={updatingId === r.recordId}
@@ -2419,37 +2496,51 @@ export default function AdminApplicantsPage() {
                           <Send className="h-3.5 w-3.5" />
                           Publish to Flowmingo
                         </button>
+                      ) : null}
+                      {r.isFlowmingoOnly ? (
+                        <button
+                          type="button"
+                          disabled={updatingId === r.recordId}
+                          onClick={() => handleImportFlowmingoRole(r)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/20 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Import to /careers
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => startEditRole(r)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-accent cursor-pointer"
+                          >
+                            <Pencil className="h-3.5 w-3.5 text-blue-400" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={updatingId === r.recordId}
+                            onClick={() => handleToggleRoleStatus(r)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-accent cursor-pointer"
+                          >
+                            {r.status === "Recruiting" ? (
+                              <>
+                                <PauseCircle className="h-3.5 w-3.5 text-amber-500" />
+                                Pause
+                              </>
+                            ) : (
+                              <>
+                                <PlayCircle className="h-3.5 w-3.5 text-emerald-500" />
+                                Activate
+                              </>
+                            )}
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"
-                        onClick={() => startEditRole(r)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-accent cursor-pointer"
-                      >
-                        <Pencil className="h-3.5 w-3.5 text-blue-400" />
-                        Edit
-                      </button>
-                      <button
-                        type="button"
                         disabled={updatingId === r.recordId}
-                        onClick={() => handleToggleRoleStatus(r)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-accent cursor-pointer"
-                      >
-                        {r.status === "Recruiting" ? (
-                          <>
-                            <PauseCircle className="h-3.5 w-3.5 text-amber-500" />
-                            Pause
-                          </>
-                        ) : (
-                          <>
-                            <PlayCircle className="h-3.5 w-3.5 text-emerald-500" />
-                            Activate
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={updatingId === r.recordId}
-                        onClick={() => handleDeleteRole(r.recordId)}
+                        onClick={() => handleDeleteRole(r)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-500 hover:bg-red-500/20 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
