@@ -96,6 +96,23 @@ function mapTursoCandidateToApplicant(c: TursoCandidateRecord) {
   }
 }
 
+async function cleanupUnlinkedJobAssignment(email: string): Promise<void> {
+  const normalized = (email || '').trim().toLowerCase()
+  if (!normalized) return
+  try {
+    const sb2 = getSupabase2Admin()
+    if (sb2) {
+      await sb2
+        .from('employee_job_assignments')
+        .delete()
+        .eq('employee_email', normalized)
+        .is('user_id', null)
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
 async function sendRejectionEmail(candidateEmail: string, candidateName: string): Promise<boolean> {
   if (!candidateEmail) return false
   try {
@@ -534,7 +551,8 @@ export async function PATCH(request: NextRequest) {
             tursoCand.email,
             cleanCandidateDisplayName(tursoCand.name)
           )
-          await deleteTursoCandidate(tursoCand.id)
+          await deleteTursoCandidate(tursoCand.id, { reason: 'rejected' })
+          await cleanupUnlinkedJobAssignment(tursoCand.email)
           return NextResponse.json({
             success: true,
             purged: true,
@@ -744,17 +762,24 @@ export async function DELETE(request: NextRequest) {
     const url = new URL(request.url)
     const recordId = url.searchParams.get('recordId')?.trim()
     const email = url.searchParams.get('email')?.trim() || undefined
+    const sendEmailParam = (url.searchParams.get('sendEmail') || '').trim().toLowerCase()
+    const shouldSendEmail = sendEmailParam !== '0' && sendEmailParam !== 'false'
     if (!recordId) {
       return NextResponse.json({ error: 'recordId is required' }, { status: 400 })
     }
     if (isTursoRecruitingConfigured()) {
       const tursoCand = (await getTursoCandidate(recordId)) || (email ? await getTursoCandidate(email) : null)
       if (tursoCand) {
-        const rejectionEmailSent = await sendRejectionEmail(
-          tursoCand.email,
-          cleanCandidateDisplayName(tursoCand.name)
-        )
-        await deleteTursoCandidate(tursoCand.id)
+        const rejectionEmailSent = shouldSendEmail
+          ? await sendRejectionEmail(
+              tursoCand.email,
+              cleanCandidateDisplayName(tursoCand.name)
+            )
+          : false
+        await deleteTursoCandidate(tursoCand.id, {
+          reason: shouldSendEmail ? 'rejected' : 'deleted',
+        })
+        await cleanupUnlinkedJobAssignment(tursoCand.email)
         return NextResponse.json({
           success: true,
           purged: true,
@@ -762,6 +787,9 @@ export async function DELETE(request: NextRequest) {
           rejectionEmailSent,
           store: 'turso',
         })
+      }
+      if (email) {
+        await cleanupUnlinkedJobAssignment(email)
       }
     }
     const result = await purgeRejectedCandidate(recordId, email)

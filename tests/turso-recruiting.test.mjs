@@ -4,6 +4,8 @@ import {
   createAssessmentSsoToken,
   verifyAssessmentSsoToken,
   mapTursoCandidateRow,
+  hashDeletedCandidateEmailKey,
+  deletedCandidateFcidKey,
 } from '../lib/turso-recruiting.ts'
 
 test('createAssessmentSsoToken and verifyAssessmentSsoToken round-trip cleanly', () => {
@@ -80,4 +82,12 @@ test('mapTursoCandidateRow maps recruiting, CV, and assessment columns with safe
   assert.equal(mapped.final_score, 81.6)
   assert.equal(mapped.resume_evaluation, 'To be evaluated')
   assert.equal(mapped.promoted_offer_id, 'offer-99')
+})
+
+test('hashDeletedCandidateEmailKey and deletedCandidateFcidKey produce deterministic blocklist keys', () => {
+  const k1 = hashDeletedCandidateEmailKey('  TestUser@Example.COM ')
+  const k2 = hashDeletedCandidateEmailKey('testuser@example.com')
+  assert.equal(k1, k2)
+  assert.match(k1, /^email:[0-9a-f]{64}$/)
+  assert.equal(deletedCandidateFcidKey('  abc-123  '), 'fcid:abc-123')
 })

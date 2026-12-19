@@ -225,6 +225,7 @@ export default function AdminApplicantsPage() {
   const [query, setQuery] = useState("")
   const [filterEval, setFilterEval] = useState("ALL")
   const [updatingId, setUpdatingId] = useState<string | null>(null)
+  const [canPurge, setCanPurge] = useState(false)
   const [dataStore, setDataStore] = useState<string>("turso")
   const [syncingFlowmingo, setSyncingFlowmingo] = useState(false)
   const [sendingExamId, setSendingExamId] = useState<string | null>(null)
@@ -330,6 +331,7 @@ export default function AdminApplicantsPage() {
         setApplicants(data.applicants || [])
         if (data.baseUrl) setBaseUrl(data.baseUrl)
         if (data.store) setDataStore(data.store)
+        setCanPurge(typeof data.canPurge === "boolean" ? data.canPurge : isStrictAdmin)
       }
     } catch {
       setError("Network error while fetching applicants.")
@@ -693,7 +695,7 @@ export default function AdminApplicantsPage() {
 
     if (isRejection) {
       const ok = window.confirm(
-        `Reject "${targetApplicant?.candidateName || "this candidate"}"?\n\nAll associated data (Name, Email, Phone, Resume, and Passport Photo) will be permanently deleted.`
+        `Reject "${targetApplicant?.candidateName || "this candidate"}"?\n\nA polite rejection email will be sent, all applicant data and scores will be permanently deleted from Company Portal & Assessment Portal (Turso), and Flowmingo sync will not re-import them.`
       )
       if (!ok) return
     }
@@ -724,6 +726,38 @@ export default function AdminApplicantsPage() {
       } else {
         toast.error(data.error || "Could not update candidate.")
       }
+    } finally {
+      setUpdatingId(null)
+    }
+  }
+
+  async function handleDeleteApplicant(applicant: Applicant) {
+    const label = applicant.candidateName || applicant.email || "this candidate"
+    const ok = window.confirm(
+      `Permanently delete "${label}"?\n\nNo rejection email will be sent. All applicant data and scores will be removed from Company Portal & Assessment Portal (Turso), and Flowmingo sync will not re-import them.`
+    )
+    if (!ok) return
+
+    setUpdatingId(applicant.recordId)
+    try {
+      const qs = new URLSearchParams({
+        recordId: applicant.recordId,
+        sendEmail: "0",
+      })
+      if (applicant.email) qs.set("email", applicant.email)
+      const res = await fetch(`/api/admin/applicants?${qs.toString()}`, {
+        method: "DELETE",
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(data.error || "Could not delete applicant.")
+        return
+      }
+      setApplicants((prev) => prev.filter((a) => a.recordId !== applicant.recordId))
+      toast.success(`Deleted "${label}" permanently.`)
+      await fetchJobAssignments()
+    } catch {
+      toast.error("Network error while deleting applicant.")
     } finally {
       setUpdatingId(null)
     }
@@ -1495,6 +1529,7 @@ export default function AdminApplicantsPage() {
                                       onClick={() =>
                                         updateField(a.recordId, { resumeEvaluation: "Rejected" })
                                       }
+                                      title="Send rejection email & permanently purge"
                                       className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 px-2.5 py-1.5 text-xs font-bold text-red-400 cursor-pointer disabled:opacity-50"
                                     >
                                       <X className="h-3.5 w-3.5" />
@@ -1629,6 +1664,18 @@ export default function AdminApplicantsPage() {
                                   >
                                     <IndianRupee className="h-3 w-3" />
                                     {assigned ? "Edit Job & Pay" : "Assign Job & Pay"}
+                                  </button>
+                                )}
+                                {canPurge && (
+                                  <button
+                                    type="button"
+                                    disabled={updatingId === a.recordId}
+                                    onClick={() => handleDeleteApplicant(a)}
+                                    title="Permanently delete without sending a rejection email"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/5 hover:bg-red-500/15 px-2 py-1 text-[11px] font-semibold text-red-400 cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                    Delete
                                   </button>
                                 )}
                               </div>

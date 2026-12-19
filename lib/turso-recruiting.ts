@@ -5,7 +5,7 @@
 // (Cloudflare D1, Supabase, MongoDB) ONLY receive selected hires.
 // ============================================================
 
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 
 const FLOWMINGO_BASE = 'https://apis.flowmingo.ai/company/integration'
 const ACCESS_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -203,6 +203,11 @@ const SCHEMA_STATEMENTS = [
     megaexam_id TEXT,
     flowmingo_test_id TEXT,
     updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS deleted_candidates (
+    key TEXT PRIMARY KEY,
+    reason TEXT NOT NULL DEFAULT 'deleted',
+    deleted_at TEXT NOT NULL
   )`,
 ]
 
@@ -465,12 +470,51 @@ export async function markTursoCandidatePromotedToOffer(
   ])
 }
 
-export async function deleteTursoCandidate(idOrEmail: string): Promise<TursoCandidateRecord | null> {
+export function hashDeletedCandidateEmailKey(email: string): string {
+  const normalized = email.trim().toLowerCase()
+  const digest = createHash('sha256').update(normalized).digest('hex')
+  return `email:${digest}`
+}
+
+export function deletedCandidateFcidKey(fcid: string): string {
+  return `fcid:${fcid.trim()}`
+}
+
+export async function listDeletedCandidateKeys(): Promise<Set<string>> {
+  if (!isTursoRecruitingConfigured()) return new Set()
+  await ensureTursoRecruitingSchema()
+  const [rows] = await runTursoPipeline([{ sql: 'SELECT key FROM deleted_candidates' }])
+  return new Set((rows || []).map((r) => String(r.key)))
+}
+
+export async function deleteTursoCandidate(
+  idOrEmail: string,
+  options?: { reason?: 'deleted' | 'rejected' }
+): Promise<TursoCandidateRecord | null> {
   const existing = await getTursoCandidate(idOrEmail)
   if (!existing) return null
-  await runTursoPipeline([
+  const reason = options?.reason || 'deleted'
+  const now = new Date().toISOString()
+  const stmts: SqlStmt[] = [
     { sql: 'DELETE FROM candidates WHERE id = ?', args: [existing.id] },
-  ])
+  ]
+  if (existing.email?.trim()) {
+    stmts.push({
+      sql: `INSERT INTO deleted_candidates (key, reason, deleted_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET reason = excluded.reason, deleted_at = excluded.deleted_at`,
+      args: [hashDeletedCandidateEmailKey(existing.email), reason, now],
+    })
+  }
+  if (existing.flowmingo_candidate_id?.trim()) {
+    stmts.push({
+      sql: `INSERT INTO deleted_candidates (key, reason, deleted_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET reason = excluded.reason, deleted_at = excluded.deleted_at`,
+      args: [deletedCandidateFcidKey(existing.flowmingo_candidate_id), reason, now],
+    })
+  }
+  await runTursoPipeline(stmts)
   return existing
 }
 
@@ -601,11 +645,12 @@ export async function pullFlowmingoApplicantsIntoTurso(): Promise<{
   fetched: number
   inserted: number
   updated: number
+  skippedDeleted: number
   projects: number
 }> {
   await ensureTursoRecruitingSchema()
 
-  const [projRes, setsRes, existing, roleMap] = await Promise.all([
+  const [projRes, setsRes, existing, roleMap, deletedKeys] = await Promise.all([
     flowmingoGet<{ data?: Array<{ id: string; title: string; external_id?: string | null }> }>(
       '/hiring/projects/v1?limit=100'
     ),
@@ -619,6 +664,7 @@ export async function pullFlowmingoApplicantsIntoTurso(): Promise<{
     }>('/hiring/interview-sets/v1?limit=100'),
     listTursoCandidates(),
     listHiringRolesFromTurso(),
+    listDeletedCandidateKeys().catch(() => new Set<string>()),
   ])
 
   const projects = Array.isArray(projRes.body?.data) ? projRes.body.data : []
@@ -655,13 +701,25 @@ export async function pullFlowmingoApplicantsIntoTurso(): Promise<{
     if (batch.length === 0 || rawCandidates.length >= total) break
   }
 
+  let skippedDeleted = 0
   const realCandidates = rawCandidates.filter((rc) => {
     const em = (rc.email || '').trim().toLowerCase()
-    return (
-      Boolean(em && em.includes('@')) &&
-      em !== 'contact@flowmingo.ai' &&
-      rc.id !== '00000000-0000-0000-0000-000000000000'
-    )
+    if (
+      !em ||
+      !em.includes('@') ||
+      em === 'contact@flowmingo.ai' ||
+      rc.id === '00000000-0000-0000-0000-000000000000'
+    ) {
+      return false
+    }
+    if (
+      deletedKeys.has(hashDeletedCandidateEmailKey(em)) ||
+      (rc.id && deletedKeys.has(deletedCandidateFcidKey(rc.id)))
+    ) {
+      skippedDeleted += 1
+      return false
+    }
+    return true
   })
 
   // Pull CV evaluation submissions so candidates carry their CV score & project linkage
@@ -812,6 +870,7 @@ export async function pullFlowmingoApplicantsIntoTurso(): Promise<{
     fetched: realCandidates.length,
     inserted,
     updated,
+    skippedDeleted,
     projects: projects.length,
   }
 }
