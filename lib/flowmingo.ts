@@ -9,6 +9,13 @@ const FLOWMINGO_BASE = 'https://apis.flowmingo.ai/company/integration'
 
 export type FlowmingoWorkplaceType = 'Remote' | 'Hybrid' | 'On-site'
 export type FlowmingoEmploymentType = 'Internship' | 'Full-time' | 'Part-time' | 'Contract'
+export type FlowmingoAssessmentKind =
+  | 'cv_evaluation'
+  | 'skill_test'
+  | 'technical_test'
+  | 'ai_interview'
+  | 'role_play'
+  | 'showcase'
 
 export interface FlowmingoRoleSyncInput {
   roleId: string
@@ -18,6 +25,7 @@ export interface FlowmingoRoleSyncInput {
   duration?: string
   workplaceType: FlowmingoWorkplaceType
   employmentType: FlowmingoEmploymentType
+  assessments?: FlowmingoAssessmentKind[]
   locationCity?: string
   locationState?: string
   locationCountry?: string
@@ -46,6 +54,9 @@ export interface FlowmingoRoleSyncResult {
   published: boolean
   projectId?: string | null
   jobPostId?: string | null
+  r1TestId?: string | null
+  r2TestId?: string | null
+  r3TestId?: string | null
   dashboardUrl?: string | null
   missingDetails?: string[] | null
   error?: string | null
@@ -339,6 +350,20 @@ export async function createAndPublishFlowmingoRole(
   const safeTitle = sanitizeTitle(input.title)
   const description = buildFlowmingoJobDescription(input)
   const jobPost = buildJobPostBlock(input)
+  const validKinds = new Set<FlowmingoAssessmentKind>([
+    'cv_evaluation',
+    'skill_test',
+    'technical_test',
+    'ai_interview',
+    'role_play',
+    'showcase',
+  ])
+  const requestedAssessments = Array.isArray(input.assessments) && input.assessments.length > 0
+    ? input.assessments.filter((a) => validKinds.has(a))
+    : (['cv_evaluation', 'skill_test', 'technical_test', 'ai_interview'] as FlowmingoAssessmentKind[])
+  const assessments: FlowmingoAssessmentKind[] = Array.from(
+    new Set<FlowmingoAssessmentKind>(['cv_evaluation', ...requestedAssessments])
+  )
 
   try {
     const createRes = await flowmingoRequest<{
@@ -355,7 +380,7 @@ export async function createAndPublishFlowmingoRole(
         description,
         external_id: input.roleId,
         idempotency_key: `zn-role-${input.roleId}`,
-        assessments: ['cv_evaluation'],
+        assessments,
         job_post: jobPost,
       }),
     })
@@ -389,11 +414,40 @@ export async function createAndPublishFlowmingoRole(
       }
     }
 
+    // Lookup auto-created assessment set IDs for R1 / R2 / R3 AI Interview
+    let r1TestId: string | null = null
+    let r2TestId: string | null = null
+    let r3TestId: string | null = null
+    if (projectId) {
+      try {
+        const setsRes = await flowmingoRequest<{
+          data?: Array<{ id: string; assessment_type: string; project_ids?: string[] }>
+        }>('/hiring/interview-sets/v1?limit=100')
+        if (setsRes.ok && Array.isArray(setsRes.body?.data)) {
+          const mine = setsRes.body.data.filter(
+            (s) => Array.isArray(s.project_ids) && s.project_ids.includes(projectId)
+          )
+          r1TestId = mine.find((s) => s.assessment_type === 'skill_test')?.id ?? null
+          r2TestId =
+            mine.find((s) => s.assessment_type === 'technical_test')?.id ??
+            mine.find((s) => s.assessment_type === 'showcase')?.id ??
+            mine.find((s) => s.assessment_type === 'role_play')?.id ??
+            null
+          r3TestId = mine.find((s) => s.assessment_type === 'ai_interview')?.id ?? null
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
     return {
       synced: Boolean(projectId),
       published,
       projectId,
       jobPostId,
+      r1TestId,
+      r2TestId,
+      r3TestId,
       dashboardUrl,
       missingDetails: createRes.body?.missing_details ?? null,
       error: publishError,

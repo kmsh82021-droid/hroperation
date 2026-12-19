@@ -41,6 +41,13 @@ export interface TursoCandidateRecord {
   flowmingo_status: string
   flowmingo_error: string | null
   flowmingo_score: number | null
+  r1_status: string
+  r1_score: number | null
+  r2_status: string
+  r2_score: number | null
+  r3_status: string
+  r3_score: number | null
+  final_score: number | null
   created_at: string
   updated_at: string
 }
@@ -56,6 +63,9 @@ export interface TursoHiringRoleRecord {
   flowmingo_apply_url: string | null
   megaexam_id: string | null
   flowmingo_test_id: string | null
+  r1_test_id: string | null
+  r2_test_id: string | null
+  r3_test_id: string | null
   updated_at: string
 }
 
@@ -211,18 +221,56 @@ const CANDIDATE_MIGRATIONS = [
   `ALTER TABLE candidates ADD COLUMN promoted_offer_id TEXT`,
   `ALTER TABLE candidates ADD COLUMN exam_invite_sent_at TEXT`,
   `ALTER TABLE candidates ADD COLUMN source TEXT NOT NULL DEFAULT 'flowmingo'`,
+  `ALTER TABLE candidates ADD COLUMN r1_status TEXT NOT NULL DEFAULT 'pending'`,
+  `ALTER TABLE candidates ADD COLUMN r1_score REAL`,
+  `ALTER TABLE candidates ADD COLUMN r2_status TEXT NOT NULL DEFAULT 'pending'`,
+  `ALTER TABLE candidates ADD COLUMN r2_score REAL`,
+  `ALTER TABLE candidates ADD COLUMN r3_status TEXT NOT NULL DEFAULT 'pending'`,
+  `ALTER TABLE candidates ADD COLUMN r3_score REAL`,
+  `ALTER TABLE candidates ADD COLUMN final_score REAL`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN r1_test_id TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN r2_test_id TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN r3_test_id TEXT`,
 ]
 
 let schemaReady = false
 
 export async function ensureTursoRecruitingSchema(): Promise<void> {
   if (schemaReady) return
-  await runTursoPipeline(SCHEMA_STATEMENTS.map((sql) => ({ sql })))
-  for (const sql of CANDIDATE_MIGRATIONS) {
-    try {
-      await runTursoPipeline([{ sql }])
-    } catch {
-      // Ignore duplicate column error
+  const allStmts = [
+    ...SCHEMA_STATEMENTS.map((sql) => ({ sql })),
+    ...CANDIDATE_MIGRATIONS.map((sql) => ({ sql })),
+  ]
+  const token = (process.env.TURSO_AUTH_TOKEN || '').trim()
+  if (!token) throw new Error('TURSO_AUTH_TOKEN is not configured.')
+  const res = await fetch(getTursoHttpUrl(), {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      requests: [
+        ...allStmts.map((s) => ({ type: 'execute', stmt: { sql: s.sql, args: [] } })),
+        { type: 'close' },
+      ],
+    }),
+    cache: 'no-store',
+  })
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '')
+    throw new Error(`Turso schema error (${res.status}): ${errText.slice(0, 200)}`)
+  }
+  const data = (await res.json()) as {
+    results?: Array<{ type?: string; error?: { message?: string } }>
+  }
+  for (let i = 0; i < allStmts.length; i++) {
+    const r = data.results?.[i]
+    if (r?.type === 'error' || r?.error) {
+      const msg = r.error?.message || 'Turso schema error'
+      if (!/duplicate column|already exists/i.test(msg)) {
+        throw new Error(msg)
+      }
     }
   }
   schemaReady = true
@@ -283,6 +331,19 @@ export function mapTursoCandidateRow(row: Record<string, unknown>): TursoCandida
       row.flowmingo_score !== null && row.flowmingo_score !== undefined
         ? Number(row.flowmingo_score)
         : null,
+    r1_status: row.r1_status ? String(row.r1_status) : 'pending',
+    r1_score:
+      row.r1_score !== null && row.r1_score !== undefined ? Number(row.r1_score) : null,
+    r2_status: row.r2_status ? String(row.r2_status) : 'pending',
+    r2_score:
+      row.r2_score !== null && row.r2_score !== undefined ? Number(row.r2_score) : null,
+    r3_status: row.r3_status ? String(row.r3_status) : 'pending',
+    r3_score:
+      row.r3_score !== null && row.r3_score !== undefined ? Number(row.r3_score) : null,
+    final_score:
+      row.final_score !== null && row.final_score !== undefined
+        ? Number(row.final_score)
+        : null,
     created_at: String(row.created_at || ''),
     updated_at: String(row.updated_at || ''),
   }
@@ -293,7 +354,17 @@ export async function listTursoCandidates(): Promise<TursoCandidateRecord[]> {
   const [rows] = await runTursoPipeline([
     { sql: 'SELECT * FROM candidates ORDER BY created_at DESC' },
   ])
-  return (rows || []).map(mapTursoCandidateRow)
+  const list = (rows || []).map(mapTursoCandidateRow)
+  list.sort((a, b) => {
+    const fa = a.final_score ?? -1
+    const fb = b.final_score ?? -1
+    if (fb !== fa) return fb - fa
+    const r1a = a.r1_score ?? -1
+    const r1b = b.r1_score ?? -1
+    if (r1b !== r1a) return r1b - r1a
+    return b.created_at.localeCompare(a.created_at)
+  })
+  return list
 }
 
 export async function getTursoCandidate(idOrEmail: string): Promise<TursoCandidateRecord | null> {
@@ -414,6 +485,9 @@ export async function upsertHiringRoleInTurso(input: {
   flowmingoApplyUrl?: string | null
   megaexamId?: string | null
   flowmingoTestId?: string | null
+  r1TestId?: string | null
+  r2TestId?: string | null
+  r3TestId?: string | null
 }): Promise<void> {
   if (!isTursoRecruitingConfigured()) return
   await ensureTursoRecruitingSchema()
@@ -423,8 +497,8 @@ export async function upsertHiringRoleInTurso(input: {
       sql: `INSERT INTO hiring_roles_sync (
               role_id, title, track, department, status,
               flowmingo_project_id, flowmingo_job_post_id, flowmingo_apply_url,
-              megaexam_id, flowmingo_test_id, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              megaexam_id, flowmingo_test_id, r1_test_id, r2_test_id, r3_test_id, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(role_id) DO UPDATE SET
               title = excluded.title,
               track = excluded.track,
@@ -439,6 +513,9 @@ export async function upsertHiringRoleInTurso(input: {
               END,
               megaexam_id = COALESCE(excluded.megaexam_id, hiring_roles_sync.megaexam_id),
               flowmingo_test_id = COALESCE(excluded.flowmingo_test_id, hiring_roles_sync.flowmingo_test_id),
+              r1_test_id = COALESCE(excluded.r1_test_id, hiring_roles_sync.r1_test_id),
+              r2_test_id = COALESCE(excluded.r2_test_id, hiring_roles_sync.r2_test_id),
+              r3_test_id = COALESCE(excluded.r3_test_id, hiring_roles_sync.r3_test_id),
               updated_at = excluded.updated_at`,
       args: [
         input.roleId,
@@ -451,6 +528,9 @@ export async function upsertHiringRoleInTurso(input: {
         input.flowmingoApplyUrl ?? null,
         input.megaexamId ?? null,
         input.flowmingoTestId ?? null,
+        input.r1TestId ?? null,
+        input.r2TestId ?? null,
+        input.r3TestId ?? null,
         now,
       ],
     },
@@ -474,6 +554,9 @@ export async function listHiringRolesFromTurso(): Promise<Map<string, TursoHirin
       flowmingo_apply_url: r.flowmingo_apply_url ? String(r.flowmingo_apply_url) : null,
       megaexam_id: r.megaexam_id ? String(r.megaexam_id) : null,
       flowmingo_test_id: r.flowmingo_test_id ? String(r.flowmingo_test_id) : null,
+      r1_test_id: r.r1_test_id ? String(r.r1_test_id) : null,
+      r2_test_id: r.r2_test_id ? String(r.r2_test_id) : null,
+      r3_test_id: r.r3_test_id ? String(r.r3_test_id) : null,
       updated_at: String(r.updated_at || ''),
     }
     map.set(rec.role_id, rec)

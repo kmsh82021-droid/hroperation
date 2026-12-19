@@ -55,6 +55,13 @@ test('mapTursoCandidateRow maps recruiting, CV, and assessment columns with safe
     tab_switches: 1,
     flowmingo_status: 'scored',
     flowmingo_score: 84,
+    r1_status: 'scored',
+    r1_score: 70,
+    r2_status: 'scored',
+    r2_score: 84,
+    r3_status: 'scored',
+    r3_score: 90,
+    final_score: 81.6,
     promoted_offer_id: 'offer-99',
     created_at: '2026-12-18T10:00:00Z',
     updated_at: '2026-12-18T12:00:00Z',
@@ -67,6 +74,10 @@ test('mapTursoCandidateRow maps recruiting, CV, and assessment columns with safe
   assert.equal(mapped.megaexam_score, 18)
   assert.equal(mapped.megaexam_total, 20)
   assert.equal(mapped.flowmingo_score, 84)
+  assert.equal(mapped.r1_score, 70)
+  assert.equal(mapped.r2_score, 84)
+  assert.equal(mapped.r3_score, 90)
+  assert.equal(mapped.final_score, 81.6)
   assert.equal(mapped.resume_evaluation, 'To be evaluated')
   assert.equal(mapped.promoted_offer_id, 'offer-99')
 })

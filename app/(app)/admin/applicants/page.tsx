@@ -76,6 +76,13 @@ interface Applicant {
   tabSwitches?: number
   flowmingoStatus?: string | null
   flowmingoScore?: number | null
+  r1Status?: string | null
+  r1Score?: number | null
+  r2Status?: string | null
+  r2Score?: number | null
+  r3Status?: string | null
+  r3Score?: number | null
+  finalScore?: number | null
   examInviteSentAt?: string | null
   promotedOfferId?: string | null
   source?: string
@@ -269,6 +276,12 @@ export default function AdminApplicantsPage() {
   const [newSalaryCurrency, setNewSalaryCurrency] = useState("INR")
   const [newFlowmingoApplyUrl, setNewFlowmingoApplyUrl] = useState("")
   const [newSyncToFlowmingo, setNewSyncToFlowmingo] = useState(true)
+  const [newFlowmingoAssessments, setNewFlowmingoAssessments] = useState<string[]>([
+    "cv_evaluation",
+    "skill_test",
+    "technical_test",
+    "ai_interview",
+  ])
   const [savingRole, setSavingRole] = useState(false)
 
   // Job Assignment modal state (Apply job role, salary & leave terms when hired)
@@ -809,6 +822,12 @@ export default function AdminApplicantsPage() {
     setNewSalaryCurrency("INR")
     setNewFlowmingoApplyUrl("")
     setNewSyncToFlowmingo(true)
+    setNewFlowmingoAssessments([
+      "cv_evaluation",
+      "skill_test",
+      "technical_test",
+      "ai_interview",
+    ])
   }
 
   async function handleAddRole(e: React.FormEvent) {
@@ -873,6 +892,7 @@ export default function AdminApplicantsPage() {
         salary_currency: newSalaryCurrency.trim() || "INR",
         flowmingo_apply_url: newFlowmingoApplyUrl.trim(),
         sync_to_flowmingo: newSyncToFlowmingo,
+        flowmingo_assessments: newFlowmingoAssessments,
       }
       const res = await fetch("/api/admin/roles", {
         method: editingRoleId ? "PATCH" : "POST",
@@ -1307,22 +1327,35 @@ export default function AdminApplicantsPage() {
                                 </button>
                               </div>
                               <div className="text-[11px] text-muted-foreground">
-                                R1:{" "}
+                                R1 (60m):{" "}
                                 <span className="font-semibold text-foreground">
-                                  {a.megaexamScore !== null && a.megaexamScore !== undefined
-                                    ? `${a.megaexamScore}/${a.megaexamTotal ?? "?"}`
-                                    : (a.mcqStatus || "not_started").replace(/_/g, " ")}
+                                  {a.r1Score !== null && a.r1Score !== undefined
+                                    ? a.r1Score
+                                    : (a.r1Status || "pending").replace(/_/g, " ")}
                                 </span>
-                                {a.tabSwitches ? ` (${a.tabSwitches} tabs)` : ""}
                               </div>
                               <div className="text-[11px] text-muted-foreground">
-                                R2:{" "}
+                                R2 (60m):{" "}
                                 <span className="font-semibold text-foreground">
-                                  {a.flowmingoScore !== null && a.flowmingoScore !== undefined
-                                    ? `${a.flowmingoScore}`
-                                    : (a.flowmingoStatus || "pending").replace(/_/g, " ")}
+                                  {(a.r2Score ?? a.flowmingoScore) !== null &&
+                                  (a.r2Score ?? a.flowmingoScore) !== undefined
+                                    ? (a.r2Score ?? a.flowmingoScore)
+                                    : (a.r2Status || a.flowmingoStatus || "pending").replace(/_/g, " ")}
                                 </span>
                               </div>
+                              <div className="text-[11px] text-muted-foreground">
+                                R3 AI (20m):{" "}
+                                <span className="font-semibold text-foreground">
+                                  {a.r3Score !== null && a.r3Score !== undefined
+                                    ? a.r3Score
+                                    : (a.r3Status || "pending").replace(/_/g, " ")}
+                                </span>
+                              </div>
+                              {a.finalScore !== null && a.finalScore !== undefined && (
+                                <div className="inline-flex items-center rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-bold text-emerald-500">
+                                  Final: {a.finalScore}
+                                </div>
+                              )}
                               <button
                                 type="button"
                                 disabled={sendingExamId === a.recordId}
@@ -1333,8 +1366,8 @@ export default function AdminApplicantsPage() {
                                 {sendingExamId === a.recordId
                                   ? "Sending..."
                                   : a.examInviteSentAt
-                                    ? "Resend Exam Link"
-                                    : "Send Exam Link"}
+                                    ? "Resend Portal Link"
+                                    : "Send Portal Link"}
                               </button>
                             </>
                           ) : (
@@ -1781,8 +1814,51 @@ export default function AdminApplicantsPage() {
                   />
                 </label>
               </div>
+              <div className="pt-2 border-t border-violet-500/20 space-y-2">
+                <p className="text-[11px] font-semibold text-violet-400">
+                  Flowmingo Assessment Pipeline (100% Hosted on Flowmingo — 0 Load on Zivic Servers)
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { id: "cv_evaluation", label: "CV Evaluation (Auto)", locked: true },
+                    { id: "skill_test", label: "R1: Skill Test (60m)", locked: false },
+                    { id: "technical_test", label: "R2: Technical Test (60m)", locked: false },
+                    { id: "showcase", label: "R2 Alt: Showcase", locked: false },
+                    { id: "role_play", label: "R2 Alt: Role-Play", locked: false },
+                    { id: "ai_interview", label: "R3: AI Interview (20m)", locked: false },
+                  ].map((item) => {
+                    const checked = item.locked || newFlowmingoAssessments.includes(item.id)
+                    return (
+                      <label
+                        key={item.id}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer ${
+                          checked
+                            ? "border-violet-500/50 bg-violet-500/15 text-foreground"
+                            : "border-border bg-background text-muted-foreground"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={item.locked}
+                          onChange={(e) => {
+                            if (item.locked) return
+                            setNewFlowmingoAssessments((prev) =>
+                              e.target.checked
+                                ? Array.from(new Set([...prev, item.id]))
+                                : prev.filter((x) => x !== item.id)
+                            )
+                          }}
+                          className="accent-violet-500"
+                        />
+                        {item.label}
+                      </label>
+                    )
+                  })}
+                </div>
+              </div>
               <p className="text-[10px] text-muted-foreground">
-                Publishes automatically with <strong>CV Evaluation</strong> enabled and short Terms highlight linking to Zivic Nexus. Leave Salary Min/Max blank or 0 for Negotiable/Unpaid.
+                Creates all checked assessments in Flowmingo automatically. Open Flowmingo once per role to customize questions, answers &amp; 60-min timers before inviting candidates from <strong>assessment.zivicnexus.com/admin</strong>.
               </p>
             </div>
 

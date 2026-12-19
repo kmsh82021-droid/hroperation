@@ -357,6 +357,9 @@ export async function POST(request: NextRequest) {
       leaveClauses: body.leave_clauses?.trim() || '',
       itAssetTitle: body.it_asset_title?.trim() || '',
       termsConditions: body.terms_conditions?.trim() || '',
+      assessments: Array.isArray(body.flowmingo_assessments)
+        ? body.flowmingo_assessments
+        : undefined,
     }).catch((err) => ({
       synced: false,
       published: false,
@@ -388,6 +391,9 @@ export async function POST(request: NextRequest) {
       flowmingoProjectId: flowmingoResult.projectId ?? null,
       flowmingoJobPostId: flowmingoResult.jobPostId ?? null,
       flowmingoApplyUrl: safeApplyUrl || null,
+      r1TestId: flowmingoResult.r1TestId ?? null,
+      r2TestId: flowmingoResult.r2TestId ?? null,
+      r3TestId: flowmingoResult.r3TestId ?? null,
     }).catch(() => {})
   }
 
@@ -719,6 +725,9 @@ export async function PATCH(request: NextRequest) {
         flowmingoJobPostId:
           flowmingoResult?.jobPostId ?? existingSched?.flowmingo_job_post_id ?? null,
         flowmingoApplyUrl: applyUrlVal,
+        r1TestId: flowmingoResult?.r1TestId ?? null,
+        r2TestId: flowmingoResult?.r2TestId ?? null,
+        r3TestId: flowmingoResult?.r3TestId ?? null,
       })
     }
   } catch {
