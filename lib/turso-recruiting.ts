@@ -236,6 +236,31 @@ const CANDIDATE_MIGRATIONS = [
   `ALTER TABLE hiring_roles_sync ADD COLUMN r1_test_id TEXT`,
   `ALTER TABLE hiring_roles_sync ADD COLUMN r2_test_id TEXT`,
   `ALTER TABLE hiring_roles_sync ADD COLUMN r3_test_id TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN location TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN duration TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN compensation TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN work_timings TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN highlights TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN terms_conditions TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN notice_period_days INTEGER`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN monthly_salary REAL`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN casual_leaves REAL`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN holiday_leaves REAL`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN medical_leaves REAL`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN leaves_total REAL`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN leave_clauses TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN workplace_type TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN location_city TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN location_state TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN location_country TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN exam_interview_method TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN r2_exam_date TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN r2_exam_time TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN r3_interview_date TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN r3_interview_time TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN r4_hr_date TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN r4_hr_time TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN published_on_careers INTEGER NOT NULL DEFAULT 0`,
 ]
 
 let schemaReady = false
@@ -532,6 +557,31 @@ export async function upsertHiringRoleInTurso(input: {
   r1TestId?: string | null
   r2TestId?: string | null
   r3TestId?: string | null
+  location?: string | null
+  duration?: string | null
+  compensation?: string | null
+  workTimings?: string | null
+  highlights?: string | null
+  termsConditions?: string | null
+  noticePeriodDays?: number | null
+  monthlySalary?: number | null
+  casualLeaves?: number | null
+  holidayLeaves?: number | null
+  medicalLeaves?: number | null
+  leavesTotal?: number | null
+  leaveClauses?: string | null
+  workplaceType?: string | null
+  locationCity?: string | null
+  locationState?: string | null
+  locationCountry?: string | null
+  examInterviewMethod?: string | null
+  r2ExamDate?: string | null
+  r2ExamTime?: string | null
+  r3InterviewDate?: string | null
+  r3InterviewTime?: string | null
+  r4HrDate?: string | null
+  r4HrTime?: string | null
+  publishedOnCareers?: boolean
 }): Promise<void> {
   if (!isTursoRecruitingConfigured()) return
   await ensureTursoRecruitingSchema()
@@ -541,8 +591,13 @@ export async function upsertHiringRoleInTurso(input: {
       sql: `INSERT INTO hiring_roles_sync (
               role_id, title, track, department, status,
               flowmingo_project_id, flowmingo_job_post_id, flowmingo_apply_url,
-              megaexam_id, flowmingo_test_id, r1_test_id, r2_test_id, r3_test_id, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              megaexam_id, flowmingo_test_id, r1_test_id, r2_test_id, r3_test_id,
+              location, duration, compensation, work_timings, highlights, terms_conditions,
+              notice_period_days, monthly_salary, casual_leaves, holiday_leaves, medical_leaves,
+              leaves_total, leave_clauses, workplace_type, location_city, location_state, location_country,
+              exam_interview_method, r2_exam_date, r2_exam_time, r3_interview_date, r3_interview_time,
+              r4_hr_date, r4_hr_time, published_on_careers, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(role_id) DO UPDATE SET
               title = excluded.title,
               track = excluded.track,
@@ -560,6 +615,31 @@ export async function upsertHiringRoleInTurso(input: {
               r1_test_id = COALESCE(excluded.r1_test_id, hiring_roles_sync.r1_test_id),
               r2_test_id = COALESCE(excluded.r2_test_id, hiring_roles_sync.r2_test_id),
               r3_test_id = COALESCE(excluded.r3_test_id, hiring_roles_sync.r3_test_id),
+              location = COALESCE(excluded.location, hiring_roles_sync.location),
+              duration = COALESCE(excluded.duration, hiring_roles_sync.duration),
+              compensation = COALESCE(excluded.compensation, hiring_roles_sync.compensation),
+              work_timings = COALESCE(excluded.work_timings, hiring_roles_sync.work_timings),
+              highlights = COALESCE(excluded.highlights, hiring_roles_sync.highlights),
+              terms_conditions = COALESCE(excluded.terms_conditions, hiring_roles_sync.terms_conditions),
+              notice_period_days = COALESCE(excluded.notice_period_days, hiring_roles_sync.notice_period_days),
+              monthly_salary = COALESCE(excluded.monthly_salary, hiring_roles_sync.monthly_salary),
+              casual_leaves = COALESCE(excluded.casual_leaves, hiring_roles_sync.casual_leaves),
+              holiday_leaves = COALESCE(excluded.holiday_leaves, hiring_roles_sync.holiday_leaves),
+              medical_leaves = COALESCE(excluded.medical_leaves, hiring_roles_sync.medical_leaves),
+              leaves_total = COALESCE(excluded.leaves_total, hiring_roles_sync.leaves_total),
+              leave_clauses = COALESCE(excluded.leave_clauses, hiring_roles_sync.leave_clauses),
+              workplace_type = COALESCE(excluded.workplace_type, hiring_roles_sync.workplace_type),
+              location_city = COALESCE(excluded.location_city, hiring_roles_sync.location_city),
+              location_state = COALESCE(excluded.location_state, hiring_roles_sync.location_state),
+              location_country = COALESCE(excluded.location_country, hiring_roles_sync.location_country),
+              exam_interview_method = COALESCE(excluded.exam_interview_method, hiring_roles_sync.exam_interview_method),
+              r2_exam_date = COALESCE(excluded.r2_exam_date, hiring_roles_sync.r2_exam_date),
+              r2_exam_time = COALESCE(excluded.r2_exam_time, hiring_roles_sync.r2_exam_time),
+              r3_interview_date = COALESCE(excluded.r3_interview_date, hiring_roles_sync.r3_interview_date),
+              r3_interview_time = COALESCE(excluded.r3_interview_time, hiring_roles_sync.r3_interview_time),
+              r4_hr_date = COALESCE(excluded.r4_hr_date, hiring_roles_sync.r4_hr_date),
+              r4_hr_time = COALESCE(excluded.r4_hr_time, hiring_roles_sync.r4_hr_time),
+              published_on_careers = excluded.published_on_careers,
               updated_at = excluded.updated_at`,
       args: [
         input.roleId,
@@ -575,6 +655,31 @@ export async function upsertHiringRoleInTurso(input: {
         input.r1TestId ?? null,
         input.r2TestId ?? null,
         input.r3TestId ?? null,
+        input.location ?? null,
+        input.duration ?? null,
+        input.compensation ?? null,
+        input.workTimings ?? null,
+        input.highlights ?? null,
+        input.termsConditions ?? null,
+        input.noticePeriodDays ?? null,
+        input.monthlySalary ?? null,
+        input.casualLeaves ?? null,
+        input.holidayLeaves ?? null,
+        input.medicalLeaves ?? null,
+        input.leavesTotal ?? null,
+        input.leaveClauses ?? null,
+        input.workplaceType ?? null,
+        input.locationCity ?? null,
+        input.locationState ?? null,
+        input.locationCountry ?? null,
+        input.examInterviewMethod ?? null,
+        input.r2ExamDate ?? null,
+        input.r2ExamTime ?? null,
+        input.r3InterviewDate ?? null,
+        input.r3InterviewTime ?? null,
+        input.r4HrDate ?? null,
+        input.r4HrTime ?? null,
+        input.publishedOnCareers === false ? 0 : 1,
         now,
       ],
     },

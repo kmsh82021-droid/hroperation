@@ -15,6 +15,20 @@ const nextConfig = {
     },
   },
   serverExternalPackages: ['pdfkit'],
+  async redirects() {
+    return [
+      {
+        source: '/careers',
+        destination: 'https://assessment.zivicnexus.com',
+        permanent: false,
+      },
+      {
+        source: '/careers/:path*',
+        destination: 'https://assessment.zivicnexus.com',
+        permanent: false,
+      },
+    ]
+  },
 }
 
 export default nextConfig

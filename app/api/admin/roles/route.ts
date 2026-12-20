@@ -525,6 +525,9 @@ export async function POST(request: NextRequest) {
   }
 
   if (data?.id) {
+    const casualL = toNumOrNull(body.casual_leaves) ?? 0
+    const holidayL = toNumOrNull(body.holiday_leaves) ?? 0
+    const medicalL = toNumOrNull(body.medical_leaves) ?? 0
     await upsertHiringRoleInTurso({
       roleId: data.id,
       title,
@@ -537,6 +540,35 @@ export async function POST(request: NextRequest) {
       r1TestId: flowmingoResult.r1TestId ?? null,
       r2TestId: flowmingoResult.r2TestId ?? null,
       r3TestId: flowmingoResult.r3TestId ?? null,
+      location: body.location?.trim() || 'Lucknow / Hybrid',
+      duration: body.duration?.trim() || (track === 'Full-Time' ? 'Full-Time' : '3 – 6 Months'),
+      compensation: body.compensation?.trim() || '',
+      workTimings:
+        body.work_timings?.trim() || 'Mon–Sat, 9:00 AM – 6:00 PM IST (Flexible — 9 Hours Daily)',
+      highlights: body.highlights?.trim() || '',
+      termsConditions: body.terms_conditions?.trim() || '',
+      noticePeriodDays: Math.max(
+        0,
+        Math.round(toNumOrNull(body.notice_period_days) ?? (track === 'Full-Time' ? 30 : 15))
+      ),
+      monthlySalary: toNumOrNull(body.monthly_salary) ?? salaryMin ?? 0,
+      casualLeaves: casualL,
+      holidayLeaves: holidayL,
+      medicalLeaves: medicalL,
+      leavesTotal: toNumOrNull(body.leaves_total) ?? casualL + holidayL + medicalL,
+      leaveClauses: body.leave_clauses?.trim() || '',
+      workplaceType,
+      locationCity,
+      locationState,
+      locationCountry,
+      examInterviewMethod: body.exam_interview_method?.trim() || '',
+      r2ExamDate: body.r2_exam_date?.trim() || '',
+      r2ExamTime: body.r2_exam_time?.trim() || '',
+      r3InterviewDate: body.r3_interview_date?.trim() || '',
+      r3InterviewTime: body.r3_interview_time?.trim() || '',
+      r4HrDate: body.r4_hr_date?.trim() || '',
+      r4HrTime: body.r4_hr_time?.trim() || '',
+      publishedOnCareers: true,
     }).catch(() => {})
   }
 
@@ -874,13 +906,12 @@ export async function PATCH(request: NextRequest) {
     }
   }
 
-  // Mirror role recruiting metadata (Flowmingo IDs & Apply URL) into shared Turso store
+  // Mirror full role career & recruiting metadata into shared Turso store (powers assessment.zivicnexus.com)
   try {
-    const { data: latestRole } = await sb2
-      .from('career_roles')
-      .select('id, title, track, department, status')
-      .eq('id', body.recordId)
-      .maybeSingle()
+    const [{ data: latestRole }, latestSchedForTurso] = await Promise.all([
+      sb2.from('career_roles').select('*').eq('id', body.recordId).maybeSingle(),
+      getRoleScheduleFromD1(body.recordId).catch(() => existingSched),
+    ])
     if (latestRole) {
       const patchApplyUrl =
         body.flowmingo_apply_url !== undefined
@@ -889,7 +920,7 @@ export async function PATCH(request: NextRequest) {
       const applyUrlVal =
         patchApplyUrl !== undefined
           ? (patchApplyUrl ? sanitizeHttpUrl(patchApplyUrl) : '')
-          : existingSched?.flowmingo_apply_url || null
+          : latestSchedForTurso?.flowmingo_apply_url || latestRole.flowmingo_apply_url || null
       await upsertHiringRoleInTurso({
         roleId: body.recordId,
         title: latestRole.title,
@@ -897,13 +928,39 @@ export async function PATCH(request: NextRequest) {
         department: latestRole.department || '',
         status: latestRole.status || 'Recruiting',
         flowmingoProjectId:
-          flowmingoResult?.projectId ?? existingSched?.flowmingo_project_id ?? null,
+          flowmingoResult?.projectId ?? latestSchedForTurso?.flowmingo_project_id ?? null,
         flowmingoJobPostId:
-          flowmingoResult?.jobPostId ?? existingSched?.flowmingo_job_post_id ?? null,
+          flowmingoResult?.jobPostId ?? latestSchedForTurso?.flowmingo_job_post_id ?? null,
         flowmingoApplyUrl: applyUrlVal,
         r1TestId: flowmingoResult?.r1TestId ?? null,
         r2TestId: flowmingoResult?.r2TestId ?? null,
         r3TestId: flowmingoResult?.r3TestId ?? null,
+        location: latestRole.location || latestSchedForTurso?.joining_location || 'Lucknow',
+        duration:
+          latestRole.duration || (latestRole.track === 'Full-Time' ? 'Full-Time' : '3 – 6 Months'),
+        compensation: latestRole.compensation || '',
+        workTimings: latestRole.work_timings || '',
+        highlights: latestRole.highlights || '',
+        termsConditions: latestRole.terms_conditions || '',
+        noticePeriodDays: latestRole.notice_period_days ?? null,
+        monthlySalary: Number(latestRole.monthly_salary) || Number(latestSchedForTurso?.salary_min) || 0,
+        casualLeaves: latestRole.casual_leaves ?? null,
+        holidayLeaves: latestRole.holiday_leaves ?? null,
+        medicalLeaves: latestRole.medical_leaves ?? null,
+        leavesTotal: latestRole.leaves_total ?? null,
+        leaveClauses: latestRole.leave_clauses || '',
+        workplaceType: latestSchedForTurso?.workplace_type || '',
+        locationCity: latestSchedForTurso?.location_city || 'Lucknow',
+        locationState: latestSchedForTurso?.location_state || 'Uttar Pradesh',
+        locationCountry: latestSchedForTurso?.location_country || 'India',
+        examInterviewMethod: latestSchedForTurso?.exam_interview_method || '',
+        r2ExamDate: latestSchedForTurso?.r2_exam_date || '',
+        r2ExamTime: latestSchedForTurso?.r2_exam_time || '',
+        r3InterviewDate: latestSchedForTurso?.r3_interview_date || '',
+        r3InterviewTime: latestSchedForTurso?.r3_interview_time || '',
+        r4HrDate: latestSchedForTurso?.r4_hr_date || '',
+        r4HrTime: latestSchedForTurso?.r4_hr_time || '',
+        publishedOnCareers: true,
       })
     }
   } catch {

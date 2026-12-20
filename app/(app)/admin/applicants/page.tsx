@@ -1301,12 +1301,12 @@ export default function AdminApplicantsPage() {
                 </button>{" "}
                 or share{" "}
                 <a
-                  href="/careers"
+                  href="https://assessment.zivicnexus.com"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="font-semibold text-orange-500 underline"
                 >
-                  company.zivicnexus.com/careers
+                  assessment.zivicnexus.com
                 </a>
                 !
               </div>
@@ -1745,8 +1745,8 @@ export default function AdminApplicantsPage() {
                   <Plus className="h-4 w-4 text-orange-500" />
                 )}
                 {editingRoleId
-                  ? "Edit Open Role (Updates live on company.zivicnexus.com/careers)"
-                  : "Create Open Role (Publishes live to company.zivicnexus.com/careers)"}
+                  ? "Edit Open Role (Updates live on assessment.zivicnexus.com)"
+                  : "Create Open Role (Publishes live to assessment.zivicnexus.com)"}
               </h2>
               {editingRoleId ? (
                 <button
@@ -2163,7 +2163,7 @@ export default function AdminApplicantsPage() {
                 </span>
               </div>
               <p className="text-[11px] text-muted-foreground leading-relaxed">
-                <strong>Round 1 (CV Screening)</strong> is reviewed automatically upon submission. Set optional Dates &amp; Timings for <strong>Round 2</strong>, <strong>Round 3</strong>, and <strong>Round 4</strong> below — these publish automatically to <span className="text-foreground font-medium">/careers</span> and Flowmingo.
+                <strong>Round 1 (CV Screening)</strong> is reviewed automatically upon submission. Set optional Dates &amp; Timings for <strong>Round 2</strong>, <strong>Round 3</strong>, and <strong>Round 4</strong> below — these publish automatically to <span className="text-foreground font-medium">assessment.zivicnexus.com</span> and Flowmingo.
               </p>
 
               {/* Per-Round Schedule Rows: R2, R3, R4 */}
@@ -2563,7 +2563,7 @@ export default function AdminApplicantsPage() {
                                 : "bg-muted text-muted-foreground"
                             }`}
                           >
-                            {r.status === "Recruiting" ? "Live on /careers" : "Paused"}
+                            {r.status === "Recruiting" ? "Live on Careers" : "Paused"}
                           </span>
                         )}
                         {r.flowmingo_candidates_count != null && (

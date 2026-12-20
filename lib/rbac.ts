@@ -74,7 +74,7 @@ export const PERMISSION_DEFINITIONS: Record<GranularPermission, PermissionDefini
   manage_career_roles: {
     key: 'manage_career_roles',
     label: 'Manage Career Roles',
-    description: 'Create, edit, pause, or delete open roles published on company.zivicnexus.com/careers.',
+    description: 'Create, edit, pause, or delete open roles published on assessment.zivicnexus.com.',
   },
   send_offers: {
     key: 'send_offers',

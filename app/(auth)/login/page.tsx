@@ -351,13 +351,13 @@ export default function LoginPage() {
                 </span>{" "}
                 can access this portal
               </p>
-              <Link
-                href="/careers"
+              <a
+                href="https://assessment.zivicnexus.com"
                 className="flex w-full items-center justify-center gap-2 rounded-xl border border-orange-200/80 bg-gradient-to-r from-orange-50 to-red-50/70 hover:from-orange-100 hover:to-red-100/80 px-4 py-2.5 text-xs font-bold text-orange-800 transition-all"
               >
                 <span>Want to join us? Apply on Careers</span>
                 <ArrowRight className="h-3.5 w-3.5 text-red-600" />
-              </Link>
+              </a>
             </div>
           </div>
 

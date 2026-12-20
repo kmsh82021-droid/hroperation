@@ -184,11 +184,11 @@ export function buildFlowmingoJobDescription(input: FlowmingoRoleSyncInput): str
     const rawTerms = input.termsConditions.trim()
     const compactTerms =
       rawTerms.length > 2000
-        ? `${rawTerms.slice(0, 2000).trim()}...\n\nFull role terms & conditions apply and are accepted on https://company.zivicnexus.com/careers`
-        : `${rawTerms}\n\nFull role details: https://company.zivicnexus.com/careers`
+        ? `${rawTerms.slice(0, 2000).trim()}...\n\nFull role terms & conditions apply and are accepted on https://assessment.zivicnexus.com`
+        : `${rawTerms}\n\nFull role details: https://assessment.zivicnexus.com`
     sections.push(`Key Terms & Conditions:\n${compactTerms}`)
   } else {
-    sections.push(`Full role terms & conditions apply via https://company.zivicnexus.com/careers`)
+    sections.push(`Full role terms & conditions apply via https://assessment.zivicnexus.com`)
   }
 
   return sections.join('\n\n').replace(/\0/g, '').slice(0, 14500)
