@@ -279,6 +279,9 @@ export default function AdminApplicantsPage() {
   const [newR3InterviewTime, setNewR3InterviewTime] = useState("")
   const [newR4HrDate, setNewR4HrDate] = useState("")
   const [newR4HrTime, setNewR4HrTime] = useState("")
+  const [newR2MeetLink, setNewR2MeetLink] = useState("")
+  const [newR3MeetLink, setNewR3MeetLink] = useState("")
+  const [newR4MeetLink, setNewR4MeetLink] = useState("")
   const [newRequirements, setNewRequirements] = useState("")
   const [newPrerequisites, setNewPrerequisites] = useState("")
   const [newProbationDays, setNewProbationDays] = useState("0")
@@ -818,6 +821,9 @@ export default function AdminApplicantsPage() {
     setNewR3InterviewTime(role.r3_interview_time || "")
     setNewR4HrDate(role.r4_hr_date || "")
     setNewR4HrTime(role.r4_hr_time || "")
+    setNewR2MeetLink((role as any).r2_meet_link || "")
+    setNewR3MeetLink((role as any).r3_meet_link || "")
+    setNewR4MeetLink((role as any).r4_meet_link || "")
     setNewRequirements((role as any).requirements || "")
     setNewPrerequisites((role as any).prerequisites || "")
     setNewProbationDays(String((role as any).probation_period_days ?? (role.track === "Full-Time" ? 90 : 0)))
@@ -871,6 +877,10 @@ export default function AdminApplicantsPage() {
     setNewR3InterviewTime("")
     setNewR4HrDate("")
     setNewR4HrTime("")
+    setNewR2MeetLink("")
+    setNewR3MeetLink("")
+    setNewR4MeetLink("")
+    setNewItAssetTime("")
     setNewRequirements("")
     setNewPrerequisites("")
     setNewProbationDays("0")
@@ -948,6 +958,9 @@ export default function AdminApplicantsPage() {
         r3_interview_time: newR3InterviewTime.trim(),
         r4_hr_date: newR4HrDate.trim(),
         r4_hr_time: newR4HrTime.trim(),
+        r2_meet_link: newR2MeetLink.trim(),
+        r3_meet_link: newR3MeetLink.trim(),
+        r4_meet_link: newR4MeetLink.trim(),
         requirements: newRequirements.trim(),
         prerequisites: newPrerequisites.trim(),
         probation_period_days: newProbationDays === "" ? (newTrack === "Full-Time" ? 90 : 0) : Number(newProbationDays),
@@ -2194,6 +2207,16 @@ export default function AdminApplicantsPage() {
                       className="h-9 rounded-lg border border-border bg-background px-2.5 text-sm text-foreground focus:border-sky-500 focus:outline-none"
                     />
                   </label>
+                  <label className="flex flex-col text-[10px] font-semibold text-muted-foreground gap-1">
+                    R2 Google Meet Link (Optional)
+                    <input
+                      type="url"
+                      value={newR2MeetLink}
+                      onChange={(e) => setNewR2MeetLink(e.target.value)}
+                      placeholder="https://meet.google.com/..."
+                      className="h-9 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground focus:border-sky-500 focus:outline-none"
+                    />
+                  </label>
                 </div>
 
                 <div className="rounded-lg border border-sky-500/20 bg-background/60 p-2.5 space-y-2">
@@ -2219,6 +2242,16 @@ export default function AdminApplicantsPage() {
                       className="h-9 rounded-lg border border-border bg-background px-2.5 text-sm text-foreground focus:border-sky-500 focus:outline-none"
                     />
                   </label>
+                  <label className="flex flex-col text-[10px] font-semibold text-muted-foreground gap-1">
+                    R3 Google Meet Link (Optional)
+                    <input
+                      type="url"
+                      value={newR3MeetLink}
+                      onChange={(e) => setNewR3MeetLink(e.target.value)}
+                      placeholder="https://meet.google.com/..."
+                      className="h-9 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground focus:border-sky-500 focus:outline-none"
+                    />
+                  </label>
                 </div>
 
                 <div className="rounded-lg border border-sky-500/20 bg-background/60 p-2.5 space-y-2">
@@ -2242,6 +2275,16 @@ export default function AdminApplicantsPage() {
                       onChange={(e) => setNewR4HrTime(e.target.value)}
                       placeholder="e.g. 4:00 PM – 5:30 PM IST"
                       className="h-9 rounded-lg border border-border bg-background px-2.5 text-sm text-foreground focus:border-sky-500 focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex flex-col text-[10px] font-semibold text-muted-foreground gap-1">
+                    R4 Google Meet Link (Optional)
+                    <input
+                      type="url"
+                      value={newR4MeetLink}
+                      onChange={(e) => setNewR4MeetLink(e.target.value)}
+                      placeholder="https://meet.google.com/..."
+                      className="h-9 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground focus:border-sky-500 focus:outline-none"
                     />
                   </label>
                 </div>

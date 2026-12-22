@@ -161,6 +161,9 @@ export async function GET() {
       r3_interview_time: sched?.r3_interview_time || '',
       r4_hr_date: sched?.r4_hr_date || '',
       r4_hr_time: sched?.r4_hr_time || '',
+      r2_meet_link: sched?.r2_meet_link || '',
+      r3_meet_link: sched?.r3_meet_link || '',
+      r4_meet_link: sched?.r4_meet_link || '',
       requirements: sched?.requirements || '',
       prerequisites: sched?.prerequisites || '',
       probation_period_days:
@@ -255,6 +258,9 @@ export async function GET() {
         r3_interview_time: '',
         r4_hr_date: '',
         r4_hr_time: '',
+        r2_meet_link: '',
+        r3_meet_link: '',
+        r4_meet_link: '',
         requirements: '',
         prerequisites: '',
         probation_period_days: inferredTrack === 'Full-Time' ? 90 : 0,
@@ -408,6 +414,9 @@ export async function POST(request: NextRequest) {
       r3InterviewTime: body.r3_interview_time,
       r4HrDate: body.r4_hr_date,
       r4HrTime: body.r4_hr_time,
+      r2MeetLink: body.r2_meet_link ? sanitizeHttpUrl(String(body.r2_meet_link).trim()) || '' : '',
+      r3MeetLink: body.r3_meet_link ? sanitizeHttpUrl(String(body.r3_meet_link).trim()) || '' : '',
+      r4MeetLink: body.r4_meet_link ? sanitizeHttpUrl(String(body.r4_meet_link).trim()) || '' : '',
       requirements: body.requirements,
       prerequisites: body.prerequisites,
       probationPeriodDays: toNumOrNull(body.probation_period_days) ?? (track === 'Full-Time' ? 90 : 0),
@@ -570,6 +579,9 @@ export async function POST(request: NextRequest) {
       r3InterviewTime: body.r3_interview_time?.trim() || '',
       r4HrDate: body.r4_hr_date?.trim() || '',
       r4HrTime: body.r4_hr_time?.trim() || '',
+      r2MeetLink: body.r2_meet_link ? sanitizeHttpUrl(String(body.r2_meet_link).trim()) || '' : '',
+      r3MeetLink: body.r3_meet_link ? sanitizeHttpUrl(String(body.r3_meet_link).trim()) || '' : '',
+      r4MeetLink: body.r4_meet_link ? sanitizeHttpUrl(String(body.r4_meet_link).trim()) || '' : '',
       onboardingDate: body.onboarding_date?.trim() || '',
       onboardingTime: body.onboarding_time?.trim() || '',
       itAssetCollectionDate: body.it_asset_collection_date?.trim() || '',
@@ -684,6 +696,9 @@ export async function PATCH(request: NextRequest) {
     body.r3_interview_time !== undefined ||
     body.r4_hr_date !== undefined ||
     body.r4_hr_time !== undefined ||
+    body.r2_meet_link !== undefined ||
+    body.r3_meet_link !== undefined ||
+    body.r4_meet_link !== undefined ||
     body.requirements !== undefined ||
     body.prerequisites !== undefined ||
     body.probation_period_days !== undefined ||
@@ -777,6 +792,18 @@ export async function PATCH(request: NextRequest) {
         body.r4_hr_date !== undefined ? body.r4_hr_date : existingSched?.r4_hr_date,
       r4HrTime:
         body.r4_hr_time !== undefined ? body.r4_hr_time : existingSched?.r4_hr_time,
+      r2MeetLink:
+        body.r2_meet_link !== undefined
+          ? (String(body.r2_meet_link).trim() ? sanitizeHttpUrl(String(body.r2_meet_link).trim()) || '' : '')
+          : existingSched?.r2_meet_link,
+      r3MeetLink:
+        body.r3_meet_link !== undefined
+          ? (String(body.r3_meet_link).trim() ? sanitizeHttpUrl(String(body.r3_meet_link).trim()) || '' : '')
+          : existingSched?.r3_meet_link,
+      r4MeetLink:
+        body.r4_meet_link !== undefined
+          ? (String(body.r4_meet_link).trim() ? sanitizeHttpUrl(String(body.r4_meet_link).trim()) || '' : '')
+          : existingSched?.r4_meet_link,
       requirements:
         body.requirements !== undefined ? body.requirements : existingSched?.requirements,
       prerequisites:
@@ -1003,6 +1030,9 @@ export async function PATCH(request: NextRequest) {
         r3InterviewTime: latestSchedForTurso?.r3_interview_time || '',
         r4HrDate: latestSchedForTurso?.r4_hr_date || '',
         r4HrTime: latestSchedForTurso?.r4_hr_time || '',
+        r2MeetLink: latestSchedForTurso?.r2_meet_link || '',
+        r3MeetLink: latestSchedForTurso?.r3_meet_link || '',
+        r4MeetLink: latestSchedForTurso?.r4_meet_link || '',
         onboardingDate: latestSchedForTurso?.onboarding_date || '',
         onboardingTime: latestSchedForTurso?.onboarding_time || '',
         itAssetCollectionDate: latestAssetForTurso?.collection_date || '',

@@ -205,6 +205,9 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
     `ALTER TABLE career_role_schedules ADD COLUMN r3_interview_time TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN r4_hr_date TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN r4_hr_time TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN r2_meet_link TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN r3_meet_link TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN r4_meet_link TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN requirements TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN prerequisites TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN probation_period_days INTEGER DEFAULT 90`,
@@ -265,6 +268,9 @@ export interface RoleScheduleRecord {
   r3_interview_time?: string
   r4_hr_date?: string
   r4_hr_time?: string
+  r2_meet_link?: string
+  r3_meet_link?: string
+  r4_meet_link?: string
   requirements?: string
   prerequisites?: string
   probation_period_days?: number
@@ -305,6 +311,9 @@ export async function upsertRoleScheduleInD1(params: {
   r3InterviewTime?: string | null
   r4HrDate?: string | null
   r4HrTime?: string | null
+  r2MeetLink?: string | null
+  r3MeetLink?: string | null
+  r4MeetLink?: string | null
   requirements?: string | null
   prerequisites?: string | null
   probationPeriodDays?: number | null
@@ -342,11 +351,12 @@ export async function upsertRoleScheduleInD1(params: {
       (role_id, default_joining_date, default_last_working_date, onboarding_date, onboarding_time, onboarding_meet_link,
        basic_pct, hra_pct, special_allowance_pct, exam_interview_date, exam_interview_method,
        r2_exam_date, r2_exam_time, r3_interview_date, r3_interview_time, r4_hr_date, r4_hr_time,
+       r2_meet_link, r3_meet_link, r4_meet_link,
        requirements, prerequisites,
        probation_period_days, probation_notice_days, joining_location, monthly_regularizations,
        workplace_type, employment_type, location_city, location_state, location_country, salary_min, salary_max, salary_currency,
        flowmingo_project_id, flowmingo_job_post_id, flowmingo_apply_url, flowmingo_sync_status, flowmingo_sync_error, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       params.roleId,
       (params.defaultJoiningDate ?? existing?.default_joining_date ?? '').trim(),
@@ -365,6 +375,9 @@ export async function upsertRoleScheduleInD1(params: {
       (params.r3InterviewTime ?? existing?.r3_interview_time ?? '').trim(),
       (params.r4HrDate ?? existing?.r4_hr_date ?? '').trim(),
       (params.r4HrTime ?? existing?.r4_hr_time ?? '').trim(),
+      (params.r2MeetLink ?? existing?.r2_meet_link ?? '').trim(),
+      (params.r3MeetLink ?? existing?.r3_meet_link ?? '').trim(),
+      (params.r4MeetLink ?? existing?.r4_meet_link ?? '').trim(),
       (params.requirements ?? existing?.requirements ?? '').trim(),
       (params.prerequisites ?? existing?.prerequisites ?? '').trim(),
       Math.max(0, Number(params.probationPeriodDays ?? existing?.probation_period_days ?? 90)),
