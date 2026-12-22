@@ -964,3 +964,28 @@ export function resolveInitialAccessFromLark(email: string, jobTitle?: string | 
 export function canManageOfficialAccounts(level: AccessLevel): boolean {
   return level === 'founder' || level === 'admin' || level === 'director' || level === 'hr_admin'
 }
+
+/**
+ * Attendance self-regularization policy:
+ * - Founder is always allowed to self-regularize.
+ * - L1 and L2 managers (hierarchyLevel === 1 or 2) are NEVER allowed to self-regularize;
+ *   their requests must be reviewed by their direct reporting manager / HR.
+ * - Portal leadership & HRBP (`admin`, `director`, `hr_admin`) can self-regularize
+ *   unless explicitly placed at L1 or L2.
+ * - Departmental managers (`manager`) can only self-regularize at L3 or above (`hierarchyLevel >= 3`).
+ */
+export function canSelfRegularizeAttendance(params: {
+  accessLevel: AccessLevel
+  hierarchyLevel?: number | null
+}): boolean {
+  const { accessLevel, hierarchyLevel } = params
+  if (accessLevel === 'founder') return true
+  if (hierarchyLevel === 1 || hierarchyLevel === 2) return false
+  if (accessLevel === 'admin' || accessLevel === 'director' || accessLevel === 'hr_admin') {
+    return true
+  }
+  if (accessLevel === 'manager' && typeof hierarchyLevel === 'number' && hierarchyLevel >= 3) {
+    return true
+  }
+  return false
+}

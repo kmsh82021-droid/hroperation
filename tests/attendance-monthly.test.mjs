@@ -8,6 +8,7 @@ import {
   recomputeMonthlySummary,
   parseCompositeAttendanceId,
 } from '../lib/attendance-packed-codec.ts'
+import { canSelfRegularizeAttendance } from '../lib/rbac.ts'
 
 test('isoToIstMinutes and istMinutesToIso round-trip IST timestamps accurately including overnight shifts', () => {
   // 2026-12-17 09:22 AM IST = 2026-12-17T03:52:00.000Z => 9*60+22 = 562
@@ -74,4 +75,31 @@ test('monthsInDateRange and parseCompositeAttendanceId work cleanly', () => {
       workDate: '2026-12-19',
     }
   )
+})
+
+test('canSelfRegularizeAttendance blocks L1 and L2 managers while allowing Founder, Admin, Director, HRBP, and L3+', () => {
+  // Always allowed for Founder
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'founder', hierarchyLevel: 99 }), true)
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'founder', hierarchyLevel: 1 }), true)
+
+  // Portal Admin, Director, HRBP allowed (when not placed at L1/L2)
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'admin', hierarchyLevel: 0 }), true)
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'director', hierarchyLevel: null }), true)
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'hr_admin', hierarchyLevel: 0 }), true)
+
+  // L1 and L2 strictly blocked — even if granted manager or admin/hr_admin
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'manager', hierarchyLevel: 1 }), false)
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'manager', hierarchyLevel: 2 }), false)
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'hr_admin', hierarchyLevel: 1 }), false)
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'admin', hierarchyLevel: 2 }), false)
+
+  // Manager without L3+ hierarchy level blocked; L3+ allowed
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'manager', hierarchyLevel: 0 }), false)
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'manager', hierarchyLevel: null }), false)
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'manager', hierarchyLevel: 3 }), true)
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'manager', hierarchyLevel: 4 }), true)
+
+  // Regular employees & interns blocked
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'employee', hierarchyLevel: 0 }), false)
+  assert.equal(canSelfRegularizeAttendance({ accessLevel: 'intern', hierarchyLevel: 0 }), false)
 })

@@ -13,14 +13,25 @@ import {
 import { sendEmail } from '@/lib/email'
 import { escapeHtml } from '@/lib/security-utils'
 import { upsertMonthlyAttendanceDay } from '@/lib/attendance-monthly-mongo'
+import { getMongoDb } from '@/lib/mongodb'
+import { canSelfRegularizeAttendance } from '@/lib/rbac'
 
 export const dynamic = 'force-dynamic'
 
 const HR_ADMIN_LEVELS = new Set(['founder', 'admin', 'director', 'hr_admin'])
-// Roles permitted to self-regularize their own attendance with immediate auto-approval:
-// Founder, Admin, Director, HR Admin (HRBP), and Manager.
-const SELF_REGULARIZE_LEVELS = new Set(['founder', 'admin', 'director', 'hr_admin', 'manager'])
 const QUOTA_EXEMPT_LEVELS = new Set(['founder', 'admin', 'director', 'hr_admin'])
+
+async function getUserHierarchyLevel(userId: string): Promise<number | null> {
+  try {
+    const db = await getMongoDb()
+    const node = await db
+      .collection<{ user_id: string; hierarchy_level?: number }>('hr_org_hierarchy_nodes')
+      .findOne({ user_id: userId }, { projection: { _id: 0, hierarchy_level: 1 } })
+    return typeof node?.hierarchy_level === 'number' ? node.hierarchy_level : null
+  } catch {
+    return null
+  }
+}
 
 async function creditRegularizedAttendance(params: {
   userId: string
@@ -69,8 +80,12 @@ export async function GET(request: NextRequest) {
 
   const monthKey = new URL(request.url).searchParams.get('month')?.trim() || undefined
   const isHrAdmin = HR_ADMIN_LEVELS.has(caller.access.accessLevel)
-  const canSelfRegularize = SELF_REGULARIZE_LEVELS.has(caller.access.accessLevel)
-  const isQuotaExempt = QUOTA_EXEMPT_LEVELS.has(caller.access.accessLevel)
+  const hierarchyLevel = await getUserHierarchyLevel(caller.userId)
+  const canSelfRegularize = canSelfRegularizeAttendance({
+    accessLevel: caller.access.accessLevel,
+    hierarchyLevel,
+  })
+  const isQuotaExempt = canSelfRegularize && QUOTA_EXEMPT_LEVELS.has(caller.access.accessLevel)
 
   const [requests, quota] = await Promise.all([
     listRegularizationRequests({
@@ -121,12 +136,16 @@ export async function POST(request: NextRequest) {
   }
 
   const monthKey = targetDate.slice(0, 7)
-  const canSelfRegularize = SELF_REGULARIZE_LEVELS.has(caller.access.accessLevel)
-  const isQuotaExempt = QUOTA_EXEMPT_LEVELS.has(caller.access.accessLevel)
-  const [quota, used] = await Promise.all([
+  const [hierarchyLevel, quota, used] = await Promise.all([
+    getUserHierarchyLevel(caller.userId),
     getEmployeeMonthlyRegularizationQuota(caller.email),
     countMonthlyRegularizations(caller.userId, monthKey),
   ])
+  const canSelfRegularize = canSelfRegularizeAttendance({
+    accessLevel: caller.access.accessLevel,
+    hierarchyLevel,
+  })
+  const isQuotaExempt = canSelfRegularize && QUOTA_EXEMPT_LEVELS.has(caller.access.accessLevel)
 
   if (!isQuotaExempt && used >= quota) {
     return NextResponse.json(
@@ -212,7 +231,11 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'Regularization request not found.' }, { status: 404 })
   }
 
-  const canSelfRegularize = SELF_REGULARIZE_LEVELS.has(caller.access.accessLevel)
+  const hierarchyLevel = await getUserHierarchyLevel(caller.userId)
+  const canSelfRegularize = canSelfRegularizeAttendance({
+    accessLevel: caller.access.accessLevel,
+    hierarchyLevel,
+  })
   const isSelfRequest = existing.user_id === caller.userId
   if (isSelfRequest && !canSelfRegularize) {
     return NextResponse.json({ error: 'You cannot review your own regularization request.' }, { status: 403 })
