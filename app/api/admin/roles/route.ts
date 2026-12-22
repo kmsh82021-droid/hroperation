@@ -199,6 +199,7 @@ export async function GET() {
       it_asset_cost_inr: itAsset?.asset_cost_inr ?? 0,
       it_asset_collection_location: itAsset?.collection_location || '',
       it_asset_collection_date: itAsset?.collection_date || '',
+      it_asset_collection_time: itAsset?.collection_time || '',
       status: r.status === 'Not recruiting' ? 'Not recruiting' : 'Recruiting',
     }
   })
@@ -430,6 +431,7 @@ export async function POST(request: NextRequest) {
       assetCostInr: body.it_asset_cost_inr,
       collectionLocation: body.it_asset_collection_location,
       collectionDate: body.it_asset_collection_date,
+      collectionTime: body.it_asset_collection_time,
     }).catch(() => {})
   }
 
@@ -568,6 +570,10 @@ export async function POST(request: NextRequest) {
       r3InterviewTime: body.r3_interview_time?.trim() || '',
       r4HrDate: body.r4_hr_date?.trim() || '',
       r4HrTime: body.r4_hr_time?.trim() || '',
+      onboardingDate: body.onboarding_date?.trim() || '',
+      onboardingTime: body.onboarding_time?.trim() || '',
+      itAssetCollectionDate: body.it_asset_collection_date?.trim() || '',
+      itAssetCollectionTime: body.it_asset_collection_time?.trim() || '',
       publishedOnCareers: true,
     }).catch(() => {})
   }
@@ -907,10 +913,47 @@ export async function PATCH(request: NextRequest) {
   }
 
   // Mirror full role career & recruiting metadata into shared Turso store (powers assessment.zivicnexus.com)
+  if (
+    body.it_asset_title !== undefined ||
+    body.it_asset_description !== undefined ||
+    body.it_asset_cost_inr !== undefined ||
+    body.it_asset_collection_location !== undefined ||
+    body.it_asset_collection_date !== undefined ||
+    body.it_asset_collection_time !== undefined
+  ) {
+    const existingAsset = await getRoleItAssetFromD1(body.recordId).catch(() => null)
+    await upsertRoleItAssetInD1({
+      roleId: body.recordId,
+      assetTitle:
+        body.it_asset_title !== undefined ? body.it_asset_title : existingAsset?.asset_title,
+      assetDescription:
+        body.it_asset_description !== undefined
+          ? body.it_asset_description
+          : existingAsset?.asset_description,
+      assetCostInr:
+        body.it_asset_cost_inr !== undefined
+          ? Number(body.it_asset_cost_inr) || 0
+          : existingAsset?.asset_cost_inr ?? 0,
+      collectionLocation:
+        body.it_asset_collection_location !== undefined
+          ? body.it_asset_collection_location
+          : existingAsset?.collection_location,
+      collectionDate:
+        body.it_asset_collection_date !== undefined
+          ? body.it_asset_collection_date
+          : existingAsset?.collection_date,
+      collectionTime:
+        body.it_asset_collection_time !== undefined
+          ? body.it_asset_collection_time
+          : existingAsset?.collection_time,
+    }).catch(() => {})
+  }
+
   try {
-    const [{ data: latestRole }, latestSchedForTurso] = await Promise.all([
+    const [{ data: latestRole }, latestSchedForTurso, latestAssetForTurso] = await Promise.all([
       sb2.from('career_roles').select('*').eq('id', body.recordId).maybeSingle(),
       getRoleScheduleFromD1(body.recordId).catch(() => existingSched),
+      getRoleItAssetFromD1(body.recordId).catch(() => null),
     ])
     if (latestRole) {
       const patchApplyUrl =
@@ -960,42 +1003,15 @@ export async function PATCH(request: NextRequest) {
         r3InterviewTime: latestSchedForTurso?.r3_interview_time || '',
         r4HrDate: latestSchedForTurso?.r4_hr_date || '',
         r4HrTime: latestSchedForTurso?.r4_hr_time || '',
+        onboardingDate: latestSchedForTurso?.onboarding_date || '',
+        onboardingTime: latestSchedForTurso?.onboarding_time || '',
+        itAssetCollectionDate: latestAssetForTurso?.collection_date || '',
+        itAssetCollectionTime: latestAssetForTurso?.collection_time || '',
         publishedOnCareers: true,
       })
     }
   } catch {
     // Non-fatal
-  }
-
-  if (
-    body.it_asset_title !== undefined ||
-    body.it_asset_description !== undefined ||
-    body.it_asset_cost_inr !== undefined ||
-    body.it_asset_collection_location !== undefined ||
-    body.it_asset_collection_date !== undefined
-  ) {
-    const existingAsset = await getRoleItAssetFromD1(body.recordId).catch(() => null)
-    await upsertRoleItAssetInD1({
-      roleId: body.recordId,
-      assetTitle:
-        body.it_asset_title !== undefined ? body.it_asset_title : existingAsset?.asset_title,
-      assetDescription:
-        body.it_asset_description !== undefined
-          ? body.it_asset_description
-          : existingAsset?.asset_description,
-      assetCostInr:
-        body.it_asset_cost_inr !== undefined
-          ? Number(body.it_asset_cost_inr) || 0
-          : existingAsset?.asset_cost_inr ?? 0,
-      collectionLocation:
-        body.it_asset_collection_location !== undefined
-          ? body.it_asset_collection_location
-          : existingAsset?.collection_location,
-      collectionDate:
-        body.it_asset_collection_date !== undefined
-          ? body.it_asset_collection_date
-          : existingAsset?.collection_date,
-    }).catch(() => {})
   }
 
   bustCacheTags(CACHE_TAGS.CAREER_ROLES)

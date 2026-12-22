@@ -22,6 +22,7 @@ export interface RoleItAssetSpec {
   asset_cost_inr: number
   collection_location: string | null
   collection_date: string | null
+  collection_time: string | null
   updated_at: string
 }
 
@@ -111,9 +112,11 @@ export async function ensureItAssetsD1Tables(): Promise<boolean> {
       asset_cost_inr REAL DEFAULT 0,
       collection_location TEXT,
       collection_date TEXT,
+      collection_time TEXT,
       updated_at TEXT NOT NULL
     )
   `)
+  await d1Query(`ALTER TABLE role_it_assets ADD COLUMN collection_time TEXT`).catch(() => {})
   await d1Query(`
     CREATE TABLE IF NOT EXISTS employee_it_assets (
       user_id TEXT PRIMARY KEY,
@@ -210,6 +213,7 @@ export async function upsertRoleItAssetInD1(input: {
   assetCostInr?: number | null
   collectionLocation?: string | null
   collectionDate?: string | null
+  collectionTime?: string | null
 }): Promise<void> {
   if (!(await ensureItAssetsD1Tables())) return
   const title = input.assetTitle?.trim() || null
@@ -217,24 +221,26 @@ export async function upsertRoleItAssetInD1(input: {
   const cost = Number(input.assetCostInr) || 0
   const loc = input.collectionLocation?.trim() || null
   const date = input.collectionDate?.trim() || null
+  const time = input.collectionTime?.trim() || null
 
-  if (!title && !desc) {
+  if (!title && !desc && !date && !time) {
     await d1Query(`DELETE FROM role_it_assets WHERE role_id = ?`, [input.roleId])
     return
   }
 
   const now = new Date().toISOString()
   await d1Query(
-    `INSERT INTO role_it_assets (role_id, asset_title, asset_description, asset_cost_inr, collection_location, collection_date, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO role_it_assets (role_id, asset_title, asset_description, asset_cost_inr, collection_location, collection_date, collection_time, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(role_id) DO UPDATE SET
        asset_title = excluded.asset_title,
        asset_description = excluded.asset_description,
        asset_cost_inr = excluded.asset_cost_inr,
        collection_location = excluded.collection_location,
        collection_date = excluded.collection_date,
+       collection_time = excluded.collection_time,
        updated_at = excluded.updated_at`,
-    [input.roleId, title, desc, cost, loc, date, now]
+    [input.roleId, title, desc, cost, loc, date, time, now]
   )
 }
 

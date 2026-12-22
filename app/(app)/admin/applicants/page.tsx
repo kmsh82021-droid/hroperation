@@ -268,6 +268,7 @@ export default function AdminApplicantsPage() {
   const [newItAssetCostInr, setNewItAssetCostInr] = useState("")
   const [newItAssetLocation, setNewItAssetLocation] = useState("")
   const [newItAssetDate, setNewItAssetDate] = useState("")
+  const [newItAssetTime, setNewItAssetTime] = useState("")
   const [newBasicPct, setNewBasicPct] = useState("50")
   const [newHraPct, setNewHraPct] = useState("25")
   const [newExamDate, setNewExamDate] = useState("")
@@ -806,6 +807,7 @@ export default function AdminApplicantsPage() {
     setNewItAssetCostInr((role as any).it_asset_cost_inr ? String((role as any).it_asset_cost_inr) : "")
     setNewItAssetLocation((role as any).it_asset_collection_location || "")
     setNewItAssetDate((role as any).it_asset_collection_date || "")
+    setNewItAssetTime((role as any).it_asset_collection_time || "")
     setNewBasicPct(String((role as any).basic_pct ?? 50))
     setNewHraPct(String((role as any).hra_pct ?? 25))
     setNewExamDate((role as any).exam_interview_date || "")
@@ -934,6 +936,7 @@ export default function AdminApplicantsPage() {
         it_asset_cost_inr: newItAssetCostInr === "" ? 0 : Number(newItAssetCostInr) || 0,
         it_asset_collection_location: newItAssetLocation.trim(),
         it_asset_collection_date: newItAssetDate.trim(),
+        it_asset_collection_time: newItAssetTime.trim(),
         basic_pct: Math.max(50, Math.min(100, Number(newBasicPct) || 50)),
         hra_pct: Math.max(0, Math.min(50, Number(newHraPct) || 25)),
         special_allowance_pct: Math.max(0, 100 - Math.max(50, Number(newBasicPct) || 50) - Math.max(0, Number(newHraPct) || 25)),
@@ -2355,7 +2358,7 @@ export default function AdminApplicantsPage() {
                   If filled, Head of Information Technology gets emailed automatically upon selection
                 </span>
               </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
                 <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
                   IT Asset Title
                   <input
@@ -2388,11 +2391,21 @@ export default function AdminApplicantsPage() {
                   />
                 </label>
                 <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
-                  Asset Collection Date (Optional Middle Date)
+                  Asset Collection Date
                   <input
                     type="date"
                     value={newItAssetDate}
                     onChange={(e) => setNewItAssetDate(e.target.value)}
+                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-cyan-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
+                  Asset Collection Time
+                  <input
+                    type="text"
+                    value={newItAssetTime}
+                    onChange={(e) => setNewItAssetTime(e.target.value)}
+                    placeholder="e.g. 11:00 AM – 1:00 PM IST"
                     className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-cyan-500 focus:outline-none"
                   />
                 </label>
