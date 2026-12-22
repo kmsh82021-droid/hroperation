@@ -23,6 +23,11 @@ import {
   roundDays,
 } from '@/lib/leave-balance'
 import { getUserLeaveBalanceSnapshot } from '@/lib/leave-balance-server'
+import {
+  getMonthlyAttendanceDay,
+  parseCompositeAttendanceId,
+  upsertMonthlyAttendanceDay,
+} from '@/lib/attendance-monthly-mongo'
 
 type CorrectionField = 'clock_in' | 'clock_out' | 'break_start' | 'break_end'
 const ALLOWED_CORRECTION_FIELDS = new Set<CorrectionField>([
@@ -342,16 +347,16 @@ export async function approveCorrection(correctionId: string): Promise<{ success
   }
   const safeField = correction.field as CorrectionField
 
-  const { data: attendanceRow } = await supabaseAdmin
-    .from('attendance')
-    .select('work_date')
-    .eq('id', correction.attendance_id)
-    .maybeSingle()
+  const parsedAtt = parseCompositeAttendanceId(correction.attendance_id)
+  if (!parsedAtt) {
+    return { success: false, error: 'Legacy attendance record ID is no longer editable here; use Regularization.' }
+  }
+  const attendanceRow = { work_date: parsedAtt.workDate }
 
   // Normalise legacy "HH:MM" values
   const proposedISO = normalizeAttendanceTimestamp(
     correction.proposed_value,
-    attendanceRow?.work_date
+    attendanceRow.work_date
   )
 
   // Mark applied atomically first to prevent concurrent double application
@@ -377,33 +382,29 @@ export async function approveCorrection(correctionId: string): Promise<{ success
     }
   }
 
-  const { error: attErr } = await supabaseAdmin
-    .from('attendance')
-    .update(buildAttendanceFieldUpdate(safeField, proposedISO))
-    .eq('id', correction.attendance_id)
-
-  if (attErr) {
+  try {
+    const fieldPatch = buildAttendanceFieldUpdate(safeField, proposedISO)
+    const updatedAtt = await upsertMonthlyAttendanceDay({
+      user_id: parsedAtt.userId,
+      work_date: parsedAtt.workDate,
+      ...fieldPatch,
+    })
+    const newHours = computeAttendanceTotalHours(updatedAtt)
+    if (newHours !== null) {
+      await upsertMonthlyAttendanceDay({
+        user_id: parsedAtt.userId,
+        work_date: parsedAtt.workDate,
+        total_hours: newHours,
+      })
+    }
+  } catch (attErr: any) {
     // Compensate: revert correction back to 'submitted' so it is not stuck in 'applied'
     await supabaseAdmin
       .from('attendance_corrections')
       .update({ status: 'submitted', reviewed_by: null, reviewed_at: null })
       .eq('id', correctionId)
       .eq('status', 'applied')
-    return { success: false, error: attErr.message }
-  }
-
-  // Recalculate net total_hours (subtracting any valid break interval) whenever any time field changes
-  const { data: updatedAtt } = await supabaseAdmin
-    .from('attendance')
-    .select('clock_in, clock_out, break_start, break_end')
-    .eq('id', correction.attendance_id)
-    .maybeSingle()
-  const newHours = updatedAtt ? computeAttendanceTotalHours(updatedAtt) : null
-  if (newHours !== null) {
-    await supabaseAdmin
-      .from('attendance')
-      .update({ total_hours: newHours })
-      .eq('id', correction.attendance_id)
+    return { success: false, error: attErr?.message || 'Failed to update monthly attendance record.' }
   }
 
   await writeAuditLog({
@@ -507,9 +508,14 @@ export async function rejectCorrection(correctionId: string): Promise<{ success:
   })
 
   // Email employee
-  const [flags, { data: attendanceRow }, { data: reviewerProfile }, { data: empProfile }] = await Promise.all([
+  const parsedRejectedAtt = parseCompositeAttendanceId(correction.attendance_id)
+  const attendanceRow = parsedRejectedAtt
+    ? (await getMonthlyAttendanceDay(parsedRejectedAtt.userId, parsedRejectedAtt.workDate)) ?? {
+        work_date: parsedRejectedAtt.workDate,
+      }
+    : null
+  const [flags, { data: reviewerProfile }, { data: empProfile }] = await Promise.all([
     getEmailFlags(),
-    supabaseAdmin.from('attendance').select('work_date').eq('id', correction.attendance_id).maybeSingle(),
     supabaseAdmin.from('user_profiles').select('full_name').eq('id', ctx.userId).maybeSingle(),
     supabaseAdmin.from('user_profiles').select('full_name, email').eq('id', correction.user_id).maybeSingle(),
   ])

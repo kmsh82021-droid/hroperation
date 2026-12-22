@@ -2,6 +2,7 @@
 
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { writeAuditLog } from '@/lib/audit'
+import { getMonthlyAttendanceDay, upsertMonthlyAttendanceDay } from '@/lib/attendance-monthly-mongo'
 
 // Returns an error string if WFH blocks clock-in, null if allowed
 async function checkWfhBlock(userId: string, today: string): Promise<string | null> {
@@ -83,16 +84,11 @@ export async function authenticateKioskPin(pin: string): Promise<{
         return { success: false, error: 'Account is inactive' }
     }
 
-    // Check if currently clocked in today
+    // Check if currently clocked in today (from MongoDB packed monthly store)
     const today = new Date().toISOString().split('T')[0]
-    const { data: attendance } = await supabaseAdmin
-        .from('attendance')
-        .select('clock_in, clock_out')
-        .eq('user_id', user.id)
-        .eq('work_date', today)
-        .limit(1)
+    const attendance = await getMonthlyAttendanceDay(user.id, today)
 
-    const isClockedIn = attendance && attendance.length > 0 && attendance[0].clock_in && !attendance[0].clock_out
+    const isClockedIn = Boolean(attendance && attendance.clock_in && !attendance.clock_out)
 
     // Check WFH block so kiosk can show the right message upfront
     const wfhBlock = !isClockedIn ? await checkWfhBlock(user.id, today) : null
@@ -120,54 +116,50 @@ export async function submitKioskAttendance(userId: string, action: 'in' | 'out'
         if (wfhBlock) return { success: false, error: wfhBlock }
 
         // Check for an existing record (e.g. accidental clock-out earlier today)
-        const { data: existing } = await supabaseAdmin
-            .from('attendance')
-            .select('id')
-            .eq('user_id', userId)
-            .eq('work_date', today)
-            .maybeSingle()
+        const existing = await getMonthlyAttendanceDay(userId, today)
 
-        if (existing) {
-            // Re-clock-in: clear the clock_out and hours, keep original clock_in
-            const { error } = await supabaseAdmin
-                .from('attendance')
-                .update({ clock_out: null, total_hours: null })
-                .eq('id', existing.id)
-            if (error) return { success: false, error: error.message }
-        } else {
-            const { error } = await supabaseAdmin.from('attendance').insert({
-                user_id: userId,
-                work_date: today,
-                clock_in: nowISO,
-            })
-            if (error) return { success: false, error: error.message }
+        try {
+            if (existing) {
+                // Re-clock-in: clear the clock_out and hours, keep original clock_in
+                await upsertMonthlyAttendanceDay({
+                    user_id: userId,
+                    work_date: today,
+                    clock_out: null,
+                    total_hours: null,
+                })
+            } else {
+                await upsertMonthlyAttendanceDay({
+                    user_id: userId,
+                    work_date: today,
+                    clock_in: nowISO,
+                    status: 'present',
+                })
+            }
+        } catch (err: any) {
+            return { success: false, error: err?.message || 'Failed to record kiosk clock-in' }
         }
     } else {
         // Clock out logic - calculate hours
-        const { data: record, error: fetchErr } = await supabaseAdmin
-            .from('attendance')
-            .select('clock_in')
-            .eq('user_id', userId)
-            .eq('work_date', today)
-            .single()
+        const record = await getMonthlyAttendanceDay(userId, today)
 
-        if (fetchErr || !record || !record.clock_in) return { success: false, error: 'No clock-in record found for today' }
+        if (!record || !record.clock_in) return { success: false, error: 'No clock-in record found for today' }
 
         // Calc total hours
         const clockInDate = new Date(record.clock_in)
         const clockOutDate = new Date(nowISO)
-        const diffHours = (clockOutDate.getTime() - clockInDate.getTime()) / (1000 * 60 * 60)
+        const diffHours = Math.min(9, Math.max(0, (clockOutDate.getTime() - clockInDate.getTime()) / (1000 * 60 * 60)))
 
-        const { error: updErr } = await supabaseAdmin
-            .from('attendance')
-            .update({
+        try {
+            await upsertMonthlyAttendanceDay({
+                user_id: userId,
+                work_date: today,
                 clock_out: nowISO,
-                total_hours: parseFloat(diffHours.toFixed(2))
+                total_hours: parseFloat(diffHours.toFixed(2)),
+                status: diffHours >= 8.5 ? 'present' : 'half_day',
             })
-            .eq('user_id', userId)
-            .eq('work_date', today)
-
-        if (updErr) return { success: false, error: updErr.message }
+        } catch (err: any) {
+            return { success: false, error: err?.message || 'Failed to record kiosk clock-out' }
+        }
     }
 
     await writeAuditLog({

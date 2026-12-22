@@ -6,6 +6,7 @@ import { sendForgottenClockoutEmail } from '@/lib/email'
 import { getEmailFlags } from '@/lib/actions/app-settings'
 import { fetchBankHolidays } from '@/lib/helpers'
 import { isBankHoliday } from '@/lib/schedule-helpers'
+import { listAttendanceDaysForUsers } from '@/lib/attendance-monthly-mongo'
 
 const RECEPTION_EMAIL = process.env.RECEPTION_NOTIFY_EMAIL ?? 'reception@yourcompany.com'
 
@@ -33,25 +34,30 @@ export async function GET(request: Request) {
         return NextResponse.json({ success: true, skipped: 'bank holiday' })
     }
 
-    // Find attendance rows for today: clocked in but no clock out
-    const { data: recordsRaw, error } = await supabaseAdmin
-        .from('attendance')
-        .select('id, user_id, clock_in, user_profiles!attendance_user_id_fkey(full_name, email, department_id, exclude_from_reminders)')
-        .eq('work_date', today)
-        .not('clock_in', 'is', null)
-        .is('clock_out', null)
-        .returns<any[]>()
+    // Find attendance rows for today: clocked in but no clock out (from MongoDB packed monthly store)
+    const todayAtt = await listAttendanceDaysForUsers({ startDate: today, endDate: today })
+    const openAtt = todayAtt.filter((r) => Boolean(r.clock_in) && !r.clock_out)
+    if (openAtt.length === 0) {
+        console.log('[cron/forgotten-clockout] No forgotten clock-outs today')
+        return NextResponse.json({ success: true, sent: 0 })
+    }
 
-    const records = recordsRaw as any[] | null
+    const openUserIds = openAtt.map((r) => r.user_id)
+    const { data: openProfiles, error } = await supabaseAdmin
+        .from('user_profiles')
+        .select('id, full_name, email, department_id, exclude_from_reminders')
+        .in('id', openUserIds)
+    const profileMap = new Map((openProfiles ?? []).map((p: any) => [p.id, p]))
+    const records = openAtt.map((r) => ({
+        id: r.id,
+        user_id: r.user_id,
+        clock_in: r.clock_in,
+        user_profiles: profileMap.get(r.user_id) ?? null,
+    }))
 
     if (error) {
         console.error('[cron/forgotten-clockout] Query error:', error)
         return NextResponse.json({ error: error.message }, { status: 500 })
-    }
-
-    if (!records || records.length === 0) {
-        console.log('[cron/forgotten-clockout] No forgotten clock-outs today')
-        return NextResponse.json({ success: true, sent: 0 })
     }
 
     // Find which ones already got notified today (avoid duplicates if cron runs twice)
@@ -78,7 +84,7 @@ export async function GET(request: Request) {
 
         if (!employeeEmail) continue
 
-        const clockInTime = new Date(record.clock_in).toLocaleTimeString('en-GB', {
+        const clockInTime = new Date(record.clock_in as string).toLocaleTimeString('en-GB', {
             hour: '2-digit',
             minute: '2-digit',
             timeZone: 'Europe/London',

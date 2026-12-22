@@ -13,6 +13,7 @@ import {
 } from '@/lib/efficiency-engine'
 import { formatHierarchyShortBadge } from '@/lib/hierarchy-engine'
 import type { SubTaskDoc } from '@/app/api/subtasks/route'
+import { listAttendanceDaysForUsers } from '@/lib/attendance-monthly-mongo'
 
 export async function GET(request: NextRequest) {
   const supabase = await createClient()
@@ -58,11 +59,7 @@ export async function GET(request: NextRequest) {
       .select('*')
       .lte('start_date', monthEnd)
       .gte('due_date', monthStart),
-    supabaseAdmin
-      .from('attendance')
-      .select('user_id, work_date, clock_in, clock_out')
-      .gte('work_date', monthStart)
-      .lte('work_date', monthEnd),
+    listAttendanceDaysForUsers({ startDate: monthStart, endDate: monthEnd, order: 'asc' }).then((data) => ({ data })),
     db
       .collection<SubTaskDoc>('hr_sub_tasks')
       .find(

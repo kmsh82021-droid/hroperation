@@ -12,6 +12,12 @@ import {
   computeAttendanceTotalHours,
   normalizeAttendanceTimestamp,
 } from '@/lib/leave-balance'
+import {
+  getMonthlyAttendanceDay,
+  listAttendanceDaysForUser,
+  parseCompositeAttendanceId,
+  upsertMonthlyAttendanceDay,
+} from '@/lib/attendance-monthly-mongo'
 
 type CorrectionField = 'clock_in' | 'clock_out' | 'break_start' | 'break_end'
 const ALLOWED_CORRECTION_FIELDS = new Set<CorrectionField>([
@@ -89,16 +95,15 @@ export async function getStaffAttendance(targetUserId: string): Promise<{ data: 
 
   const since = new Date()
   since.setDate(since.getDate() - 30)
+  const startDate = since.toISOString().split('T')[0]
 
-  const { data, error } = await supabaseAdmin
-    .from('attendance')
-    .select('id, work_date, clock_in, clock_out, break_start, break_end, total_hours, status')
-    .eq('user_id', targetUserId)
-    .gte('work_date', since.toISOString().split('T')[0])
-    .order('work_date', { ascending: false })
-    .limit(30)
+  const data = await listAttendanceDaysForUser(targetUserId, {
+    startDate,
+    order: 'desc',
+    limit: 30,
+  })
 
-  return { data: data ?? [], error: error?.message }
+  return { data }
 }
 
 // ── Submit correction (employee requests a change) ────────────
@@ -119,26 +124,14 @@ export async function submitCorrection(params: {
     return { success: false, error: 'Unsupported attendance field.' }
   }
 
-  const { data: record } = await supabase
-    .from('attendance')
-    .select('id, clock_in, clock_out, break_start, break_end')
-    .eq('user_id', user.id)
-    .eq('work_date', params.workDate)
-    .maybeSingle()
-
-  let attendanceId: string
+  const record = await getMonthlyAttendanceDay(user.id, params.workDate)
+  const attendanceId = record?.id ?? `${user.id}:${params.workDate}`
   if (!record) {
-    const { data: newRecord, error: createErr } = await supabase
-      .from('attendance')
-      .insert({ user_id: user.id, work_date: params.workDate, status: 'present' })
-      .select('id')
-      .single()
-    if (createErr || !newRecord) {
-      return { success: false, error: createErr?.message ?? 'Could not create attendance record' }
-    }
-    attendanceId = newRecord.id
-  } else {
-    attendanceId = record.id
+    await upsertMonthlyAttendanceDay({
+      user_id: user.id,
+      work_date: params.workDate,
+      status: 'present',
+    })
   }
 
   const originalValue = record ? (record[params.field] as string | null) ?? null : null
@@ -218,13 +211,7 @@ export async function directCorrection(params: {
     return { success: false, error: `Unsupported attendance correction field "${params.field}"` }
   }
 
-  const { data: record } = await supabaseAdmin
-    .from('attendance')
-    .select('id')
-    .eq('user_id', params.targetUserId)
-    .eq('work_date', params.workDate)
-    .maybeSingle()
-
+  const record = await getMonthlyAttendanceDay(params.targetUserId, params.workDate)
   if (!record) return { success: false, error: 'No attendance record found for that date' }
 
   // Issue #5 fix: validate time is within reasonable bounds (05:00–23:00)
@@ -238,28 +225,25 @@ export async function directCorrection(params: {
     }
   }
 
-  // Normalise legacy "HH:MM" values into ISO timestamps before writing to timestamptz columns
+  // Normalise legacy "HH:MM" values into ISO timestamps before writing
   const proposedISO = normalizeAttendanceTimestamp(params.proposedValue, params.workDate)
 
-  const { error: updateErr } = await supabaseAdmin
-    .from('attendance')
-    .update(buildAttendanceFieldUpdate(params.field, proposedISO))
-    .eq('id', record.id)
-
-  if (updateErr) return { success: false, error: updateErr.message }
-
-  // Recalculate net total_hours (subtracting any valid break interval) whenever any time field changes
-  const { data: updatedRow } = await supabaseAdmin
-    .from('attendance')
-    .select('clock_in, clock_out, break_start, break_end')
-    .eq('id', record.id)
-    .maybeSingle()
-  const newHours = updatedRow ? computeAttendanceTotalHours(updatedRow) : null
-  if (newHours !== null) {
-    await supabaseAdmin
-      .from('attendance')
-      .update({ total_hours: newHours })
-      .eq('id', record.id)
+  try {
+    const updatedRow = await upsertMonthlyAttendanceDay({
+      user_id: params.targetUserId,
+      work_date: params.workDate,
+      ...buildAttendanceFieldUpdate(params.field, proposedISO),
+    })
+    const newHours = computeAttendanceTotalHours(updatedRow)
+    if (newHours !== null) {
+      await upsertMonthlyAttendanceDay({
+        user_id: params.targetUserId,
+        work_date: params.workDate,
+        total_hours: newHours,
+      })
+    }
+  } catch (updateErr: any) {
+    return { success: false, error: updateErr?.message || 'Failed to update attendance.' }
   }
 
   await writeAuditLog({
@@ -333,16 +317,16 @@ export async function reviewCorrection(params: {
     }
     const safeField = correction.field as CorrectionField
 
-    const { data: attendanceRow } = await supabaseAdmin
-      .from('attendance')
-      .select('work_date')
-      .eq('id', correction.attendance_id)
-      .maybeSingle()
+    const parsedAtt = parseCompositeAttendanceId(correction.attendance_id)
+    if (!parsedAtt) {
+      return { success: false, error: 'Legacy attendance record ID is no longer editable here; use Regularization.' }
+    }
+    const attendanceRow = { work_date: parsedAtt.workDate }
 
     // Normalise legacy "HH:MM" values
     const proposedISO = normalizeAttendanceTimestamp(
       correction.proposed_value,
-      attendanceRow?.work_date
+      attendanceRow.work_date
     )
 
     // Mark applied atomically first to prevent concurrent double application
@@ -368,33 +352,28 @@ export async function reviewCorrection(params: {
       }
     }
 
-    const { error: attendanceError } = await supabaseAdmin
-      .from('attendance')
-      .update(buildAttendanceFieldUpdate(safeField, proposedISO))
-      .eq('id', correction.attendance_id)
-
-    if (attendanceError) {
+    try {
+      const updatedRow = await upsertMonthlyAttendanceDay({
+        user_id: parsedAtt.userId,
+        work_date: parsedAtt.workDate,
+        ...buildAttendanceFieldUpdate(safeField, proposedISO),
+      })
+      const newHours = computeAttendanceTotalHours(updatedRow)
+      if (newHours !== null) {
+        await upsertMonthlyAttendanceDay({
+          user_id: parsedAtt.userId,
+          work_date: parsedAtt.workDate,
+          total_hours: newHours,
+        })
+      }
+    } catch (attendanceError: any) {
       // Compensate: revert correction back to 'submitted'
       await supabaseAdmin
         .from('attendance_corrections')
         .update({ status: 'submitted', reviewed_by: null, reviewed_at: null })
         .eq('id', params.correctionId)
         .eq('status', 'applied')
-      return { success: false, error: attendanceError.message }
-    }
-
-    // Recalculate net total_hours (subtracting any valid break interval) whenever any time field changes
-    const { data: updatedRow } = await supabaseAdmin
-      .from('attendance')
-      .select('clock_in, clock_out, break_start, break_end')
-      .eq('id', correction.attendance_id)
-      .maybeSingle()
-    const newHours = updatedRow ? computeAttendanceTotalHours(updatedRow) : null
-    if (newHours !== null) {
-      await supabaseAdmin
-        .from('attendance')
-        .update({ total_hours: newHours })
-        .eq('id', correction.attendance_id)
+      return { success: false, error: attendanceError?.message || 'Failed to update attendance.' }
     }
 
     await writeAuditLog({
@@ -475,11 +454,8 @@ export async function reviewCorrection(params: {
     })
 
     // Fetch work_date for the email
-    const { data: attendanceRow } = await supabaseAdmin
-      .from('attendance')
-      .select('work_date')
-      .eq('id', correction.attendance_id)
-      .maybeSingle()
+    const parsedRejectedAtt = parseCompositeAttendanceId(correction.attendance_id)
+    const attendanceRow = parsedRejectedAtt ? { work_date: parsedRejectedAtt.workDate } : null
 
     const [flags, { data: empProfile }] = await Promise.all([
       getEmailFlags(),

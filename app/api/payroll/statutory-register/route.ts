@@ -11,6 +11,7 @@ import {
 } from '@/lib/payroll'
 import { computeStatutoryCompensation } from '@/lib/statutory-india'
 import { fetchBankHolidays } from '@/lib/helpers'
+import { listAttendanceDaysForUsers } from '@/lib/attendance-monthly-mongo'
 
 export const dynamic = 'force-dynamic'
 
@@ -72,11 +73,7 @@ export async function GET(request: NextRequest) {
             .select('*')
             .order('updated_at', { ascending: false })
         : Promise.resolve({ data: [] }),
-      supabaseAdmin
-        .from('attendance')
-        .select('user_id, work_date, clock_in, clock_out, break_start, break_end, total_hours, status, notes')
-        .gte('work_date', monthStart)
-        .lte('work_date', monthEnd),
+      listAttendanceDaysForUsers({ startDate: monthStart, endDate: monthEnd, order: 'asc' }).then((data) => ({ data })),
       (supabaseAdmin as any)
         .from('leave_requests')
         .select('id, user_id, start_date, end_date, leave_type, day_type, days_count, status')

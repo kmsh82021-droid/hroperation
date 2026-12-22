@@ -11,6 +11,10 @@ import {
 } from '@/lib/indian-festive-holidays'
 import { loadAllHierarchyNodes } from '@/lib/hierarchy-server'
 import {
+  listAttendanceDaysForUser,
+  upsertMonthlyAttendanceDay,
+} from '@/lib/attendance-monthly-mongo'
+import {
   evaluateEmployeeClockOutGate,
   getNextScheduledWorkDate,
 } from '@/lib/efficiency-engine'
@@ -29,14 +33,14 @@ export async function POST() {
   const yesterdayIst = addUtcDays(todayIst, -1)
   const todayUtc = new Date().toISOString().slice(0, 10)
 
-  const [{ data: attRows }, { data: schedRow }, { data: approverRow }, hierarchyState] =
+  const candidateDates = Array.from(new Set([todayIst, yesterdayIst, todayUtc])).sort()
+  const [attRows, { data: schedRow }, { data: approverRow }, hierarchyState] =
     await Promise.all([
-      supabaseAdmin
-        .from('attendance')
-        .select('id, work_date, clock_in, clock_out, break_start, break_end')
-        .eq('user_id', caller.userId)
-        .in('work_date', Array.from(new Set([todayIst, yesterdayIst, todayUtc])))
-        .order('work_date', { ascending: false }),
+      listAttendanceDaysForUser(caller.userId, {
+        startDate: candidateDates[0],
+        endDate: candidateDates[candidateDates.length - 1],
+        order: 'desc',
+      }),
       supabaseAdmin
         .from('work_schedules')
         .select('work_days')
@@ -52,7 +56,7 @@ export async function POST() {
     ])
 
   const nowMs = Date.now()
-  const activeRec = ((attRows ?? []) as any[]).find((r) => {
+  const activeRec = attRows.find((r) => {
     if (!r.clock_in || r.clock_out) return false
     if (r.work_date === todayIst || r.work_date === todayUtc) return true
     // Allow cross-midnight clock-out if yesterday's flexible shift started within the last 18 hours
@@ -122,17 +126,19 @@ export async function POST() {
   const creditedHours = Math.min(MAX_CREDITED_DAILY_HOURS, totalHours)
   const attendanceStatus = creditedHours >= MIN_FULL_DAY_HOURS ? 'present' : 'half_day'
 
-  const { error: updErr } = await supabaseAdmin
-    .from('attendance')
-    .update({
+  try {
+    await upsertMonthlyAttendanceDay({
+      user_id: caller.userId,
+      work_date: activeRec.work_date,
       clock_out: nowIso,
       status: attendanceStatus,
       total_hours: Number(creditedHours.toFixed(2)),
     })
-    .eq('id', activeRec.id)
-
-  if (updErr) {
-    return NextResponse.json({ error: updErr.message }, { status: 500 })
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to save clock-out' },
+      { status: 500 }
+    )
   }
 
   return NextResponse.json({

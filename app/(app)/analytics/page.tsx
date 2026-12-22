@@ -6,6 +6,7 @@ import { AnalyticsClient } from "./analytics-client"
 import { getAllWorkSchedules } from "@/lib/actions/schedule"
 import { getServerAccessContext } from "@/lib/rbac-server"
 import { canViewAnalytics } from "@/lib/rbac"
+import { listAttendanceDaysForUsers } from "@/lib/attendance-monthly-mongo"
 
 export default async function AnalyticsPage() {
   const caller = await getServerAccessContext()
@@ -32,12 +33,7 @@ export default async function AnalyticsPage() {
       .select("id, full_name, display_name")
       .eq("is_active", true)
       .order("full_name"),
-    supabaseAdmin
-      .from("attendance")
-      .select("id, user_id, work_date, clock_in, clock_out, total_hours, status, early_leave, early_leave_reason, notes")
-      .gte("work_date", yearStart)
-      .lte("work_date", yearEnd)
-      .order("work_date"),
+    listAttendanceDaysForUsers({ startDate: yearStart, endDate: yearEnd, order: "asc" }).then((data) => ({ data })),
     supabaseAdmin
       .from("wfh_records")
       .select("user_id, wfh_date, wfh_type")

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation"
 import ReceptionClient from "./reception-client"
 import { getStaffForKiosk } from "@/lib/actions/visitors"
 import { getCurrentUser } from "@/lib/actions/auth"
+import { listAttendanceDaysForUsers } from "@/lib/attendance-monthly-mongo"
 
 export default async function ReceptionPage() {
     const _authCtx = await getCurrentUser()
@@ -36,11 +37,8 @@ export default async function ReceptionPage() {
         .single()
     const receptionistName = (profile as any)?.display_name || (profile as any)?.full_name || 'Reception'
 
-    // Today's attendance (strictly live SB1 columns — no running_late column)
-    const { data: todayAttendance } = await supabaseAdmin
-        .from("attendance")
-        .select("user_id, clock_in, clock_out, status")
-        .eq("work_date", todayStr)
+    // Today's attendance from MongoDB packed monthly store
+    const todayAttendance = await listAttendanceDaysForUsers({ startDate: todayStr, endDate: todayStr })
 
     // Today's WFH
     const { data: todayWfh } = await supabaseAdmin

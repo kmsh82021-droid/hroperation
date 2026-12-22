@@ -9,6 +9,13 @@ import {
     MAX_CREDITED_DAILY_HOURS,
     MIN_FULL_DAY_HOURS,
 } from '@/lib/indian-festive-holidays'
+import {
+    deleteMonthlyAttendanceDay,
+    getMonthlyAttendanceDay,
+    listAttendanceDaysForUsers,
+    parseCompositeAttendanceId,
+    upsertMonthlyAttendanceDay,
+} from '@/lib/attendance-monthly-mongo'
 
 export async function getLiveStaffAttendance(): Promise<{
     id: string
@@ -40,13 +47,10 @@ export async function getLiveStaffAttendance(): Promise<{
 
     if (!staff) return []
 
-    // Get today's attendance
-    const { data: attendance } = await supabaseAdmin
-        .from('attendance')
-        .select('id, user_id, clock_in, clock_out')
-        .eq('work_date', todayStr)
+    // Get today's attendance from MongoDB packed monthly store
+    const attendance = await listAttendanceDaysForUsers({ startDate: todayStr, endDate: todayStr })
 
-    const attendanceMap = new Map(attendance?.map((a: any) => [a.user_id, a]) || [])
+    const attendanceMap = new Map(attendance.map((a) => [a.user_id, a]))
 
     return staff.map((s: any) => {
         const todayRecord: any = attendanceMap.get(s.id)
@@ -113,18 +117,13 @@ export async function toggleWfh(userId: string, today: string, enable: boolean, 
         if (error) return { success: false, error: error.message }
 
         // Auto-create attendance record if none exists for today
-        const { data: existingAtt } = await supabaseAdmin
-            .from('attendance')
-            .select('id')
-            .eq('user_id', userId)
-            .eq('work_date', today)
-            .maybeSingle()
+        const existingAtt = await getMonthlyAttendanceDay(userId, today)
         if (!existingAtt) {
             const noteLabel = wfhType === 'full' ? 'WFH - Full day' : wfhType === 'half_am' ? 'WFH - Half day AM' : 'WFH - Half day PM'
-            await supabaseAdmin.from('attendance').insert({
+            await upsertMonthlyAttendanceDay({
                 user_id: userId,
                 work_date: today,
-                status: 'present' as any,
+                status: 'present',
                 notes: noteLabel,
             })
         }
@@ -140,13 +139,10 @@ export async function toggleWfh(userId: string, today: string, enable: boolean, 
         if (error) return { success: false, error: error.message }
 
         // Remove the auto-created attendance record only if it has no clock-in (i.e. was WFH-only)
-        await supabaseAdmin
-            .from('attendance')
-            .delete()
-            .eq('user_id', userId)
-            .eq('work_date', today)
-            .is('clock_in', null)
-            .like('notes', 'WFH%')
+        const existingAtt = await getMonthlyAttendanceDay(userId, today)
+        if (existingAtt && !existingAtt.clock_in && (existingAtt.notes ?? '').startsWith('WFH')) {
+            await deleteMonthlyAttendanceDay(userId, today)
+        }
     }
 
     revalidatePath('/attendance')
@@ -175,13 +171,19 @@ export async function submitEarlyLeave(
 
     const attStatus = totalHours >= MIN_FULL_DAY_HOURS ? 'present' : 'half_day'
 
-    const { error } = await supabase
-        .from('attendance')
-        .update({ clock_out: nowIso, status: attStatus as any, total_hours: parseFloat(totalHours.toFixed(2)), early_leave: true, early_leave_reason: reason })
-        .eq('user_id', userId)
-        .eq('work_date', today)
-
-    if (error) return { success: false, error: error.message }
+    try {
+        await upsertMonthlyAttendanceDay({
+            user_id: userId,
+            work_date: today,
+            clock_out: nowIso,
+            status: attStatus,
+            total_hours: parseFloat(totalHours.toFixed(2)),
+            early_leave: true,
+            notes: reason ? `Early leave: ${reason}` : undefined,
+        })
+    } catch (err: any) {
+        return { success: false, error: err?.message || 'Failed to save early leave' }
+    }
 
     const { employeeName, departmentName, notifyEmail } = await getNotifyEmail(userId)
     if (notifyEmail) {
@@ -196,12 +198,13 @@ export async function submitEarlyLeave(
 }
 
 export async function deleteAttendanceRecord(recordId: string): Promise<{ success: boolean; error?: string }> {
-    const { error } = await supabaseAdmin
-        .from('attendance')
-        .delete()
-        .eq('id', recordId)
-
-    if (error) {
+    const parsed = parseCompositeAttendanceId(recordId)
+    if (!parsed) {
+        return { success: false, error: 'Invalid attendance record ID.' }
+    }
+    try {
+        await deleteMonthlyAttendanceDay(parsed.userId, parsed.workDate)
+    } catch (error) {
         console.error('Error deleting attendance:', error)
         return { success: false, error: 'Failed to delete record.' }
     }
@@ -293,35 +296,21 @@ export async function logRunningLate(
     if (forDate === 'tomorrow') baseDate.setDate(baseDate.getDate() + 1)
     const workDate = baseDate.toISOString().split('T')[0]
 
-    const { data: existing } = await supabaseAdmin
-        .from('attendance')
-        .select('id')
-        .eq('user_id', userId)
-        .eq('work_date', workDate)
-        .single()
+    const noteParts = ['Running late']
+    if (expectedArrival) noteParts.push(`ETA ${expectedArrival}`)
+    if (reason) noteParts.push(reason)
+    if (loggedBy && loggedBy !== 'self') noteParts.push(`(by ${loggedBy})`)
 
-    const lateFields = {
-        running_late: true,
-        late_reason: reason || null,
-        expected_arrival_time: expectedArrival || null,
-        late_logged_by: loggedBy || 'self',
+    try {
+        await upsertMonthlyAttendanceDay({
+            user_id: userId,
+            work_date: workDate,
+            status: 'late',
+            notes: noteParts.join(' — '),
+        })
+    } catch (err: any) {
+        return { success: false, error: err?.message || 'Failed to log running late' }
     }
-
-    let dbError: any
-    if (existing) {
-        const { error } = await supabaseAdmin
-            .from('attendance')
-            .update(lateFields as any)
-            .eq('id', existing.id)
-        dbError = error
-    } else {
-        const { error } = await supabaseAdmin
-            .from('attendance')
-            .insert({ user_id: userId, work_date: workDate, status: 'present', ...lateFields } as any)
-        dbError = error
-    }
-
-    if (dbError) return { success: false, error: dbError.message }
 
     const flags = await getEmailFlags()
     if (flags.email_running_late) {
@@ -337,26 +326,28 @@ export async function logRunningLate(
 }
 
 export async function forceClockOut(recordId: string): Promise<{ success: boolean; error?: string }> {
+    const parsed = parseCompositeAttendanceId(recordId)
+    if (!parsed) {
+        return { success: false, error: 'Invalid attendance record ID.' }
+    }
     const nowISO = new Date().toISOString()
 
-    const { data: rec } = await supabaseAdmin
-        .from('attendance')
-        .select('clock_in')
-        .eq('id', recordId)
-        .single()
+    const rec = await getMonthlyAttendanceDay(parsed.userId, parsed.workDate)
 
     let total_hours: number | null = null
     if (rec?.clock_in) {
         const diff = (new Date(nowISO).getTime() - new Date(rec.clock_in).getTime()) / 3600000
-        total_hours = Math.round(Math.max(0, diff) * 100) / 100
+        total_hours = Math.round(Math.max(0, Math.min(MAX_CREDITED_DAILY_HOURS, diff)) * 100) / 100
     }
 
-    const { error } = await supabaseAdmin
-        .from('attendance')
-        .update({ clock_out: nowISO, total_hours })
-        .eq('id', recordId)
-
-    if (error) {
+    try {
+        await upsertMonthlyAttendanceDay({
+            user_id: parsed.userId,
+            work_date: parsed.workDate,
+            clock_out: nowISO,
+            total_hours,
+        })
+    } catch (error) {
         console.error('Error forcing clock out:', error)
         return { success: false, error: 'Failed to clock out user.' }
     }

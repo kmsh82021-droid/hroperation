@@ -3,6 +3,10 @@
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import ExcelJS from 'exceljs'
+import {
+  listAttendanceDaysForUser,
+  listAttendanceDaysForUsers,
+} from '@/lib/attendance-monthly-mongo'
 
 // Colour palette
 const COLORS = {
@@ -198,13 +202,15 @@ export async function generateIndividualTimesheetExcel(
   if (!ctx) return { error: 'Unauthorized' }
 
   const [{ data: attendance }, { data: profile }, { data: wfhRecords }, { data: scheduleData }] = await Promise.all([
-    supabaseAdmin
-      .from('attendance')
-      .select('work_date, clock_in, clock_out, total_hours, status, running_late, late_reason, expected_arrival_time, late_logged_by')
-      .eq('user_id', userId)
-      .gte('work_date', from)
-      .lte('work_date', to)
-      .order('work_date', { ascending: true }) as any,
+    listAttendanceDaysForUser(userId, { startDate: from, endDate: to, order: 'asc' }).then((rows) => ({
+      data: rows.map((r) => ({
+        ...r,
+        running_late: r.status === 'late',
+        late_reason: r.status === 'late' ? r.notes : null,
+        expected_arrival_time: null,
+        late_logged_by: null,
+      })),
+    })),
     supabaseAdmin
       .from('user_profiles')
       .select('full_name, display_name, email')
@@ -280,13 +286,11 @@ export async function generateAllTimesheetsExcel(
   const ctx = await requireAdminOrAccounts()
   if (!ctx) return { error: 'Unauthorized' }
 
-  const [{ data, error }, { data: allWfh }, { data: allLeave }, { data: allSchedules }] = await Promise.all([
+  const [attRows, { data: allProfiles }, { data: allWfh }, { data: allLeave }, { data: allSchedules }] = await Promise.all([
+    listAttendanceDaysForUsers({ startDate: from, endDate: to, order: 'asc' }),
     supabaseAdmin
-      .from('attendance')
-      .select('work_date, clock_in, clock_out, total_hours, status, running_late, late_reason, expected_arrival_time, late_logged_by, user_id, user:user_profiles!attendance_user_id_fkey(full_name, display_name, email)')
-      .gte('work_date', from)
-      .lte('work_date', to)
-      .order('work_date', { ascending: true }) as any,
+      .from('user_profiles')
+      .select('id, full_name, display_name, email'),
     supabaseAdmin
       .from('wfh_records')
       .select('wfh_date, wfh_type, user_id, notes, user:user_profiles!wfh_records_user_id_fkey(full_name, display_name, email)')
@@ -304,7 +308,15 @@ export async function generateAllTimesheetsExcel(
       .select('user_id, hours_by_day, daily_hours'),
   ])
 
-  if (error) return { error: error.message }
+  const profileMap = new Map((allProfiles ?? []).map((p: any) => [p.id, p]))
+  const data = attRows.map((r) => ({
+    ...r,
+    running_late: r.status === 'late',
+    late_reason: r.status === 'late' ? r.notes : null,
+    expected_arrival_time: null,
+    late_logged_by: null,
+    user: profileMap.get(r.user_id) ?? null,
+  }))
 
   // Build schedule map: userId -> UserSchedule
   const scheduleMap = new Map<string, UserSchedule>()

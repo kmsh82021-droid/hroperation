@@ -5,6 +5,7 @@ import { ProfileClient } from "./profile-client"
 import { getServerAccessContext } from "@/lib/rbac-server"
 import { isPrivilegedDirectoryViewer } from "@/lib/rbac"
 import { getEmployeeIdForUserInD1 } from "@/lib/offers-d1"
+import { getMonthlyAttendanceDay } from "@/lib/attendance-monthly-mongo"
 
 export const dynamic = "force-dynamic"
 
@@ -27,7 +28,7 @@ export default async function StaffProfilePage({ params }: { params: Promise<{ u
 
   const [
     { data: profile },
-    { data: todayAtt },
+    todayAtt,
     { data: todayWfh },
     { data: activeLeave },
     { data: dept },
@@ -35,12 +36,7 @@ export default async function StaffProfilePage({ params }: { params: Promise<{ u
     extras,
   ] = await Promise.all([
     profileQuery.maybeSingle(),
-    supabaseAdmin
-      .from("attendance")
-      .select("clock_in, clock_out, status")
-      .eq("user_id", userId)
-      .eq("work_date", today)
-      .maybeSingle(),
+    getMonthlyAttendanceDay(userId, today),
     supabaseAdmin
       .from("wfh_records")
       .select("wfh_type")

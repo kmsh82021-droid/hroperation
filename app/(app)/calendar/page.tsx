@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server"
 import { supabaseAdmin } from "@/lib/supabase/admin"
 import { getCurrentUser } from "@/lib/actions/auth"
 import { computeAttendanceNineHourSummary, formatIstTimeShort } from "@/lib/attendance-hours"
+import { listAttendanceDaysForUser } from "@/lib/attendance-monthly-mongo"
 import { CalendarClient } from "./calendar-client"
 import {
   startOfMonth, endOfMonth, startOfWeek, endOfWeek,
@@ -92,54 +93,47 @@ export default async function CalendarPage(
     }
   })
 
-  // Running late entries (strictly signed-in user only)
-  const { data: runningLateRecords } = await supabaseAdmin
-    .from("attendance")
-    .select("user_id, work_date, notes, user_profiles:user_id(full_name, display_name)")
-    .eq("user_id", user.id)
-    .eq("status", "late")
-    .gte("work_date", calStartStr)
-    .lte("work_date", calEndStr)
-    .returns<any[]>()
+  // Fetch signed-in user's own attendance for this calendar window in 1 packed MongoDB query
+  const userAttendanceRows = await listAttendanceDaysForUser(user.id, {
+    startDate: calStartStr,
+    endDate: calEndStr,
+    order: "asc",
+  })
+  const { data: myProfile } = await supabaseAdmin
+    .from("user_profiles")
+    .select("full_name, display_name")
+    .eq("id", user.id)
+    .maybeSingle()
+  const myDisplayName = myProfile?.display_name || myProfile?.full_name || "You"
 
-  const runningLateEvents = (runningLateRecords ?? []).map((r: any) => {
-    const profile = r.user_profiles as any
-    const name = profile?.display_name || profile?.full_name || "Unknown"
-    return {
+  // Running late entries (strictly signed-in user only)
+  const runningLateEvents = userAttendanceRows
+    .filter((r) => r.status === "late")
+    .map((r) => ({
       id: `rl-${r.user_id}-${r.work_date}`,
-      title: `${name} (Running Late)`,
+      title: `${myDisplayName} (Running Late)`,
       event_date: r.work_date,
       event_type: "running_late",
       description: r.notes ? `Running late — ${r.notes}` : "Running late",
       user_id: r.user_id as string | null,
-    }
-  })
+    }))
 
   // Attendance duration records (strictly signed-in user only; 9h target: >=9h => 9/9 green P, <9h => X/9 red A)
-  const { data: attendanceRecords } = await supabaseAdmin
-    .from("attendance")
-    .select("id, user_id, work_date, clock_in, clock_out, total_hours, status, user_profiles:user_id(full_name, display_name)")
-    .eq("user_id", user.id)
-    .not("clock_in", "is", null)
-    .gte("work_date", calStartStr)
-    .lte("work_date", calEndStr)
-    .returns<any[]>()
-
-  const attendanceEvents = (attendanceRecords ?? []).map((r: any) => {
-    const profile = r.user_profiles as any
-    const name = profile?.display_name || profile?.full_name || "Staff"
-    const summary = computeAttendanceNineHourSummary(r)
-    const inStr = formatIstTimeShort(r.clock_in)
-    const outStr = formatIstTimeShort(r.clock_out)
-    return {
-      id: `att-${r.id}`,
-      title: `${name} · ${summary.ratioLabel} (${summary.statusMark})`,
-      event_date: r.work_date,
-      event_type: summary.isPresent ? "attendance_p" : "attendance_a",
-      description: `Clock In: ${inStr} · Clock Out: ${outStr} · ${summary.ratioLabel} hrs (${summary.isPresent ? "Present" : "Absent < 9h"})`,
-      user_id: r.user_id as string | null,
-    }
-  })
+  const attendanceEvents = userAttendanceRows
+    .filter((r) => Boolean(r.clock_in))
+    .map((r) => {
+      const summary = computeAttendanceNineHourSummary(r)
+      const inStr = formatIstTimeShort(r.clock_in)
+      const outStr = formatIstTimeShort(r.clock_out)
+      return {
+        id: `att-${r.id}`,
+        title: `${myDisplayName} · ${summary.ratioLabel} (${summary.statusMark})`,
+        event_date: r.work_date,
+        event_type: summary.isPresent ? "attendance_p" : "attendance_a",
+        description: `Clock In: ${inStr} · Clock Out: ${outStr} · ${summary.ratioLabel} hrs (${summary.isPresent ? "Present" : "Absent < 9h"})`,
+        user_id: r.user_id as string | null,
+      }
+    })
 
   const { data: approvedLeaves } = await supabaseAdmin
     .from("leave_requests")

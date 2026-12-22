@@ -1,5 +1,10 @@
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getWorkSchedule } from '@/lib/actions/schedule'
+import {
+  getMonthlyAttendanceDay,
+  listAttendanceDaysForUser,
+  listAttendanceDaysForUsers,
+} from '@/lib/attendance-monthly-mongo'
 
 export async function getChatContext(userId: string): Promise<string> {
   const today = new Date().toISOString().split('T')[0]
@@ -39,19 +44,10 @@ export async function getChatContext(userId: string): Promise<string> {
       .select('full_name, display_name, email, designation, department_id, joining_date, created_at, phone')
       .eq('id', userId)
       .maybeSingle(),
-    supabaseAdmin
-      .from('attendance')
-      .select('clock_in, clock_out, work_date, status')
-      .eq('user_id', userId)
-      .eq('work_date', today)
-      .maybeSingle(),
-    supabaseAdmin
-      .from('attendance')
-      .select('clock_in, clock_out, work_date')
-      .eq('user_id', userId)
-      .gte('work_date', weekStartStr)
-      .lte('work_date', today)
-      .order('work_date'),
+    getMonthlyAttendanceDay(userId, today).then((data) => ({ data })),
+    listAttendanceDaysForUser(userId, { startDate: weekStartStr, endDate: today, order: 'asc' }).then((data) => ({
+      data,
+    })),
     supabaseAdmin
       .from('leave_balances')
       .select('leave_type, total, used')
@@ -79,7 +75,7 @@ export async function getChatContext(userId: string): Promise<string> {
       .eq('leave_type', 'annual')
       .eq('year', currentYear - 1)
       .maybeSingle(),
-    supabaseAdmin.from('attendance').select('user_id, clock_in, clock_out, status').eq('work_date', today),
+    listAttendanceDaysForUsers({ startDate: today, endDate: today }).then((data) => ({ data })),
     (supabaseAdmin as any).from('wfh_records').select('user_id').eq('wfh_date', today),
     (supabaseAdmin as any)
       .from('leave_requests')

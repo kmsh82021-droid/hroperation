@@ -9,6 +9,7 @@ import {
 } from "@/lib/rbac"
 import { getIstDateString } from "@/lib/payroll"
 import { addUtcDays } from "@/lib/absconding-engine"
+import { listAttendanceDaysForUser } from "@/lib/attendance-monthly-mongo"
 
 export const dynamic = "force-dynamic"
 
@@ -27,14 +28,12 @@ export default async function AttendancePage() {
   weekStart.setHours(0, 0, 0, 0)
   const queryStart = weekStart.toISOString().split("T")[0] < yesterday ? weekStart.toISOString().split("T")[0] : yesterday
 
-  const [{ data: records }, { data: wfhRecord }] = await Promise.all([
-    supabase
-      .from("attendance")
-      .select("*")
-      .eq("user_id", userId)
-      .gte("work_date", queryStart)
-      .lte("work_date", today)
-      .order("work_date", { ascending: true }),
+  const [records, { data: wfhRecord }] = await Promise.all([
+    listAttendanceDaysForUser(userId, {
+      startDate: queryStart,
+      endDate: today,
+      order: "asc",
+    }),
     supabase
       .from("wfh_records")
       .select("wfh_date, notes, wfh_type")
@@ -74,10 +73,29 @@ export default async function AttendancePage() {
     }
   }
 
+  const clientRecords = (records ?? []).map((r) => ({
+    ...r,
+    break_start: r.break_start ?? null,
+    break_end: r.break_end ?? null,
+    status: r.status ?? "present",
+    running_late: r.status === "late",
+    late_reason: r.status === "late" ? r.notes : null,
+  }))
+  const clientTodayRecord = todayRecord
+    ? {
+        ...todayRecord,
+        break_start: todayRecord.break_start ?? null,
+        break_end: todayRecord.break_end ?? null,
+        status: todayRecord.status ?? "present",
+        running_late: todayRecord.status === "late",
+        late_reason: todayRecord.status === "late" ? todayRecord.notes : null,
+      }
+    : null
+
   return (
     <AttendanceClient
-      records={records ?? []}
-      todayRecord={todayRecord}
+      records={clientRecords}
+      todayRecord={clientTodayRecord}
       userId={userId}
       wfhToday={!!wfhRecord}
       wfhReason={wfhRecord?.notes ?? null}

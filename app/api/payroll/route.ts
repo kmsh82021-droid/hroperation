@@ -18,6 +18,10 @@ import {
 import { canViewTargetCompensation } from '@/lib/rbac'
 import { getUserLeaveBalancesForYear } from '@/lib/leave-balance-server'
 import { fetchBankHolidays } from '@/lib/helpers'
+import {
+  listAttendanceDaysForUser,
+  listAttendanceDaysForUsers,
+} from '@/lib/attendance-monthly-mongo'
 
 export const dynamic = 'force-dynamic'
 
@@ -128,12 +132,11 @@ export async function GET(request: NextRequest) {
       .order('full_name')
     if (scopedIds) profilesQuery = profilesQuery.in('id', scopedIds)
 
-    let attQuery = supabaseAdmin
-      .from('attendance')
-      .select('user_id, work_date, clock_in, clock_out, break_start, break_end, total_hours, status, notes')
-      .gte('work_date', monthStart)
-      .lte('work_date', monthEnd)
-    if (scopedIds) attQuery = attQuery.in('user_id', scopedIds)
+    const attPromise = listAttendanceDaysForUsers({
+      userIds: scopedIds ?? undefined,
+      startDate: monthStart,
+      endDate: monthEnd,
+    })
 
     let leavesQuery = supabaseAdmin
       .from('leave_requests')
@@ -149,14 +152,15 @@ export async function GET(request: NextRequest) {
       .lte('wfh_date', monthEnd)
     if (scopedIds) wfhQuery = wfhQuery.in('user_id', scopedIds)
 
-    const [profilesRes, assignmentsRes, attRes, leavesRes, wfhRes, staffAccess] = await Promise.all([
+    const [profilesRes, assignmentsRes, attData, leavesRes, wfhRes, staffAccess] = await Promise.all([
       profilesQuery,
       sb2.from('employee_job_assignments').select('*').eq('status', 'active'),
-      attQuery,
+      attPromise,
       leavesQuery,
       wfhQuery,
       listAllStaffAccessMap(),
     ])
+    const attRes = { data: attData }
 
     if (assignmentsRes.error && isMissingTableError(assignmentsRes.error)) {
       return NextResponse.json({
@@ -341,14 +345,8 @@ export async function GET(request: NextRequest) {
   const yearStart = `${year}-01-01`
   const yearEnd = `${year}-12-31`
 
-  const [attRes, leavesRes, yearLeavesRes, wfhRes, balancesRes] = await Promise.all([
-    supabaseAdmin
-      .from('attendance')
-      .select('work_date, clock_in, clock_out, break_start, break_end, total_hours, status, notes')
-      .eq('user_id', targetUserId)
-      .gte('work_date', monthStart)
-      .lte('work_date', monthEnd)
-      .order('work_date', { ascending: true }),
+  const [attData, leavesRes, yearLeavesRes, wfhRes, balancesRes] = await Promise.all([
+    listAttendanceDaysForUser(targetUserId, { startDate: monthStart, endDate: monthEnd, order: 'asc' }),
     supabaseAdmin
       .from('leave_requests')
       .select('id, start_date, end_date, leave_type, day_type, days_count, status')
@@ -387,7 +385,7 @@ export async function GET(request: NextRequest) {
     workingDaysPerMonth,
     weeklyOffDays: deriveWeeklyOffDays(workingDaysPerMonth, assignment?.work_timings),
     joinedDate: assignment?.joined_date ?? null,
-    attendanceRecords: (attRes.data || []) as AttendanceRecordInput[],
+    attendanceRecords: attData as AttendanceRecordInput[],
     leaveRequests: (leavesRes.data || []) as LeaveRequestInput[],
     wfhRecords: (wfhRes.data || []) as WfhRecordInput[],
     publicHolidays,

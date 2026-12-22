@@ -65,6 +65,7 @@ export async function createRegularizationRequest(params: {
   targetDate: string
   type: RegularizationType
   reason: string
+  autoApproveBy?: { id: string; name: string } | null
 }): Promise<RegularizationRequestDoc> {
   await ensureIndexes()
   const db = await getMongoDb()
@@ -79,7 +80,14 @@ export async function createRegularizationRequest(params: {
     month_key: params.targetDate.slice(0, 7),
     type: params.type,
     reason: params.reason.trim(),
-    status: 'pending',
+    status: params.autoApproveBy ? 'approved' : 'pending',
+    ...(params.autoApproveBy
+      ? {
+          reviewer_id: params.autoApproveBy.id,
+          reviewer_name: params.autoApproveBy.name,
+          reviewer_note: 'Self-regularized (Authorized Leadership / HR / Manager Role)',
+        }
+      : {}),
     created_at: now,
     updated_at: now,
   }

@@ -21,6 +21,12 @@ import {
   isFounderEmail,
   isValidAccessLevel,
 } from '@/lib/rbac'
+import {
+  deleteMonthlyAttendanceDay,
+  listAttendanceDaysForUsers,
+  parseCompositeAttendanceId,
+  upsertMonthlyAttendanceDay,
+} from '@/lib/attendance-monthly-mongo'
 
 // ── Departments ──────────────────────────────────────────────
 
@@ -620,13 +626,10 @@ export async function updateAttendanceEntry(
   const ctx = await getServerAccessContext()
   if (!ctx || !canEditAttendance(ctx.access.accessLevel)) return { error: 'Unauthorized' }
 
-  const { data: existing } = await supabaseAdmin
-    .from('attendance')
-    .select('user_id')
-    .eq('id', id)
-    .maybeSingle()
+  const parsed = parseCompositeAttendanceId(id)
+  if (!parsed) return { error: 'Invalid attendance record ID.' }
 
-  if (existing?.user_id === ctx.userId && ctx.access.accessLevel !== 'founder') {
+  if (parsed.userId === ctx.userId && ctx.access.accessLevel !== 'founder') {
     return { error: 'Separation of duties: you cannot directly edit your own attendance record.' }
   }
 
@@ -636,12 +639,18 @@ export async function updateAttendanceEntry(
     totalHours = Math.max(0, Math.round(diff * 100) / 100)
   }
 
-  const { error } = await supabaseAdmin
-    .from('attendance')
-    .update({ clock_in: clockIn, clock_out: clockOut, status: status as any, total_hours: totalHours })
-    .eq('id', id)
-
-  if (error) return { error: error.message }
+  try {
+    await upsertMonthlyAttendanceDay({
+      user_id: parsed.userId,
+      work_date: parsed.workDate,
+      clock_in: clockIn,
+      clock_out: clockOut,
+      status,
+      total_hours: totalHours,
+    })
+  } catch (err: any) {
+    return { error: err?.message || 'Failed to update attendance.' }
+  }
 
   revalidatePath('/timesheets')
   return {}
@@ -651,18 +660,18 @@ export async function deleteAttendanceEntry(id: string): Promise<{ error?: strin
   const ctx = await getServerAccessContext()
   if (!ctx || !canEditAttendance(ctx.access.accessLevel)) return { error: 'Unauthorized' }
 
-  const { data: existing } = await supabaseAdmin
-    .from('attendance')
-    .select('user_id')
-    .eq('id', id)
-    .maybeSingle()
+  const parsed = parseCompositeAttendanceId(id)
+  if (!parsed) return { error: 'Invalid attendance record ID.' }
 
-  if (existing?.user_id === ctx.userId && ctx.access.accessLevel !== 'founder') {
+  if (parsed.userId === ctx.userId && ctx.access.accessLevel !== 'founder') {
     return { error: 'Separation of duties: you cannot delete your own attendance record.' }
   }
 
-  const { error } = await supabaseAdmin.from('attendance').delete().eq('id', id)
-  if (error) return { error: error.message }
+  try {
+    await deleteMonthlyAttendanceDay(parsed.userId, parsed.workDate)
+  } catch (err: any) {
+    return { error: err?.message || 'Failed to delete attendance.' }
+  }
 
   revalidatePath('/timesheets')
   return {}
@@ -674,15 +683,24 @@ export async function getAllEmployeesTimesheetData(weeksBack = 4): Promise<{ err
 
   const since = new Date()
   since.setDate(since.getDate() - weeksBack * 7)
+  const startDate = since.toISOString().split('T')[0]
+  const endDate = new Date().toISOString().split('T')[0]
 
-  const { data, error } = await supabaseAdmin
-    .from('attendance')
-    .select('id, work_date, clock_in, clock_out, total_hours, status, user:user_profiles!attendance_user_id_fkey(full_name, display_name, email)')
-    .gte('work_date', since.toISOString().split('T')[0])
-    .order('work_date', { ascending: false })
-
-  if (error) return { error: error.message }
-  return { data: data ?? [] }
+  const [rows, { data: profiles }] = await Promise.all([
+    listAttendanceDaysForUsers({ startDate, endDate, order: 'desc' }),
+    supabaseAdmin.from('user_profiles').select('id, full_name, display_name, email'),
+  ])
+  const profileMap = new Map((profiles ?? []).map((p: any) => [p.id, p]))
+  const data = rows.map((r) => ({
+    id: r.id,
+    work_date: r.work_date,
+    clock_in: r.clock_in,
+    clock_out: r.clock_out,
+    total_hours: r.total_hours,
+    status: r.status,
+    user: profileMap.get(r.user_id) ?? null,
+  }))
+  return { data }
 }
 
 export async function deleteUserAccount(userId: string): Promise<{ success: boolean; error?: string }> {

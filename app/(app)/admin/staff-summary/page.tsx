@@ -4,6 +4,7 @@ import { StaffSummaryClient } from "./staff-summary-client"
 import { getServerAccessContext } from "@/lib/rbac-server"
 import { canViewStaffSummary } from "@/lib/rbac"
 import { getAllWorkSchedules } from "@/lib/actions/schedule"
+import { listAttendanceDaysForUsers } from "@/lib/attendance-monthly-mongo"
 
 export const dynamic = "force-dynamic"
 
@@ -85,13 +86,9 @@ export default async function StaffSummaryPage({
   const [{ data: attendance }, { data: wfhRecords }, { data: leaveRequests }, schedules] =
     userIds.length > 0
       ? await Promise.all([
-          supabaseAdmin
-            .from("attendance")
-            .select("user_id, work_date")
-            .in("user_id", userIds)
-            .gte("work_date", from)
-            .lte("work_date", to)
-            .not("clock_in", "is", null),
+          listAttendanceDaysForUsers({ userIds, startDate: from, endDate: to }).then((rows) => ({
+            data: rows.filter((r) => Boolean(r.clock_in)),
+          })),
           (supabaseAdmin as any)
             .from("wfh_records")
             .select("user_id, wfh_date, wfh_type")

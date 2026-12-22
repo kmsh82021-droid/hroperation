@@ -23,6 +23,7 @@ import {
 } from '@/lib/rbac'
 import { getWorkSchedule } from '@/lib/actions/schedule'
 import { getEmployeeIdForUserInD1 } from '@/lib/offers-d1'
+import { listAttendanceDaysForUser } from '@/lib/attendance-monthly-mongo'
 import { syncLarkDepartmentsToSupabase1 } from '@/lib/lark-sync'
 
 export const dynamic = 'force-dynamic'
@@ -308,13 +309,11 @@ export async function GET(request: NextRequest) {
 
   const [attRes, balRes, reqRes, schedule, jobRes, tasksRes, onboardRes] = await Promise.all([
     canViewOperationalDetails && !founderShielded
-      ? supabaseAdmin
-          .from('attendance')
-          .select('id, work_date, clock_in, clock_out, total_hours, status, early_leave')
-          .eq('user_id', targetUserId)
-          .gte('work_date', thirtyFiveDaysAgo)
-          .order('work_date', { ascending: false })
-          .limit(35)
+      ? listAttendanceDaysForUser(targetUserId, {
+          startDate: thirtyFiveDaysAgo,
+          order: 'desc',
+          limit: 35,
+        }).then((data) => ({ data }))
       : Promise.resolve({ data: [] }),
     canViewOperationalDetails && !founderShielded
       ? supabaseAdmin

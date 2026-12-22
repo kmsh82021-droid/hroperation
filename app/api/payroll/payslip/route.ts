@@ -18,6 +18,7 @@ import {
 } from '@/lib/statutory-profile-mongo'
 import { generatePayslipPdfBuffer } from '@/lib/payslip-pdf'
 import { fetchBankHolidays } from '@/lib/helpers'
+import { listAttendanceDaysForUser } from '@/lib/attendance-monthly-mongo'
 
 export const dynamic = 'force-dynamic'
 
@@ -102,12 +103,7 @@ export async function GET(request: NextRequest) {
           .limit(1)
           .maybeSingle()
       : Promise.resolve({ data: null }),
-    supabaseAdmin
-      .from('attendance')
-      .select('work_date, clock_in, clock_out, break_start, break_end, total_hours, status, notes')
-      .eq('user_id', targetUserId)
-      .gte('work_date', monthStart)
-      .lte('work_date', monthEnd),
+    listAttendanceDaysForUser(targetUserId, { startDate: monthStart, endDate: monthEnd, order: 'asc' }).then((data) => ({ data })),
     (supabaseAdmin as any)
       .from('leave_requests')
       .select('id, start_date, end_date, leave_type, day_type, days_count, status')

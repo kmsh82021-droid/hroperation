@@ -12,6 +12,10 @@ import { getOnboardingAddressApprovalFromD1 } from '@/lib/it-assets-d1'
 import { getMongoDb } from '@/lib/mongodb'
 import { getIstDateString } from '@/lib/payroll'
 import { loadAllHierarchyNodes } from '@/lib/hierarchy-server'
+import {
+  listAttendanceDaysForUsers,
+  upsertMonthlyAttendanceDay,
+} from '@/lib/attendance-monthly-mongo'
 import { addUtcDays } from '@/lib/absconding-engine'
 import {
   evaluateManagerClockInGate,
@@ -168,13 +172,12 @@ export async function POST(request: NextRequest) {
         const lookback7 = addUtcDays(todayIst, -7)
         const db = await getMongoDb()
 
-        const [{ data: repAttRows }, repSubTasks] = await Promise.all([
-          supabaseAdmin
-            .from('attendance')
-            .select('user_id, work_date, clock_in, clock_out')
-            .in('user_id', eligibleReportees)
-            .gte('work_date', lookback7)
-            .lt('work_date', todayIst),
+        const [repAttRows, repSubTasks] = await Promise.all([
+          listAttendanceDaysForUsers({
+            userIds: eligibleReportees,
+            startDate: lookback7,
+            endDate: yesterdayIst,
+          }),
           db
             .collection<SubTaskDoc>('hr_sub_tasks')
             .find(
@@ -188,12 +191,7 @@ export async function POST(request: NextRequest) {
         ])
 
         const attendedUserDates = new Set<string>()
-        for (const r of (repAttRows ?? []) as Array<{
-          user_id: string
-          work_date: string
-          clock_in: string | null
-          clock_out: string | null
-        }>) {
+        for (const r of repAttRows) {
           if (r.clock_in && r.clock_out) {
             attendedUserDates.add(`${r.user_id}::${r.work_date}`)
           }
@@ -254,21 +252,19 @@ export async function POST(request: NextRequest) {
   // Privileged tiers (Founder, Portal Admin, Director, HR Admin) clock in directly without photo or GPS
   if (canBypassFaceAndGps) {
     const nowIso = new Date().toISOString()
-    const { error: attErr } = await (supabaseAdmin as any)
-      .from('attendance')
-      .upsert(
-        {
-          user_id: caller.userId,
-          work_date: today,
-          clock_in: nowIso,
-          status: 'present',
-          notes: `Direct clock-in (${caller.access.tier.label})`,
-        },
-        { onConflict: 'user_id,work_date' }
+    try {
+      await upsertMonthlyAttendanceDay({
+        user_id: caller.userId,
+        work_date: today,
+        clock_in: nowIso,
+        status: 'present',
+        notes: `Direct clock-in (${caller.access.tier.label})`,
+      })
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'Failed to save attendance' },
+        { status: 500 }
       )
-
-    if (attErr) {
-      return NextResponse.json({ error: attErr.message }, { status: 500 })
     }
 
     return NextResponse.json({
@@ -339,44 +335,21 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  // 3. BOTH Location & Face ID matched -> Mark Attendance!
+  // 3. BOTH Location & Face ID matched -> Mark Attendance in packed MongoDB monthly store!
   const nowIso = new Date().toISOString()
-  let { error: attErr } = await (supabaseAdmin as any)
-    .from('attendance')
-    .upsert(
-      {
-        user_id: caller.userId,
-        work_date: today,
-        clock_in: nowIso,
-        status: 'present',
-        clock_in_lat: lat,
-        clock_in_lng: lng,
-        clock_in_distance_m: distanceM,
-        face_match_distance: faceDistance,
-        face_verified: true,
-      },
-      { onConflict: 'user_id,work_date' }
+  try {
+    await upsertMonthlyAttendanceDay({
+      user_id: caller.userId,
+      work_date: today,
+      clock_in: nowIso,
+      status: 'present',
+      notes: `Face ID & GPS Verified (${distanceM}m, score ${faceDistance.toFixed(2)})`,
+    })
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to save attendance' },
+      { status: 500 }
     )
-
-  // Graceful fallback if optional audit columns haven't been added to attendance yet
-  if (attErr && String(attErr.message || '').includes('column')) {
-    const retry = await (supabaseAdmin as any)
-      .from('attendance')
-      .upsert(
-        {
-          user_id: caller.userId,
-          work_date: today,
-          clock_in: nowIso,
-          status: 'present',
-          notes: `Face ID & GPS Verified (${distanceM}m, score ${faceDistance.toFixed(2)})`,
-        },
-        { onConflict: 'user_id,work_date' }
-      )
-    attErr = retry.error
-  }
-
-  if (attErr) {
-    return NextResponse.json({ error: attErr.message }, { status: 500 })
   }
 
   return NextResponse.json({

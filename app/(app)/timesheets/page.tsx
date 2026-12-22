@@ -5,6 +5,7 @@ import { getWorkSchedule } from "@/lib/actions/schedule"
 import { UserSelector } from "./user-selector"
 import { TimesheetsClient } from "./timesheets-client"
 import { DateRangeSelector } from "./date-range-selector"
+import { listAttendanceDaysForUser } from "@/lib/attendance-monthly-mongo"
 
 function defaultRange() {
   const now = new Date()
@@ -57,13 +58,12 @@ export default async function TimesheetsPage({
   const targetUser = canViewAll ? (allUsers.find(u => u.id === targetUserId) ?? { id: targetUserId, name: "Unknown" }) : null
   const viewingName = targetUser?.name ?? "Me"
 
-  const [{ data: records }, { data: wfhRecords }, scheduleData] = await Promise.all([
-    supabaseAdmin
-      .from("attendance")
-      .select("id, work_date, clock_in, clock_out, total_hours, status, early_leave, early_leave_reason, notes")
-      .eq("user_id", targetUserId)
-      .gte("work_date", from)
-      .lte("work_date", to) as any,
+  const [records, { data: wfhRecords }, scheduleData] = await Promise.all([
+    listAttendanceDaysForUser(targetUserId, {
+      startDate: from,
+      endDate: to,
+      order: "asc",
+    }),
     supabaseAdmin
       .from("wfh_records")
       .select("wfh_date, wfh_type")

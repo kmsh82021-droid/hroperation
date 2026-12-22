@@ -21,6 +21,7 @@ import {
   sendEmployeeMisconductNoticeEmail,
   sendManagerAbscondingAlertEmail,
 } from '@/lib/absconding-emails'
+import { listAttendanceDaysForUsers } from '@/lib/attendance-monthly-mongo'
 
 const LOOKBACK_CALENDAR_DAYS = 45
 
@@ -54,11 +55,9 @@ export async function GET(request: Request) {
     supabaseAdmin.from('departments').select('id, name'),
     supabaseAdmin.from('user_roles').select('user_id, role'),
     supabaseAdmin.from('work_schedules').select('user_id, work_days'),
-    supabaseAdmin
-      .from('attendance')
-      .select('user_id, work_date, clock_in, status')
-      .gte('work_date', lookbackStart)
-      .lte('work_date', todayIst),
+    listAttendanceDaysForUsers({ startDate: lookbackStart, endDate: todayIst })
+      .then((data) => ({ data, error: null as { message?: string } | null }))
+      .catch((err) => ({ data: null, error: { message: err instanceof Error ? err.message : String(err) } })),
     (supabaseAdmin as any)
       .from('leave_requests')
       .select('user_id, status, start_date, end_date')

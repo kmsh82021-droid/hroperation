@@ -19,6 +19,7 @@ import {
   sendSeparationOffboardingEmail,
 } from '@/lib/absconding-emails'
 import { fetchBankHolidays } from '@/lib/helpers'
+import { listAttendanceDaysForUser } from '@/lib/attendance-monthly-mongo'
 
 export function addWorkingDaysSkippingSunday(isoDate: string, workingDays: number): string {
   let cursor = isoDate
@@ -75,12 +76,7 @@ export async function computeAutomatedFnf(params: {
           .limit(1)
           .maybeSingle()
       : Promise.resolve({ data: null }),
-    supabaseAdmin
-      .from('attendance')
-      .select('work_date, clock_in, clock_out, break_start, break_end, total_hours, status, notes')
-      .eq('user_id', userId)
-      .gte('work_date', monthStart)
-      .lte('work_date', lastWorkingDay),
+    listAttendanceDaysForUser(userId, { startDate: monthStart, endDate: lastWorkingDay, order: 'asc' }).then((data) => ({ data })),
     (supabaseAdmin as any)
       .from('leave_requests')
       .select('id, start_date, end_date, leave_type, day_type, days_count, status')

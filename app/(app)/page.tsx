@@ -4,6 +4,7 @@ export const dynamic = "force-dynamic"
 import { supabaseAdmin } from "@/lib/supabase/admin"
 import DashboardClient from "./dashboard-client"
 import { getNotifications } from "@/lib/actions/notifications"
+import { listAttendanceDaysForUser } from "@/lib/attendance-monthly-mongo"
 import { getWorkSchedule } from "@/lib/actions/schedule"
 import { calcExpectedHoursThisWeek, scheduledDaysPassedThisWeek, contractedHoursThisWeek } from "@/lib/schedule-helpers"
 import { getServerAccessContext } from "@/lib/rbac-server"
@@ -43,9 +44,14 @@ export default async function DashboardPage() {
     .map((r: any) => String(r.user_id))
     .filter((id: string) => Boolean(id) && id !== userId)
 
+  const tomorrow = new Date()
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  const tomorrowStr = tomorrow.toISOString().split("T")[0]
+  const attStartStr =
+    weekStartStr < thirtyDaysAgoStr.slice(0, 10) ? weekStartStr : thirtyDaysAgoStr.slice(0, 10)
+
   const [
-    { data: todayAttArr },
-    { data: weekAtt },
+    allRecentAtt,
     leaveBalancesResult,
     pendingLeave,
     { count: myPendingLeave },
@@ -53,20 +59,12 @@ export default async function DashboardPage() {
     { count: visitorsCount },
     { data: diaryRemindersRaw },
     notifResult,
-    { data: monthlyAttRaw },
   ] = await Promise.all([
-    supabaseAdmin
-      .from("attendance")
-      .select("clock_in, clock_out, work_date, status")
-      .eq("user_id", userId)
-      .eq("work_date", today)
-      .order("clock_in", { ascending: false })
-      .limit(1),
-    supabaseAdmin
-      .from("attendance")
-      .select("total_hours, clock_in, clock_out")
-      .eq("user_id", userId)
-      .gte("work_date", weekStartStr),
+    listAttendanceDaysForUser(userId, {
+      startDate: attStartStr,
+      endDate: tomorrowStr,
+      order: "asc",
+    }),
     getUserLeaveBalancesForYear(userId, currentYear),
     isAdmin
       ? supabaseAdmin
@@ -119,13 +117,15 @@ export default async function DashboardPage() {
         setTimeout(() => resolve({ notifications: [], badgeCount: 0 }), 2500)
       ),
     ]),
-    supabaseAdmin
-      .from("attendance")
-      .select("work_date, clock_in, clock_out, total_hours, status")
-      .eq("user_id", userId)
-      .gte("work_date", thirtyDaysAgoStr.slice(0, 10))
-      .lte("work_date", today),
   ])
+
+  const todayAttArr = allRecentAtt.filter((r) => r.work_date === today)
+  const weekAtt = allRecentAtt.filter((r) => r.work_date >= weekStartStr && r.work_date <= today)
+  const monthlyAttRaw = allRecentAtt.filter(
+    (r) => r.work_date >= thirtyDaysAgoStr.slice(0, 10) && r.work_date <= today
+  )
+  const tomorrowLateRecord =
+    allRecentAtt.find((r) => r.work_date === tomorrowStr && r.status === "late") ?? null
 
   const enrichedBalances = leaveBalancesResult.balances
 
@@ -168,17 +168,6 @@ export default async function DashboardPage() {
   const { passed: scheduledDaysPassed, total: scheduledDaysTotal } = scheduledDaysPassedThisWeek(userSchedule)
 
   const notifications = notifResult.notifications
-
-  const tomorrow = new Date()
-  tomorrow.setDate(tomorrow.getDate() + 1)
-  const tomorrowStr = tomorrow.toISOString().split("T")[0]
-  const { data: tomorrowLateRecord } = await supabaseAdmin
-    .from("attendance")
-    .select("id, notes, status")
-    .eq("user_id", userId)
-    .eq("work_date", tomorrowStr)
-    .eq("status", "late" as any)
-    .maybeSingle()
 
   return (
     <DashboardClient

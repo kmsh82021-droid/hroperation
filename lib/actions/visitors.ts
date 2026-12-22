@@ -5,6 +5,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin'
 import { writeAuditLog } from '@/lib/audit'
 import { generateVisitorReferenceCode } from '@/lib/helpers'
 import { sendVisitorBookingEmail } from '@/lib/email'
+import { listAttendanceDaysForUsers } from '@/lib/attendance-monthly-mongo'
 
 export async function lookupVisitorByName(name: string): Promise<{
     found: boolean
@@ -105,13 +106,13 @@ export async function getStaffForKiosk(): Promise<{ id: string; full_name: strin
     }
     const visibleStaff = staff.filter(s => !kioskHiddenSet.has(s.id))
 
-    // 2. Get today's attendance and WFH records in parallel
-    const [{ data: attendance }, { data: wfhRecords }] = await Promise.all([
-        supabaseAdmin.from('attendance').select('user_id, clock_in, clock_out').eq('work_date', todayStr),
+    // 2. Get today's attendance and WFH records in parallel (attendance from MongoDB packed monthly store)
+    const [attendance, { data: wfhRecords }] = await Promise.all([
+        listAttendanceDaysForUsers({ startDate: todayStr, endDate: todayStr }),
         supabaseAdmin.from('wfh_records').select('user_id').eq('wfh_date', todayStr),
     ])
 
-    const attendanceMap = new Map(attendance?.map(a => [a.user_id, a]) || [])
+    const attendanceMap = new Map(attendance.map(a => [a.user_id, a]))
     const wfhSet = new Set(wfhRecords?.map((w: any) => w.user_id) || [])
 
     return visibleStaff.map(s => {

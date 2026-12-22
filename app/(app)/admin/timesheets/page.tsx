@@ -4,6 +4,7 @@ import { TimesheetsClient } from "@/app/(app)/timesheets/timesheets-client"
 import { DateRangeSelector } from "@/app/(app)/timesheets/date-range-selector"
 import { getWorkSchedule } from "@/lib/actions/schedule"
 import { getServerAccessContext } from "@/lib/rbac-server"
+import { listAttendanceDaysForUser } from "@/lib/attendance-monthly-mongo"
 
 export const dynamic = "force-dynamic"
 
@@ -30,12 +31,7 @@ export default async function AdminMyTimesheetPage({
   const userId = caller.userId
 
   const [{ data: records }, { data: wfhRecords }, scheduleData] = await Promise.all([
-    supabaseAdmin
-      .from("attendance")
-      .select("id, work_date, clock_in, clock_out, total_hours, status, early_leave, early_leave_reason, notes")
-      .eq("user_id", userId)
-      .gte("work_date", from)
-      .lte("work_date", to),
+    listAttendanceDaysForUser(userId, { startDate: from, endDate: to, order: "desc" }).then((data) => ({ data })),
     supabaseAdmin
       .from("wfh_records")
       .select("wfh_date, wfh_type")

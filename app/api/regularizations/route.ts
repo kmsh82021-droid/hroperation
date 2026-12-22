@@ -12,10 +12,38 @@ import {
 } from '@/lib/regularization-mongo'
 import { sendEmail } from '@/lib/email'
 import { escapeHtml } from '@/lib/security-utils'
+import { upsertMonthlyAttendanceDay } from '@/lib/attendance-monthly-mongo'
 
 export const dynamic = 'force-dynamic'
 
 const HR_ADMIN_LEVELS = new Set(['founder', 'admin', 'director', 'hr_admin'])
+// Roles permitted to self-regularize their own attendance with immediate auto-approval:
+// Founder, Admin, Director, HR Admin (HRBP), and Manager.
+const SELF_REGULARIZE_LEVELS = new Set(['founder', 'admin', 'director', 'hr_admin', 'manager'])
+const QUOTA_EXEMPT_LEVELS = new Set(['founder', 'admin', 'director', 'hr_admin'])
+
+async function creditRegularizedAttendance(params: {
+  userId: string
+  targetDate: string
+  type: RegularizationType
+  approvedByName: string
+}): Promise<void> {
+  const hours = params.type === 'half_day' ? 4.5 : 9
+  const clockInIso = `${params.targetDate}T03:30:00.000Z` // 9:00 AM IST
+  const clockOutIso =
+    params.type === 'half_day'
+      ? `${params.targetDate}T08:00:00.000Z` // 1:30 PM IST
+      : `${params.targetDate}T12:30:00.000Z` // 6:00 PM IST
+  await upsertMonthlyAttendanceDay({
+    user_id: params.userId,
+    work_date: params.targetDate,
+    clock_in: clockInIso,
+    clock_out: clockOutIso,
+    total_hours: hours,
+    status: params.type === 'half_day' ? 'half_day' : 'present',
+    notes: `Regularized (${params.type === 'half_day' ? 'Half Day' : 'Full Day'}) — Approved by ${params.approvedByName}`,
+  })
+}
 
 async function getEmployeeMonthlyRegularizationQuota(email: string): Promise<number> {
   try {
@@ -41,6 +69,8 @@ export async function GET(request: NextRequest) {
 
   const monthKey = new URL(request.url).searchParams.get('month')?.trim() || undefined
   const isHrAdmin = HR_ADMIN_LEVELS.has(caller.access.accessLevel)
+  const canSelfRegularize = SELF_REGULARIZE_LEVELS.has(caller.access.accessLevel)
+  const isQuotaExempt = QUOTA_EXEMPT_LEVELS.has(caller.access.accessLevel)
 
   const [requests, quota] = await Promise.all([
     listRegularizationRequests({
@@ -59,8 +89,10 @@ export async function GET(request: NextRequest) {
     requests,
     quota,
     usedThisMonth,
-    remainingThisMonth: Math.max(0, quota - usedThisMonth),
+    remainingThisMonth: isQuotaExempt ? 999 : Math.max(0, quota - usedThisMonth),
     canReviewAll: isHrAdmin,
+    canSelfRegularize,
+    isQuotaExempt,
   })
 }
 
@@ -89,12 +121,14 @@ export async function POST(request: NextRequest) {
   }
 
   const monthKey = targetDate.slice(0, 7)
+  const canSelfRegularize = SELF_REGULARIZE_LEVELS.has(caller.access.accessLevel)
+  const isQuotaExempt = QUOTA_EXEMPT_LEVELS.has(caller.access.accessLevel)
   const [quota, used] = await Promise.all([
     getEmployeeMonthlyRegularizationQuota(caller.email),
     countMonthlyRegularizations(caller.userId, monthKey),
   ])
 
-  if (used >= quota) {
+  if (!isQuotaExempt && used >= quota) {
     return NextResponse.json(
       {
         error: `Monthly attendance regularization limit reached (${used}/${quota} used for ${monthKey}).`,
@@ -117,22 +151,38 @@ export async function POST(request: NextRequest) {
       .maybeSingle(),
   ])
 
+  const approverName = profile?.full_name || caller.displayName
   const created = await createRegularizationRequest({
     userId: caller.userId,
-    employeeName: profile?.full_name || caller.displayName,
+    employeeName: approverName,
     employeeEmail: profile?.email || caller.email,
     managerId: (approverRow as { approver_id?: string } | null)?.approver_id ?? null,
     targetDate,
     type,
     reason,
+    autoApproveBy: canSelfRegularize ? { id: caller.userId, name: approverName } : null,
   })
+
+  if (canSelfRegularize) {
+    try {
+      await creditRegularizedAttendance({
+        userId: caller.userId,
+        targetDate,
+        type,
+        approvedByName: approverName,
+      })
+    } catch {
+      // Non-fatal
+    }
+  }
 
   return NextResponse.json({
     success: true,
+    autoApproved: canSelfRegularize,
     request: created,
     quota,
     usedThisMonth: used + 1,
-    remainingThisMonth: Math.max(0, quota - (used + 1)),
+    remainingThisMonth: isQuotaExempt ? 999 : Math.max(0, quota - (used + 1)),
   })
 }
 
@@ -162,13 +212,15 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'Regularization request not found.' }, { status: 404 })
   }
 
-  if (existing.user_id === caller.userId && caller.access.accessLevel !== 'founder') {
+  const canSelfRegularize = SELF_REGULARIZE_LEVELS.has(caller.access.accessLevel)
+  const isSelfRequest = existing.user_id === caller.userId
+  if (isSelfRequest && !canSelfRegularize) {
     return NextResponse.json({ error: 'You cannot review your own regularization request.' }, { status: 403 })
   }
 
   const isHrAdmin = HR_ADMIN_LEVELS.has(caller.access.accessLevel)
   const isDirectManager = existing.manager_id === caller.userId
-  if (!isHrAdmin && !isDirectManager) {
+  if (!isHrAdmin && !isDirectManager && !(isSelfRequest && canSelfRegularize)) {
     return NextResponse.json(
       { error: 'Only the Direct Reporting Manager or HR/Admin can review this request.' },
       { status: 403 }
@@ -187,26 +239,14 @@ export async function PATCH(request: NextRequest) {
 
   let misconductCaseId: string | null = null
   if (action === 'approve') {
-    // Credit regularized day in SB1 attendance so payroll & efficiency include it
+    // Credit regularized day in packed MongoDB monthly attendance store
     try {
-      const hours = existing.type === 'half_day' ? 4.5 : 9
-      const clockInIso = `${existing.target_date}T03:30:00.000Z` // 9:00 AM IST
-      const clockOutIso =
-        existing.type === 'half_day'
-          ? `${existing.target_date}T08:00:00.000Z` // 1:30 PM IST
-          : `${existing.target_date}T12:30:00.000Z` // 6:00 PM IST
-      await (supabaseAdmin as any).from('attendance').upsert(
-        {
-          user_id: existing.user_id,
-          work_date: existing.target_date,
-          clock_in: clockInIso,
-          clock_out: clockOutIso,
-          total_hours: hours,
-          status: 'present',
-          notes: `Regularized (${existing.type === 'half_day' ? 'Half Day' : 'Full Day'}) — Approved by ${caller.displayName}`,
-        },
-        { onConflict: 'user_id,work_date' }
-      )
+      await creditRegularizedAttendance({
+        userId: existing.user_id,
+        targetDate: existing.target_date,
+        type: existing.type,
+        approvedByName: caller.displayName,
+      })
     } catch {
       // Non-fatal
     }

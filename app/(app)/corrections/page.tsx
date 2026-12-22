@@ -72,6 +72,8 @@ export default function RegularizationPage() {
   const [usedThisMonth, setUsedThisMonth] = useState(0)
   const [remainingThisMonth, setRemainingThisMonth] = useState(2)
   const [canReviewAll, setCanReviewAll] = useState(false)
+  const [canSelfRegularize, setCanSelfRegularize] = useState(false)
+  const [isQuotaExempt, setIsQuotaExempt] = useState(false)
 
   // Employee submission form
   const [targetDate, setTargetDate] = useState(() => new Date().toISOString().slice(0, 10))
@@ -95,6 +97,8 @@ export default function RegularizationPage() {
         setUsedThisMonth(Number(data.usedThisMonth ?? 0))
         setRemainingThisMonth(Number(data.remainingThisMonth ?? 0))
         setCanReviewAll(Boolean(data.canReviewAll))
+        setCanSelfRegularize(Boolean(data.canSelfRegularize))
+        setIsQuotaExempt(Boolean(data.isQuotaExempt))
       } else {
         toast.error(data.error || "Could not load regularization requests.")
       }
@@ -111,7 +115,7 @@ export default function RegularizationPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (remainingThisMonth <= 0) {
+    if (!isQuotaExempt && remainingThisMonth <= 0) {
       toast.error(`Monthly regularization limit reached (${usedThisMonth}/${quota}).`)
       return
     }
@@ -135,7 +139,11 @@ export default function RegularizationPage() {
         toast.error(data.error || "Failed to submit regularization request.")
         return
       }
-      toast.success("Attendance regularization request submitted to your Direct Manager.")
+      toast.success(
+        data.autoApproved
+          ? "Attendance self-regularized & credited immediately ✓"
+          : "Attendance regularization request submitted to your Direct Manager."
+      )
       setReason("")
       await loadData()
     } finally {
@@ -188,13 +196,25 @@ export default function RegularizationPage() {
           </p>
         </div>
         <div className="rounded-xl border border-border bg-card px-4 py-2 text-xs">
-          <span className="text-muted-foreground">Monthly Quota: </span>
-          <strong className="text-foreground">
-            {usedThisMonth} / {quota} used
-          </strong>
-          <span className="ml-2 text-emerald-500 font-semibold">
-            ({remainingThisMonth} left)
-          </span>
+          {isQuotaExempt ? (
+            <>
+              <span className="text-muted-foreground">Leadership Mode: </span>
+              <strong className="text-emerald-500">Self-Regularization Enabled (Unlimited)</strong>
+            </>
+          ) : (
+            <>
+              <span className="text-muted-foreground">Monthly Quota: </span>
+              <strong className="text-foreground">
+                {usedThisMonth} / {quota} used
+              </strong>
+              <span className="ml-2 text-emerald-500 font-semibold">
+                ({remainingThisMonth} left)
+              </span>
+              {canSelfRegularize && (
+                <span className="ml-2 text-sky-400 font-semibold">· Auto-Approved</span>
+              )}
+            </>
+          )}
         </div>
       </div>
 
@@ -254,12 +274,14 @@ export default function RegularizationPage() {
             onChange={(e) => setReason(e.target.value)}
           />
         </div>
-        <Button type="submit" disabled={submitting || remainingThisMonth <= 0}>
+        <Button type="submit" disabled={submitting || (!isQuotaExempt && remainingThisMonth <= 0)}>
           {submitting
             ? "Submitting..."
-            : remainingThisMonth <= 0
+            : !isQuotaExempt && remainingThisMonth <= 0
               ? `Monthly Limit Reached (${usedThisMonth}/${quota})`
-              : "Submit Regularization Request"}
+              : canSelfRegularize
+                ? "Regularize My Attendance (Auto-Approved)"
+                : "Submit Regularization Request"}
         </Button>
       </form>
 
@@ -302,6 +324,19 @@ export default function RegularizationPage() {
                     </p>
                   )}
                 </div>
+                {canSelfRegularize && r.status === "pending" && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      size="sm"
+                      disabled={busyId === r.id}
+                      onClick={() => handleReview(r.id, "approve")}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                      Approve Now (Self-Regularize)
+                    </Button>
+                  </div>
+                )}
               </div>
             ))
           )}

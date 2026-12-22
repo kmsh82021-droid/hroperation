@@ -12,6 +12,7 @@ import {
   type DailyAttendanceInput,
   type MonthlyBitmapEncoded,
 } from '@/lib/attendance-bitmap'
+import { upsertMonthlyAttendanceDay } from '@/lib/attendance-monthly-mongo'
 
 export interface MonthlyAttendanceArchiveDoc extends MonthlyBitmapEncoded {
   user_id: string
@@ -64,9 +65,9 @@ export async function listMonthlyAttendanceBitmaps(
 }
 
 /**
- * Rolls up all SB1 `attendance` rows older than `keepDays` (default 60 days,
- * aligned strictly to completed calendar months) into 1-row-per-month packed
- * bitmaps in MongoDB, then safely prunes the archived daily rows from SB1.
+ * Migrates any legacy SB1 `attendance` rows into MongoDB `hr_attendance_monthly`
+ * (and `hr_attendance_monthly_bitmaps` archive), then safely prunes the migrated
+ * daily rows from SB1. Pass `keepDays: 0` after deploy to drain SB1 to 0 rows.
  */
 export async function archiveAndPruneOldAttendance(options?: {
   keepDays?: number
@@ -79,17 +80,23 @@ export async function archiveAndPruneOldAttendance(options?: {
   dryRun: boolean
 }> {
   await ensureIndexes()
-  const keepDays = Math.max(35, Number(options?.keepDays ?? 60))
+  const rawKeep = options?.keepDays !== undefined ? Number(options.keepDays) : 60
+  const keepDays = Number.isFinite(rawKeep) ? Math.max(0, rawKeep) : 60
   const dryRun = Boolean(options?.dryRun)
 
-  // Compute the 1st of the month containing (today - keepDays) so we ONLY archive full completed months
-  const rawCutoff = new Date(Date.now() - keepDays * 24 * 60 * 60 * 1000)
-  const monthStartCutoff = new Date(Date.UTC(rawCutoff.getUTCFullYear(), rawCutoff.getUTCMonth(), 1))
-  const cutoffDate = monthStartCutoff.toISOString().slice(0, 10)
+  let cutoffDate: string
+  if (keepDays === 0) {
+    // Drain ALL legacy SB1 attendance rows into MongoDB `hr_attendance_monthly`
+    cutoffDate = '9999-12-31'
+  } else {
+    const rawCutoff = new Date(Date.now() - keepDays * 24 * 60 * 60 * 1000)
+    const monthStartCutoff = new Date(Date.UTC(rawCutoff.getUTCFullYear(), rawCutoff.getUTCMonth(), 1))
+    cutoffDate = monthStartCutoff.toISOString().slice(0, 10)
+  }
 
   const { data: oldRows, error } = await supabaseAdmin
     .from('attendance')
-    .select('id, user_id, work_date, clock_in, clock_out, total_hours, status, notes')
+    .select('id, user_id, work_date, clock_in, clock_out, break_start, break_end, total_hours, status, notes, early_leave')
     .lt('work_date', cutoffDate)
     .order('work_date', { ascending: true })
     .limit(5000)
@@ -98,13 +105,21 @@ export async function archiveAndPruneOldAttendance(options?: {
     throw new Error(`Failed to fetch old SB1 attendance rows: ${error.message}`)
   }
 
-  const rows = (oldRows ?? []) as Array<DailyAttendanceInput & { id: string; user_id: string }>
+  const rows = (oldRows ?? []) as Array<
+    DailyAttendanceInput & {
+      id: string
+      user_id: string
+      break_start?: string | null
+      break_end?: string | null
+      early_leave?: boolean | null
+    }
+  >
   if (rows.length === 0) {
     return { cutoffDate, monthsArchived: 0, rowsScanned: 0, rowsPruned: 0, dryRun }
   }
 
   // Group by user_id + YYYY-MM
-  const buckets = new Map<string, Array<DailyAttendanceInput & { id: string; user_id: string }>>()
+  const buckets = new Map<string, typeof rows>()
   for (const r of rows) {
     if (!r.user_id || !r.work_date || r.work_date.length < 7) continue
     const key = `${r.user_id}::${r.work_date.slice(0, 7)}`
@@ -136,13 +151,28 @@ export async function archiveAndPruneOldAttendance(options?: {
     }
 
     if (!dryRun) {
-      // 1. Persist compressed 31-byte bitmap in MongoDB FIRST (atomic upsert)
+      // 1. Persist every row into the active packed monthly store (`hr_attendance_monthly`) FIRST
+      for (const r of bucketRows) {
+        await upsertMonthlyAttendanceDay({
+          user_id: r.user_id,
+          work_date: r.work_date,
+          clock_in: r.clock_in ?? null,
+          clock_out: r.clock_out ?? null,
+          break_start: r.break_start ?? null,
+          break_end: r.break_end ?? null,
+          total_hours: r.total_hours ?? null,
+          status: r.status ?? null,
+          notes: r.notes ?? null,
+          early_leave: r.early_leave ?? null,
+        })
+      }
+      // 2. Also persist compressed 31-byte bitmap archive snapshot
       await col.updateOne(
         { user_id: userId, month_key: monthKey },
         { $set: doc },
         { upsert: true }
       )
-      // 2. ONLY AFTER archive write succeeds, prune those daily rows from SB1
+      // 3. ONLY AFTER both MongoDB writes succeed, prune those daily rows from SB1
       const idsToDelete = bucketRows.map((r) => r.id).filter(Boolean)
       if (idsToDelete.length > 0) {
         const { error: delErr } = await supabaseAdmin

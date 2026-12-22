@@ -307,16 +307,23 @@ export default function AttendanceClient({
 
     const handleBreak = () => {
         startTransition(async () => {
-            const now = new Date().toISOString()
-            const update = onBreak
-                ? { break_end: now }
-                : { break_start: now }
-            const { error } = await supabase.from("attendance")
-                .update(update)
-                .eq("user_id", userId).eq("work_date", today)
-            if (error) { toast.error(error.message); return }
-            setOnBreak(!onBreak)
-            toast.success(onBreak ? "Break ended" : "Break started")
+            try {
+                const res = await fetch("/api/attendance/break", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        action: onBreak ? "end" : "start",
+                        work_date: todayRecord?.work_date || today,
+                    }),
+                })
+                const json = await res.json().catch(() => ({}))
+                if (!res.ok) { toast.error(json.error || "Could not update break"); return }
+                setOnBreak(!onBreak)
+                toast.success(onBreak ? "Break ended" : "Break started")
+                router.refresh()
+            } catch {
+                toast.error("Network error while updating break")
+            }
         })
     }
 

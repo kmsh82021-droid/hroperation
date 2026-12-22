@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin"
 import { redirect } from "next/navigation"
 import RollCallClient from "./roll-call-client"
 import { getCurrentUser } from "@/lib/actions/auth"
+import { listAttendanceDaysForUsers } from "@/lib/attendance-monthly-mongo"
 
 export default async function RollCallPage() {
     const _authCtx = await getCurrentUser()
@@ -18,24 +19,29 @@ export default async function RollCallPage() {
 
     const todayStr = new Date().toISOString().split("T")[0]
 
-    // Query 1: Active Staff
-    // In Supabase, joining attendance and user_profiles is best done from the side holding the fkey.
-    // We want all users who are currently checked in (clock_in != null, clock_out == null) for today.
-    const { data: attendanceRaw } = await supabaseAdmin
-        .from("attendance")
-        .select("clock_in, user_profiles:user_id(id, full_name, department_id, departments:department_id(name), phone, desk_extension)")
-        .eq("work_date", todayStr)
-        .not("clock_in", "is", null)
-        .is("clock_out", null)
+    // Query 1: Active Staff (currently checked in today from MongoDB packed monthly store)
+    const todayAtt = await listAttendanceDaysForUsers({ startDate: todayStr, endDate: todayStr })
+    const checkedInToday = todayAtt.filter((a) => a.clock_in && !a.clock_out)
+    const checkedInIds = checkedInToday.map((a) => a.user_id)
+    const { data: checkedInProfiles } = checkedInIds.length > 0
+        ? await supabaseAdmin
+            .from("user_profiles")
+            .select("id, full_name, department_id, departments:department_id(name), phone, desk_extension")
+            .in("id", checkedInIds)
+        : { data: [] as any[] }
+    const profileMap = new Map((checkedInProfiles || []).map((p: any) => [p.id, p]))
 
-    const activeStaff = (attendanceRaw || []).map((a: any) => ({
-        id: a.user_profiles?.id || 'unknown',
-        full_name: a.user_profiles?.full_name || 'Unknown',
-        department: a.user_profiles?.departments?.name || 'General',
-        phone: a.user_profiles?.phone || '',
-        extension: a.user_profiles?.desk_extension || '',
-        clock_in: a.clock_in
-    }))
+    const activeStaff = checkedInToday.map((a) => {
+        const prof: any = profileMap.get(a.user_id)
+        return {
+            id: prof?.id || a.user_id || 'unknown',
+            full_name: prof?.full_name || 'Unknown',
+            department: prof?.departments?.name || 'General',
+            phone: prof?.phone || '',
+            extension: prof?.desk_extension || '',
+            clock_in: a.clock_in as string
+        }
+    })
 
     // Query 2: Active Visitors
     const { data: visitorsRaw } = await supabaseAdmin

@@ -6,6 +6,7 @@ import { sendMissingAttendanceEmail, sendMissingAttendanceAccountsEmail } from '
 import { getEmailFlags } from '@/lib/actions/app-settings'
 import { fetchBankHolidays } from '@/lib/helpers'
 import { isBankHoliday } from '@/lib/schedule-helpers'
+import { listAttendanceDaysForUsers } from '@/lib/attendance-monthly-mongo'
 
 // Runs Mon–Fri at 7pm UK time
 // Finds staff with NO record for the day (no clock-in, no leave, no calendar leave, no WFH)
@@ -90,15 +91,14 @@ export async function GET(request: Request) {
 
     const workingIds = workingToday.map(s => s.id)
 
-    // 2. Who clocked in today (any attendance record)
-    const { data: attendanceRaw } = await supabaseAdmin
-        .from('attendance')
-        .select('user_id')
-        .eq('work_date', today)
-        .in('user_id', workingIds)
-        .returns<any[]>()
+    // 2. Who clocked in today (any attendance record from MongoDB packed monthly store)
+    const attendanceRaw = await listAttendanceDaysForUsers({
+        userIds: workingIds,
+        startDate: today,
+        endDate: today,
+    })
 
-    const clockedInIds = new Set<string>((attendanceRaw ?? []).map((r: any) => r.user_id))
+    const clockedInIds = new Set<string>(attendanceRaw.map((r) => r.user_id))
 
     // 3. Who has approved leave today
     const { data: leaveRaw } = await (supabaseAdmin as any)

@@ -6,6 +6,7 @@ import { sendAbsentReminderEmail } from '@/lib/email'
 import { getEmailFlags } from '@/lib/actions/app-settings'
 import { fetchBankHolidays } from '@/lib/helpers'
 import { isBankHoliday } from '@/lib/schedule-helpers'
+import { listAttendanceDaysForUsers } from '@/lib/attendance-monthly-mongo'
 
 // Runs Mon–Fri at 10am UK time (9am UTC during BST, 10am UTC during GMT)
 // Sends a reminder to any active staff member who:
@@ -89,18 +90,17 @@ export async function GET(request: Request) {
 
     const workingIds = workingToday.map(s => s.id)
 
-    // 2. Who clocked in today
-    const { data: attendanceRaw } = await supabaseAdmin
-        .from('attendance')
-        .select('user_id, running_late')
-        .eq('work_date', today)
-        .in('user_id', workingIds)
-        .returns<any[]>()
+    // 2. Who clocked in today (from MongoDB packed monthly store)
+    const attendanceRaw = await listAttendanceDaysForUsers({
+        userIds: workingIds,
+        startDate: today,
+        endDate: today,
+    })
 
     const clockedInIds = new Set<string>()
     const runningLateIds = new Set<string>()
-    for (const row of (attendanceRaw ?? []) as any[]) {
-        if (row.running_late) runningLateIds.add(row.user_id)
+    for (const row of attendanceRaw) {
+        if (row.status === 'late') runningLateIds.add(row.user_id)
         else clockedInIds.add(row.user_id)
     }
 

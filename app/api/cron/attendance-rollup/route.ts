@@ -22,7 +22,8 @@ export async function GET(request: NextRequest) {
 
   const url = new URL(request.url)
   const dryRun = url.searchParams.get('dryRun') === '1'
-  const keepDays = Number(url.searchParams.get('keepDays')) || 60
+  const keepParam = url.searchParams.get('keepDays')
+  const keepDays = keepParam !== null && keepParam.trim() !== '' && Number.isFinite(Number(keepParam)) ? Number(keepParam) : 60
 
   try {
     const result = await archiveAndPruneOldAttendance({ keepDays, dryRun })
