@@ -41,17 +41,10 @@ export default async function CalendarPage(
   const calStartStr = format(calendarStart, "yyyy-MM-dd")
   const calEndStr = format(calendarEnd, "yyyy-MM-dd")
 
-  // Strict RBAC scope: Employees see ONLY their own attendance/WFH; Managers see own + direct reportees; Admin/HR/Founder see all
-  let allowedUserIds: string[] | null = null
-  if (!isAdmin && !isReception) {
-    const { data: reportRows } = await supabaseAdmin
-      .from("user_approvers")
-      .select("user_id")
-      .eq("approver_id", user.id)
-    const reportIds = (reportRows ?? []).map((r: { user_id: string }) => r.user_id).filter(Boolean)
-    allowedUserIds = Array.from(new Set([user.id, ...reportIds]))
-  }
-
+  // Personal attendance privacy: /calendar shows ONLY the signed-in user's own
+  // attendance (Present/Absent), running-late, WFH, and approved leaves alongside
+  // shared Public Holidays and Company Team Events. Managers/Founder/HR inspect
+  // other staff attendance inside /directory or Payroll.
   const { data: dbEvents } = await supabase
     .from("calendar_events")
     .select("*")
@@ -70,13 +63,12 @@ export default async function CalendarPage(
       user_id: null as string | null,
     }))
 
-  let wfhQuery = supabaseAdmin
+  const { data: wfhRecords } = await supabaseAdmin
     .from("wfh_records")
     .select("user_id, wfh_date, wfh_type, user_profiles:user_id(full_name, display_name)")
+    .eq("user_id", user.id)
     .gte("wfh_date", calStartStr)
     .lte("wfh_date", calEndStr)
-  if (allowedUserIds) wfhQuery = wfhQuery.in("user_id", allowedUserIds)
-  const { data: wfhRecords } = await wfhQuery
 
   const wfhTypeLabel = (t: string) => {
     if (t === 'half_am') return 'Morning'
@@ -100,15 +92,15 @@ export default async function CalendarPage(
     }
   })
 
-  // Running late entries (live SB1 uses status='late' + notes, no running_late/late_reason columns)
-  let runningLateQuery = supabaseAdmin
+  // Running late entries (strictly signed-in user only)
+  const { data: runningLateRecords } = await supabaseAdmin
     .from("attendance")
     .select("user_id, work_date, notes, user_profiles:user_id(full_name, display_name)")
+    .eq("user_id", user.id)
     .eq("status", "late")
     .gte("work_date", calStartStr)
     .lte("work_date", calEndStr)
-  if (allowedUserIds) runningLateQuery = runningLateQuery.in("user_id", allowedUserIds)
-  const { data: runningLateRecords } = await runningLateQuery.returns<any[]>()
+    .returns<any[]>()
 
   const runningLateEvents = (runningLateRecords ?? []).map((r: any) => {
     const profile = r.user_profiles as any
@@ -123,15 +115,15 @@ export default async function CalendarPage(
     }
   })
 
-  // Attendance duration records (9h target: >=9h => 9/9 green P, <9h => X/9 red A)
-  let attQuery = supabaseAdmin
+  // Attendance duration records (strictly signed-in user only; 9h target: >=9h => 9/9 green P, <9h => X/9 red A)
+  const { data: attendanceRecords } = await supabaseAdmin
     .from("attendance")
     .select("id, user_id, work_date, clock_in, clock_out, total_hours, status, user_profiles:user_id(full_name, display_name)")
+    .eq("user_id", user.id)
     .not("clock_in", "is", null)
     .gte("work_date", calStartStr)
     .lte("work_date", calEndStr)
-  if (allowedUserIds) attQuery = attQuery.in("user_id", allowedUserIds)
-  const { data: attendanceRecords } = await attQuery.returns<any[]>()
+    .returns<any[]>()
 
   const attendanceEvents = (attendanceRecords ?? []).map((r: any) => {
     const profile = r.user_profiles as any
@@ -152,6 +144,7 @@ export default async function CalendarPage(
   const { data: approvedLeaves } = await supabaseAdmin
     .from("leave_requests")
     .select("id, leave_type, start_date, end_date, day_type, employee:user_profiles!leave_requests_user_id_fkey(full_name, display_name)")
+    .eq("user_id", user.id)
     .eq("status", "approved")
     .lte("start_date", calEndStr)
     .gte("end_date", calStartStr)

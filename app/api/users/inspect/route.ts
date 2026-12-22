@@ -307,13 +307,15 @@ export async function GET(request: NextRequest) {
   const thirtyFiveDaysAgo = new Date(Date.now() - 35 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
 
   const [attRes, balRes, reqRes, schedule, jobRes, tasksRes, onboardRes] = await Promise.all([
-    supabaseAdmin
-      .from('attendance')
-      .select('id, work_date, clock_in, clock_out, total_hours, status, early_leave')
-      .eq('user_id', targetUserId)
-      .gte('work_date', thirtyFiveDaysAgo)
-      .order('work_date', { ascending: false })
-      .limit(35),
+    canViewOperationalDetails && !founderShielded
+      ? supabaseAdmin
+          .from('attendance')
+          .select('id, work_date, clock_in, clock_out, total_hours, status, early_leave')
+          .eq('user_id', targetUserId)
+          .gte('work_date', thirtyFiveDaysAgo)
+          .order('work_date', { ascending: false })
+          .limit(35)
+      : Promise.resolve({ data: [] }),
     canViewOperationalDetails && !founderShielded
       ? supabaseAdmin
           .from('leave_balances')
