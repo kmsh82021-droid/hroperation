@@ -1,12 +1,16 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
+import { toast } from "sonner"
 import {
   CalendarCheck2,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   ListTodo,
+  Loader2,
   Lock,
   Plus,
   RotateCcw,
@@ -54,6 +58,7 @@ export function DailyTasksPanel({ refreshSignal }: { refreshSignal?: number }) {
   // Rejecting a reportee's planned task with mandatory reason (manager)
   const [rejectingTaskId, setRejectingTaskId] = useState<string | null>(null)
   const [rejectionReason, setRejectionReason] = useState("")
+  const [showReviewedHistory, setShowReviewedHistory] = useState(false)
 
   const loadDailyData = useCallback(async () => {
     setLoading(true)
@@ -179,25 +184,42 @@ export function DailyTasksPanel({ refreshSignal }: { refreshSignal?: number }) {
     }
   }
 
-  async function handleManagerCompletionVerify(id: string, completed: boolean) {
-    setBusyId(id)
+  async function handleManagerCompletionVerify(task: DailySubTask, completed: boolean) {
+    if (busyId === task.id) return
+    setBusyId(task.id)
     setError(null)
     try {
       const res = await fetch("/api/subtasks", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          id,
+          id: task.id,
           action: "verify_completion",
           completed,
         }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setError(data.error || "Could not verify task completion.")
+        const msg = data.error || "Could not verify task completion."
+        setError(msg)
+        toast.error(msg)
         return
       }
+      setTeamDailyTasks((prev) =>
+        prev.map((item) =>
+          item.id === task.id ? { ...item, completion_verified: completed } : item
+        )
+      )
+      toast.success(
+        completed
+          ? `Marked "${task.title}" as Completed (True) ✓`
+          : `Marked "${task.title}" as Not Completed (False) ✗`
+      )
       await loadDailyData()
+    } catch {
+      const msg = "Network error while verifying task completion."
+      setError(msg)
+      toast.error(msg)
     } finally {
       setBusyId(null)
     }
@@ -221,13 +243,167 @@ export function DailyTasksPanel({ refreshSignal }: { refreshSignal?: number }) {
     !hasManager ||
     (approvedTomorrowCount >= 1 && tomorrowTasks.length <= 5 && !hasRejectedTomorrow && !hasPendingTomorrow)
 
-  const pendingManagerActionCount = teamDailyTasks.filter(
-    (t) =>
-      t.plan_approval_status === "pending" ||
-      (t.target_date <= todayDate &&
-        t.plan_approval_status === "approved" &&
-        t.completion_verified === null)
-  ).length
+  const isTaskPendingManagerAction = (t: DailySubTask) =>
+    t.plan_approval_status === "pending" ||
+    (t.target_date <= todayDate &&
+      t.plan_approval_status === "approved" &&
+      t.completion_verified === null)
+
+  const pendingManagerTasks = teamDailyTasks.filter(isTaskPendingManagerAction)
+  const reviewedManagerTasks = teamDailyTasks.filter((t) => !isTaskPendingManagerAction(t))
+  const pendingManagerActionCount = pendingManagerTasks.length
+
+  const renderManagerTaskRow = (t: DailySubTask) => {
+    const isTomorrowPlan = t.target_date > todayDate
+    const isRejecting = rejectingTaskId === t.id
+    const isBusy = busyId === t.id
+    return (
+      <div
+        key={t.id}
+        className="rounded-xl border border-border bg-card p-3.5 flex flex-col gap-3"
+      >
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-orange-500/15 px-2.5 py-0.5 text-[11px] font-bold text-orange-500">
+                {t.employee_name || "Employee"}
+              </span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                  isTomorrowPlan
+                    ? "bg-violet-500/15 text-violet-400"
+                    : "bg-blue-500/15 text-blue-400"
+                }`}
+              >
+                {isTomorrowPlan
+                  ? `Tomorrow Plan (${t.target_date})`
+                  : `Work Date: ${t.target_date}`}
+              </span>
+              {t.plan_approval_status === "approved" && (
+                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-500">
+                  Plan Approved ✓
+                </span>
+              )}
+              {t.plan_approval_status === "rejected" && (
+                <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-500">
+                  Plan Rejected
+                </span>
+              )}
+              {t.completion_verified === true && (
+                <span className="rounded-full bg-emerald-600/20 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-bold text-emerald-400">
+                  Verified: Completed (True) ✓
+                </span>
+              )}
+              {t.completion_verified === false && (
+                <span className="rounded-full bg-red-600/20 border border-red-500/40 px-2 py-0.5 text-[10px] font-bold text-red-400">
+                  Verified: Not Completed (False) ✗
+                </span>
+              )}
+            </div>
+            <p className="text-sm font-semibold text-foreground">{t.title}</p>
+            {t.rejection_reason && (
+              <p className="text-xs text-red-400">
+                Rejection reason: {t.rejection_reason}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Plan Approval Controls */}
+            {t.plan_approval_status === "pending" && (
+              <>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => handleManagerPlanDecision(t.id, "approved")}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 cursor-pointer disabled:opacity-50"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  Approve Plan
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => {
+                    setRejectingTaskId(isRejecting ? null : t.id)
+                    setRejectionReason("")
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-bold text-red-500 hover:bg-red-500/20 cursor-pointer disabled:opacity-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Reject & Ask Redefine
+                </button>
+              </>
+            )}
+
+            {/* End-of-Day True / False Completion Controls */}
+            {t.target_date <= todayDate && t.plan_approval_status === "approved" && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-pressed={t.completion_verified === true}
+                  disabled={isBusy || t.completion_verified === true}
+                  onClick={() => handleManagerCompletionVerify(t, true)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                    t.completion_verified === true
+                      ? "bg-emerald-600 text-white cursor-default ring-2 ring-emerald-400/50"
+                      : "border border-emerald-500/40 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20 cursor-pointer disabled:opacity-50"
+                  }`}
+                >
+                  {isBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  {t.completion_verified === true ? "Completed (True) ✓" : "Completed (True)"}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={t.completion_verified === false}
+                  disabled={isBusy || t.completion_verified === false}
+                  onClick={() => handleManagerCompletionVerify(t, false)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                    t.completion_verified === false
+                      ? "bg-red-600 text-white cursor-default ring-2 ring-red-400/50"
+                      : "border border-red-500/40 bg-red-500/10 text-red-500 hover:bg-red-500/20 cursor-pointer disabled:opacity-50"
+                  }`}
+                >
+                  {isBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <XCircle className="h-3.5 w-3.5" />
+                  )}
+                  {t.completion_verified === false ? "Not Completed (False) ✗" : "Not Completed (False)"}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {isRejecting && (
+          <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-border">
+            <input
+              type="text"
+              value={rejectionReason}
+              onChange={(e) => setRejectionReason(e.target.value)}
+              placeholder="Why is this task rejected? (Employee must redefine & resubmit)"
+              className="flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs"
+            />
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() =>
+                handleManagerPlanDecision(t.id, "rejected", rejectionReason)
+              }
+              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-500 cursor-pointer"
+            >
+              Confirm Rejection
+            </button>
+          </div>
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-5">
@@ -245,7 +421,7 @@ export function DailyTasksPanel({ refreshSignal }: { refreshSignal?: number }) {
             <div>
               <h2 className="text-sm font-extrabold uppercase tracking-wider text-indigo-400 flex items-center gap-2">
                 <CalendarCheck2 className="h-4 w-4" />
-                Manager Daily Task Approvals & EOD Verification ({teamDailyTasks.length})
+                Manager Daily Task Approvals & EOD Verification ({pendingManagerTasks.length} Pending)
               </h2>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Approve or reject your reportees&apos; tomorrow plans (mandatory for their clock-out) and mark today&apos;s work{" "}
@@ -265,138 +441,33 @@ export function DailyTasksPanel({ refreshSignal }: { refreshSignal?: number }) {
             )}
           </div>
 
-          <div className="space-y-2.5">
-            {teamDailyTasks.map((t) => {
-              const isTomorrowPlan = t.target_date > todayDate
-              const isRejecting = rejectingTaskId === t.id
-              return (
-                <div
-                  key={t.id}
-                  className="rounded-xl border border-border bg-card p-3.5 flex flex-col gap-3"
-                >
-                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-orange-500/15 px-2.5 py-0.5 text-[11px] font-bold text-orange-500">
-                          {t.employee_name || "Employee"}
-                        </span>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                            isTomorrowPlan
-                              ? "bg-violet-500/15 text-violet-400"
-                              : "bg-blue-500/15 text-blue-400"
-                          }`}
-                        >
-                          {isTomorrowPlan
-                            ? `Tomorrow Plan (${t.target_date})`
-                            : `Work Date: ${t.target_date}`}
-                        </span>
-                        {t.plan_approval_status === "approved" && (
-                          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-500">
-                            Plan Approved ✓
-                          </span>
-                        )}
-                        {t.plan_approval_status === "rejected" && (
-                          <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-500">
-                            Plan Rejected
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-sm font-semibold text-foreground">{t.title}</p>
-                      {t.rejection_reason && (
-                        <p className="text-xs text-red-400">
-                          Rejection reason: {t.rejection_reason}
-                        </p>
-                      )}
-                    </div>
+          {pendingManagerTasks.length > 0 && (
+            <div className="space-y-2.5">
+              {pendingManagerTasks.map(renderManagerTaskRow)}
+            </div>
+          )}
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {/* Plan Approval Controls */}
-                      {t.plan_approval_status === "pending" && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={busyId === t.id}
-                            onClick={() => handleManagerPlanDecision(t.id, "approved")}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 cursor-pointer disabled:opacity-50"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            Approve Plan
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === t.id}
-                            onClick={() => {
-                              setRejectingTaskId(isRejecting ? null : t.id)
-                              setRejectionReason("")
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-bold text-red-500 hover:bg-red-500/20 cursor-pointer disabled:opacity-50"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                            Reject & Ask Redefine
-                          </button>
-                        </>
-                      )}
-
-                      {/* End-of-Day True / False Completion Controls */}
-                      {t.target_date <= todayDate && t.plan_approval_status === "approved" && (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={busyId === t.id}
-                            onClick={() => handleManagerCompletionVerify(t.id, true)}
-                            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer transition-colors ${
-                              t.completion_verified === true
-                                ? "bg-emerald-600 text-white"
-                                : "border border-emerald-500/40 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20"
-                            }`}
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            Completed (True)
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === t.id}
-                            onClick={() => handleManagerCompletionVerify(t.id, false)}
-                            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer transition-colors ${
-                              t.completion_verified === false
-                                ? "bg-red-600 text-white"
-                                : "border border-red-500/40 bg-red-500/10 text-red-500 hover:bg-red-500/20"
-                            }`}
-                          >
-                            <XCircle className="h-3.5 w-3.5" />
-                            Not Completed (False)
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {isRejecting && (
-                    <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-border">
-                      <input
-                        type="text"
-                        value={rejectionReason}
-                        onChange={(e) => setRejectionReason(e.target.value)}
-                        placeholder="Why is this task rejected? (Employee must redefine & resubmit)"
-                        className="flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs"
-                      />
-                      <button
-                        type="button"
-                        disabled={busyId === t.id}
-                        onClick={() =>
-                          handleManagerPlanDecision(t.id, "rejected", rejectionReason)
-                        }
-                        className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-500 cursor-pointer"
-                      >
-                        Confirm Rejection
-                      </button>
-                    </div>
-                  )}
+          {reviewedManagerTasks.length > 0 && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setShowReviewedHistory((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                {showReviewedHistory ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+                Reviewed Daily Tasks — Last 7 Days ({reviewedManagerTasks.length})
+              </button>
+              {showReviewedHistory && (
+                <div className="mt-2.5 space-y-2.5">
+                  {reviewedManagerTasks.map(renderManagerTaskRow)}
                 </div>
-              )
-            })}
-          </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

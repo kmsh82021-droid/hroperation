@@ -282,95 +282,107 @@ export async function PATCH(request: NextRequest) {
   const caller = await getServerAccessContext()
   if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const body = (await request.json().catch(() => ({}))) as {
-    id?: string
-    action?: 'review_plan' | 'verify_completion'
-    decision?: 'approved' | 'rejected'
-    rejection_reason?: string
-    completed?: boolean
-  }
+  try {
+    const body = (await request.json().catch(() => ({}))) as {
+      id?: string
+      action?: 'review_plan' | 'verify_completion'
+      decision?: 'approved' | 'rejected'
+      rejection_reason?: string
+      completed?: boolean
+    }
 
-  const id = String(body.id || '').trim()
-  if (!id || !body.action) {
-    return NextResponse.json({ error: 'id and action are required.' }, { status: 400 })
-  }
+    const id = String(body.id || '').trim()
+    if (!id || !body.action) {
+      return NextResponse.json({ error: 'id and action are required.' }, { status: 400 })
+    }
 
-  await ensureSubTaskIndexes()
-  const db = await getMongoDb()
-  const col = db.collection<SubTaskDoc>('hr_sub_tasks')
-  const existing = await col.findOne({ id }, { projection: { _id: 0 } })
-  if (!existing) {
-    return NextResponse.json({ error: 'Daily task not found.' }, { status: 404 })
-  }
+    await ensureSubTaskIndexes()
+    const db = await getMongoDb()
+    const col = db.collection<SubTaskDoc>('hr_sub_tasks')
+    const existing = await col.findOne({ id }, { projection: { _id: 0 } })
+    if (!existing) {
+      return NextResponse.json({ error: 'Daily task not found.' }, { status: 404 })
+    }
 
-  // Strictly verify caller is the employee's Direct Reporting Manager (or Founder)
-  const { data: approverRow } = await supabaseAdmin
-    .from('user_approvers')
-    .select('user_id')
-    .eq('user_id', existing.user_id)
-    .eq('approver_id', caller.userId)
-    .maybeSingle()
+    // Strictly verify caller is the employee's Direct Reporting Manager (or Founder)
+    const { data: approverRow } = await supabaseAdmin
+      .from('user_approvers')
+      .select('user_id')
+      .eq('user_id', existing.user_id)
+      .eq('approver_id', caller.userId)
+      .maybeSingle()
 
-  if (!approverRow && !isFounderEmail(caller.email)) {
+    if (!approverRow && !isFounderEmail(caller.email)) {
+      return NextResponse.json(
+        { error: 'Only the employee’s Direct Reporting Manager can approve or verify their daily tasks.' },
+        { status: 403 }
+      )
+    }
+
+    const nowIso = new Date().toISOString()
+
+    if (body.action === 'review_plan') {
+      if (body.decision !== 'approved' && body.decision !== 'rejected') {
+        return NextResponse.json({ error: 'decision must be "approved" or "rejected".' }, { status: 400 })
+      }
+      const reason = String(body.rejection_reason || '').trim()
+      if (body.decision === 'rejected' && !reason) {
+        return NextResponse.json(
+          { error: 'Please provide a rejection reason so the employee knows how to redefine the daily task.' },
+          { status: 400 }
+        )
+      }
+
+      await col.updateOne(
+        { id },
+        {
+          $set: {
+            plan_approval_status: body.decision,
+            rejection_reason: body.decision === 'rejected' ? reason : null,
+            reviewed_by_user_id: caller.userId,
+            reviewed_by_name: caller.displayName,
+            reviewed_at: nowIso,
+          },
+        }
+      )
+      const updated = await col.findOne({ id }, { projection: { _id: 0 } })
+      return NextResponse.json({ success: true, subtask: updated })
+    }
+
+    if (body.action === 'verify_completion') {
+      if (typeof body.completed !== 'boolean') {
+        return NextResponse.json(
+          { error: 'completed (true or false) is required for end-of-day verification.' },
+          { status: 400 }
+        )
+      }
+      await col.updateOne(
+        { id },
+        {
+          $set: {
+            completion_verified: body.completed,
+            reviewed_by_user_id: caller.userId,
+            reviewed_by_name: caller.displayName,
+            reviewed_at: nowIso,
+          },
+        }
+      )
+      const updated = await col.findOne({ id }, { projection: { _id: 0 } })
+      return NextResponse.json({
+        success: true,
+        subtask: updated
+          ? { ...updated, completion_verified: updated.completion_verified ?? body.completed }
+          : null,
+      })
+    }
+
+    return NextResponse.json({ error: 'Unsupported action.' }, { status: 400 })
+  } catch (err: any) {
     return NextResponse.json(
-      { error: 'Only the employee’s Direct Reporting Manager can approve or verify their daily tasks.' },
-      { status: 403 }
+      { error: err?.message || 'Failed to update daily task.' },
+      { status: 500 }
     )
   }
-
-  const nowIso = new Date().toISOString()
-
-  if (body.action === 'review_plan') {
-    if (body.decision !== 'approved' && body.decision !== 'rejected') {
-      return NextResponse.json({ error: 'decision must be "approved" or "rejected".' }, { status: 400 })
-    }
-    const reason = String(body.rejection_reason || '').trim()
-    if (body.decision === 'rejected' && !reason) {
-      return NextResponse.json(
-        { error: 'Please provide a rejection reason so the employee knows how to redefine the daily task.' },
-        { status: 400 }
-      )
-    }
-
-    await col.updateOne(
-      { id },
-      {
-        $set: {
-          plan_approval_status: body.decision,
-          rejection_reason: body.decision === 'rejected' ? reason : null,
-          reviewed_by_user_id: caller.userId,
-          reviewed_by_name: caller.displayName,
-          reviewed_at: nowIso,
-        },
-      }
-    )
-    const updated = await col.findOne({ id }, { projection: { _id: 0 } })
-    return NextResponse.json({ success: true, subtask: updated })
-  }
-
-  if (body.action === 'verify_completion') {
-    if (typeof body.completed !== 'boolean') {
-      return NextResponse.json(
-        { error: 'completed (true or false) is required for end-of-day verification.' },
-        { status: 400 }
-      )
-    }
-    await col.updateOne(
-      { id },
-      {
-        $set: {
-          completion_verified: body.completed,
-          reviewed_by_user_id: caller.userId,
-          reviewed_by_name: caller.displayName,
-          reviewed_at: nowIso,
-        },
-      }
-    )
-    const updated = await col.findOne({ id }, { projection: { _id: 0 } })
-    return NextResponse.json({ success: true, subtask: updated })
-  }
-
-  return NextResponse.json({ error: 'Unsupported action.' }, { status: 400 })
 }
 
 export async function DELETE(request: NextRequest) {
