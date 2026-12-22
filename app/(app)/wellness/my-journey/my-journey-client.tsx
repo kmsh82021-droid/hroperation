@@ -1,9 +1,17 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import type { MoodCheckin, StretchCompletion, BreathingSession, WellnessPrefs } from '@/lib/actions/wellness'
-import { saveWellnessPrefs } from '@/lib/actions/wellness'
+import {
+  DEFAULT_LOCAL_WELLNESS_PREFS,
+  getLocalWellnessBundle,
+  saveLocalWellnessPrefs,
+  type LocalBreathingSession,
+  type LocalMoodCheckin,
+  type LocalStretchCompletion,
+  type LocalWellnessPrefs,
+} from '@/lib/local-private-store'
+import { PrivateLocalNotice } from '@/components/shared/private-local-notice'
 import { cn } from '@/lib/utils'
 import { format } from 'date-fns'
 import {
@@ -23,20 +31,26 @@ const getMoodInfo = (r: number) => MOODS.find(m => m.rating === r) ?? MOODS[2]
 
 interface Props {
   userId: string
-  moodHistory: MoodCheckin[]
-  stretchHistory: StretchCompletion[]
-  breathingHistory: BreathingSession[]
-  prefs: WellnessPrefs
 }
 
-export default function MyJourneyClient({ userId, moodHistory, stretchHistory, breathingHistory, prefs: initialPrefs }: Props) {
+export default function MyJourneyClient({ userId }: Props) {
   const [tab, setTab] = useState<'mood' | 'activity' | 'settings'>('mood')
-  const [prefs, setPrefs] = useState(initialPrefs)
+  const [moodHistory, setMoodHistory] = useState<LocalMoodCheckin[]>([])
+  const [stretchHistory, setStretchHistory] = useState<LocalStretchCompletion[]>([])
+  const [breathingHistory, setBreathingHistory] = useState<LocalBreathingSession[]>([])
+  const [prefs, setPrefs] = useState<LocalWellnessPrefs>(DEFAULT_LOCAL_WELLNESS_PREFS)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
 
+  useEffect(() => {
+    const bundle = getLocalWellnessBundle(userId)
+    setMoodHistory(bundle.moods)
+    setStretchHistory(bundle.stretches)
+    setBreathingHistory(bundle.breathing)
+    setPrefs(bundle.prefs)
+  }, [userId])
+
   const totalStretchMins = stretchHistory.reduce((t, s) => t + Math.round(s.duration_secs / 60), 0)
-  const totalBreathingMins = breathingHistory.reduce((t, b) => t + Math.round(b.duration_secs / 60), 0)
   const avgMood = moodHistory.length ? (moodHistory.reduce((s, m) => s + m.rating, 0) / moodHistory.length).toFixed(1) : null
 
   const streak = (() => {
@@ -44,16 +58,23 @@ export default function MyJourneyClient({ userId, moodHistory, stretchHistory, b
     let s = 0
     const d = new Date()
     for (let i = 0; i < 60; i++) {
-      const dateStr = d.toISOString().split('T')[0]
-      if (moodHistory.find(m => m.date === dateStr)) { s++; d.setDate(d.getDate() - 1) }
-      else break
+      const y = d.getFullYear()
+      const m = String(d.getMonth() + 1).padStart(2, '0')
+      const day = String(d.getDate()).padStart(2, '0')
+      const dateStr = `${y}-${m}-${day}`
+      if (moodHistory.find((entry) => entry.date === dateStr)) {
+        s++
+        d.setDate(d.getDate() - 1)
+      } else {
+        break
+      }
     }
     return s
   })()
 
-  async function savePrefs() {
+  function savePrefs() {
     setSaving(true)
-    await saveWellnessPrefs(prefs)
+    saveLocalWellnessPrefs(userId, prefs)
     setSaving(false)
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
@@ -64,7 +85,7 @@ export default function MyJourneyClient({ userId, moodHistory, stretchHistory, b
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8">
 
         {/* Header */}
-        <div className="flex items-center gap-3 mb-8">
+        <div className="flex items-center gap-3 mb-6">
           <Link href="/wellness" className="h-8 w-8 flex items-center justify-center rounded-xl hover:bg-muted transition-colors text-muted-foreground">
             <ArrowLeft className="h-4 w-4" />
           </Link>
@@ -73,9 +94,11 @@ export default function MyJourneyClient({ userId, moodHistory, stretchHistory, b
               <TrendingUp className="h-6 w-6 text-green-600" />
               My Wellness Journey
             </h1>
-            <p className="text-sm text-muted-foreground">Your personal wellbeing history and preferences</p>
+            <p className="text-sm text-muted-foreground">Your private local wellbeing history and preferences</p>
           </div>
         </div>
+
+        <PrivateLocalNotice variant="wellness" className="mb-6" />
 
         {/* Summary stats */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
@@ -245,7 +268,7 @@ export default function MyJourneyClient({ userId, moodHistory, stretchHistory, b
               <Bell className="h-4 w-4 text-green-500" />
               Wellness Notifications
             </h3>
-            <p className="text-sm text-muted-foreground mb-6">Control which emails you receive from the Wellness Hub.</p>
+            <p className="text-sm text-muted-foreground mb-6">Local browser wellness preferences (never stored on company servers).</p>
 
             <div className="space-y-4">
               {[
@@ -259,17 +282,17 @@ export default function MyJourneyClient({ userId, moodHistory, stretchHistory, b
                   <div className="relative mt-0.5">
                     <input
                       type="checkbox"
-                      checked={prefs[item.key as keyof WellnessPrefs] as boolean}
+                      checked={prefs[item.key as keyof LocalWellnessPrefs] as boolean}
                       onChange={e => setPrefs(p => ({ ...p, [item.key]: e.target.checked }))}
                       className="sr-only"
                     />
                     <div className={cn(
                       'w-10 h-5 rounded-full transition-colors',
-                      prefs[item.key as keyof WellnessPrefs] ? 'bg-green-600' : 'bg-muted'
+                      prefs[item.key as keyof LocalWellnessPrefs] ? 'bg-green-600' : 'bg-muted'
                     )}>
                       <div className={cn(
                         'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform',
-                        prefs[item.key as keyof WellnessPrefs] ? 'translate-x-5' : 'translate-x-0.5'
+                        prefs[item.key as keyof LocalWellnessPrefs] ? 'translate-x-5' : 'translate-x-0.5'
                       )} />
                     </div>
                   </div>

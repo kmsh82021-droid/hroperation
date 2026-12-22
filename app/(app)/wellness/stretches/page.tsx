@@ -2,7 +2,9 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { logStretchSession } from '@/lib/actions/wellness'
+import { useAuth } from '@/lib/providers'
+import { logLocalStretchSession } from '@/lib/local-private-store'
+import { PrivateLocalNotice } from '@/components/shared/private-local-notice'
 import { cn } from '@/lib/utils'
 import {
   ArrowLeft, Play, Pause, CheckCircle2, RotateCcw,
@@ -320,25 +322,22 @@ function GuidedSession({ stretches, onComplete, onCancel }: {
 // ── Main component ────────────────────────────────────────────
 
 export default function StretchesPage() {
+  const { user } = useAuth()
   const [category, setCategory] = useState('All')
   const [session, setSession] = useState<typeof STRETCHES | null>(null)
-  const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [sessionStart] = useState(Date.now())
 
   const filtered = category === 'All' ? STRETCHES : STRETCHES.filter(s => s.category === category)
 
-  async function handleSessionComplete() {
+  function handleSessionComplete() {
     if (!session) return
-    setSaving(true)
     const duration = Math.round((Date.now() - sessionStart) / 1000)
-    const result = await logStretchSession({
+    logLocalStretchSession(user?.id, {
       session_type: 'guided',
       stretches_done: session.length,
       duration_secs: duration,
     })
-    setSaving(false)
-    if (!result.success) return
     setSaved(true)
     setSession(null)
   }
@@ -362,7 +361,7 @@ export default function StretchesPage() {
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
 
         {/* Header */}
-        <div className="flex items-start justify-between mb-8">
+        <div className="flex items-start justify-between mb-6">
           <div className="flex items-center gap-3">
             <Link href="/wellness" className="h-8 w-8 flex items-center justify-center rounded-xl hover:bg-muted transition-colors text-muted-foreground">
               <ArrowLeft className="h-4 w-4" />
@@ -376,6 +375,8 @@ export default function StretchesPage() {
             </div>
           </div>
         </div>
+
+        <PrivateLocalNotice variant="wellness" className="mb-6" />
 
         {saved && (
           <div className="mb-6 flex items-center gap-2 bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800/40 text-green-700 dark:text-green-400 px-4 py-3 rounded-xl text-sm font-medium">

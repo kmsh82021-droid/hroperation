@@ -1,10 +1,16 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import type { WellnessEvent } from '@/lib/actions/wellness'
-import { createWellnessEvent, toggleEventRsvp, deleteWellnessEvent } from '@/lib/actions/wellness'
+import {
+  createLocalWellnessEvent,
+  deleteLocalWellnessEvent,
+  getLocalTodayDateStr,
+  getLocalWellnessBundle,
+  toggleLocalWellnessEventRsvp,
+  type LocalWellnessEvent,
+} from '@/lib/local-private-store'
+import { PrivateLocalNotice } from '@/components/shared/private-local-notice'
 import { cn } from '@/lib/utils'
 import { format, isPast } from 'date-fns'
 import {
@@ -26,19 +32,26 @@ const getTypeInfo = (t: string) => EVENT_TYPES.find(e => e.value === t) ?? EVENT
 
 interface Props {
   userId: string
-  upcomingEvents: WellnessEvent[]
-  pastEvents: WellnessEvent[]
 }
 
-export default function WellnessEventsClient({ userId, upcomingEvents: initial, pastEvents }: Props) {
-  const router = useRouter()
-  const [events, setEvents] = useState(initial)
+export default function WellnessEventsClient({ userId }: Props) {
+  const [events, setEvents] = useState<LocalWellnessEvent[]>([])
+  const [pastEvents, setPastEvents] = useState<LocalWellnessEvent[]>([])
   const [showNew, setShowNew] = useState(false)
   const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming')
   const [submitting, setSubmitting] = useState(false)
   const [rsvping, setRsvping] = useState<string | null>(null)
   const [error, setError] = useState('')
-  const [_, startTransition] = useTransition()
+
+  const syncFromBundle = (allEvents: LocalWellnessEvent[]) => {
+    const todayStr = getLocalTodayDateStr()
+    setEvents(allEvents.filter((e) => e.event_date >= todayStr))
+    setPastEvents(allEvents.filter((e) => e.event_date < todayStr))
+  }
+
+  useEffect(() => {
+    syncFromBundle(getLocalWellnessBundle(userId).events)
+  }, [userId])
 
   const [form, setForm] = useState({
     title: '',
@@ -51,42 +64,44 @@ export default function WellnessEventsClient({ userId, upcomingEvents: initial, 
     max_participants: '',
   })
 
-  async function handleCreate(e: React.FormEvent) {
+  function handleCreate(e: React.FormEvent) {
     e.preventDefault()
     if (!form.title.trim() || !form.event_date) { setError('Title and date are required.'); return }
     setSubmitting(true)
     setError('')
-    const result = await createWellnessEvent({
+    const updated = createLocalWellnessEvent(userId, {
       ...form,
       duration_mins: Number(form.duration_mins),
       max_participants: form.max_participants ? Number(form.max_participants) : undefined,
     })
+    syncFromBundle(updated.events)
+    setForm({
+      title: '',
+      description: '',
+      type: 'team',
+      event_date: '',
+      event_time: '',
+      duration_mins: 30,
+      location: '',
+      max_participants: '',
+    })
     setSubmitting(false)
-    if (!result.success) { setError(result.error ?? 'Something went wrong.'); return }
     setShowNew(false)
-    startTransition(() => router.refresh())
   }
 
-  async function handleRsvp(eventId: string) {
+  function handleRsvp(eventId: string) {
     setRsvping(eventId)
-    const result = await toggleEventRsvp(eventId)
+    const { bundle } = toggleLocalWellnessEventRsvp(userId, eventId)
+    syncFromBundle(bundle.events)
     setRsvping(null)
-    if (result.success) {
-      setEvents(prev => prev.map(e =>
-        e.id === eventId
-          ? { ...e, user_rsvp: result.joined, rsvp_count: (e.rsvp_count ?? 0) + (result.joined ? 1 : -1) }
-          : e
-      ))
-    }
   }
 
-  async function handleDelete(eventId: string) {
-    const result = await deleteWellnessEvent(eventId)
-    if (!result.success) return
-    setEvents(prev => prev.filter(e => e.id !== eventId))
+  function handleDelete(eventId: string) {
+    const updated = deleteLocalWellnessEvent(userId, eventId)
+    syncFromBundle(updated.events)
   }
 
-  const EventCard = ({ event }: { event: WellnessEvent }) => {
+  const EventCard = ({ event }: { event: LocalWellnessEvent }) => {
     const typeInfo = getTypeInfo(event.type)
     const isOwner = event.user_id === userId
     const isFull = event.max_participants && (event.rsvp_count ?? 0) >= event.max_participants && !event.user_rsvp
@@ -176,7 +191,7 @@ export default function WellnessEventsClient({ userId, upcomingEvents: initial, 
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8">
 
         {/* Header */}
-        <div className="flex items-start justify-between mb-8">
+        <div className="flex items-start justify-between mb-6">
           <div className="flex items-center gap-3">
             <Link href="/wellness" className="h-8 w-8 flex items-center justify-center rounded-xl hover:bg-muted transition-colors text-muted-foreground">
               <ArrowLeft className="h-4 w-4" />
@@ -186,7 +201,7 @@ export default function WellnessEventsClient({ userId, upcomingEvents: initial, 
                 <Calendar className="h-6 w-6 text-green-600" />
                 Wellness Events
               </h1>
-              <p className="text-sm text-muted-foreground">Team activities, walks, workshops and more</p>
+              <p className="text-sm text-muted-foreground">Your personal wellness activities, walks, and reminders (stored locally)</p>
             </div>
           </div>
           <button
@@ -197,6 +212,8 @@ export default function WellnessEventsClient({ userId, upcomingEvents: initial, 
             Add event
           </button>
         </div>
+
+        <PrivateLocalNotice variant="wellness" className="mb-6" />
 
         {/* Tabs */}
         <div className="flex gap-2 mb-6">

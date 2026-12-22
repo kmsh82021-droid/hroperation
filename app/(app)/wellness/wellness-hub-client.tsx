@@ -1,12 +1,18 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import type { MoodCheckin, WellnessEvent, WellnessPrefs } from '@/lib/actions/wellness'
-import { submitMoodCheckin } from '@/lib/actions/wellness'
+import {
+  getLocalTodayDateStr,
+  getLocalWellnessBundle,
+  saveLocalMoodCheckin,
+  type LocalMoodCheckin,
+  type LocalWellnessEvent,
+} from '@/lib/local-private-store'
+import { PrivateLocalNotice } from '@/components/shared/private-local-notice'
 import { cn } from '@/lib/utils'
 import { format } from 'date-fns'
+import { toast } from 'sonner'
 import {
   Heart, Leaf, Wind, Calendar, TrendingUp, Dumbbell,
   ChevronRight, Loader2, CheckCircle2, Star,
@@ -27,19 +33,33 @@ const getMoodInfo = (r: number) => MOODS.find(m => m.rating === r) ?? MOODS[2]
 
 interface Props {
   userId: string
-  todayMood: MoodCheckin | null
-  moodHistory: MoodCheckin[]
-  upcomingEvents: WellnessEvent[]
-  prefs: WellnessPrefs
 }
 
-export default function WellnessHubClient({ userId, todayMood, moodHistory, upcomingEvents, prefs }: Props) {
-  const router = useRouter()
-  const [selectedMood, setSelectedMood] = useState<number | null>(todayMood?.rating ?? null)
-  const [moodNote, setMoodNote] = useState(todayMood?.note ?? '')
-  const [checkedIn, setCheckedIn] = useState(!!todayMood)
+export default function WellnessHubClient({ userId }: Props) {
+  const [moodHistory, setMoodHistory] = useState<LocalMoodCheckin[]>([])
+  const [upcomingEvents, setUpcomingEvents] = useState<LocalWellnessEvent[]>([])
+  const [selectedMood, setSelectedMood] = useState<number | null>(null)
+  const [moodNote, setMoodNote] = useState('')
+  const [checkedIn, setCheckedIn] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [showNote, setShowNote] = useState(false)
+
+  useEffect(() => {
+    const bundle = getLocalWellnessBundle(userId)
+    const todayStr = getLocalTodayDateStr()
+    const todayEntry = bundle.moods.find((m) => m.date === todayStr) ?? null
+    setMoodHistory(bundle.moods.slice(0, 14))
+    setUpcomingEvents(
+      bundle.events
+        .filter((e) => e.event_date >= todayStr)
+        .slice(0, 3)
+    )
+    if (todayEntry) {
+      setSelectedMood(todayEntry.rating)
+      setMoodNote(todayEntry.note ?? '')
+      setCheckedIn(true)
+    }
+  }, [userId])
 
   const today = format(new Date(), 'EEEE, d MMMM')
   const moodInfo = selectedMood ? getMoodInfo(selectedMood) : null
@@ -49,22 +69,28 @@ export default function WellnessHubClient({ userId, todayMood, moodHistory, upco
     let s = 0
     const d = new Date()
     for (let i = 0; i < 30; i++) {
-      const dateStr = d.toISOString().split('T')[0]
-      if (moodHistory.find(m => m.date === dateStr)) { s++; d.setDate(d.getDate() - 1) }
-      else break
+      const y = d.getFullYear()
+      const m = String(d.getMonth() + 1).padStart(2, '0')
+      const day = String(d.getDate()).padStart(2, '0')
+      const dateStr = `${y}-${m}-${day}`
+      if (moodHistory.find((entry) => entry.date === dateStr)) {
+        s++
+        d.setDate(d.getDate() - 1)
+      } else {
+        break
+      }
     }
     return s
   })()
 
-  async function handleMoodSubmit() {
+  function handleMoodSubmit() {
     if (!selectedMood) return
     setSubmitting(true)
-    const result = await submitMoodCheckin(selectedMood, moodNote)
+    const updated = saveLocalMoodCheckin(userId, selectedMood, moodNote)
+    setMoodHistory(updated.moods.slice(0, 14))
+    setCheckedIn(true)
     setSubmitting(false)
-    if (result.success) {
-      setCheckedIn(true)
-      router.refresh()
-    }
+    toast.success('Mood saved privately in your browser')
   }
 
   const avgMood = moodHistory.length
@@ -76,7 +102,7 @@ export default function WellnessHubClient({ userId, todayMood, moodHistory, upco
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
 
         {/* Header */}
-        <div className="mb-8">
+        <div className="mb-6">
           <div className="flex items-center gap-3 mb-1">
             <div className="h-10 w-10 rounded-xl bg-green-100 dark:bg-green-900/30 flex items-center justify-center">
               <Heart className="h-5 w-5 text-green-600" />
@@ -87,6 +113,8 @@ export default function WellnessHubClient({ userId, todayMood, moodHistory, upco
             </div>
           </div>
         </div>
+
+        <PrivateLocalNotice variant="wellness" className="mb-6" />
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
@@ -129,7 +157,7 @@ export default function WellnessHubClient({ userId, todayMood, moodHistory, upco
                   <div className="flex items-center justify-between mb-4">
                     <div>
                       <h2 className="text-base font-bold text-foreground">How are you feeling today?</h2>
-                      <p className="text-xs text-muted-foreground mt-0.5">Anonymous — only you see your personal ratings</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">Private — saved only in your browser on this device</p>
                     </div>
                     {streak > 0 && (
                       <div className="flex items-center gap-1.5 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 px-3 py-1.5 rounded-xl">
@@ -301,7 +329,7 @@ export default function WellnessHubClient({ userId, todayMood, moodHistory, upco
                   {upcomingEvents.map(e => (
                     <Link
                       key={e.id}
-                      href={`/wellness/events/${e.id}`}
+                      href="/wellness/events"
                       className="block group"
                     >
                       <div className="flex items-start gap-3">

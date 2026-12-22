@@ -10,6 +10,7 @@ import {
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
+import { getLocalTodayDateStr, getLocalWellnessBundle, saveLocalMoodCheckin } from "@/lib/local-private-store"
 import type { NotificationItem } from "@/lib/notification-helpers"
 import { logRunningLate } from "@/lib/actions/attendance"
 import { toast } from "sonner"
@@ -1049,6 +1050,7 @@ const MOOD_COLORS = [
 
 function WellnessWidget() {
   const supabase = createClient()
+  const [userId, setUserId] = useState<string | null>(null)
   const [todayMood, setTodayMood] = useState<number | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [checked, setChecked] = useState(false)
@@ -1056,29 +1058,21 @@ function WellnessWidget() {
   useEffect(() => {
     async function load() {
       const { data: { user } } = await supabase.auth.getUser()
-      if (!user) { setChecked(true); return }
-      const today = new Date().toISOString().split('T')[0]
-      const { data } = await (supabase as any)
-        .from('mood_checkins')
-        .select('rating')
-        .eq('user_id', user.id)
-        .eq('date', today)
-        .maybeSingle()
-      if (data) setTodayMood(data.rating)
+      const uid = user?.id ?? null
+      setUserId(uid)
+      const bundle = getLocalWellnessBundle(uid)
+      const today = getLocalTodayDateStr()
+      const found = bundle.moods.find((m) => m.date === today)
+      if (found) setTodayMood(found.rating)
       setChecked(true)
     }
     load()
   }, [])
 
-  async function handleMood(score: number) {
+  function handleMood(score: number) {
     if (submitting) return
     setSubmitting(true)
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) { setSubmitting(false); return }
-    const today = new Date().toISOString().split('T')[0]
-    await (supabase as any)
-      .from('mood_checkins')
-      .upsert({ user_id: user.id, date: today, rating: score }, { onConflict: 'user_id,date' })
+    saveLocalMoodCheckin(userId, score)
     setTodayMood(score)
     setSubmitting(false)
   }

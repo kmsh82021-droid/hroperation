@@ -1,10 +1,12 @@
 "use client"
 
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { EmptyState } from "@/components/shared/empty-state"
 import { DeleteDiaryButton } from "@/components/shared/delete-diary-button"
+import { PrivateLocalNotice } from "@/components/shared/private-local-notice"
+import { listLocalDiaryEntries, type LocalDiaryEntry } from "@/lib/local-private-store"
 import {
   Plus, ChevronLeft, ChevronRight, BookOpen,
   Bell, BellOff, CheckCircle2, CalendarDays, List,
@@ -12,15 +14,7 @@ import {
 import Link from "next/link"
 import { cn } from "@/lib/utils"
 
-interface Entry {
-  id: string
-  title: string
-  content: string | null
-  tags: string[]
-  created_at: string
-  reminder_at: string | null
-  reminder_sent: boolean
-}
+type Entry = LocalDiaryEntry
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -55,7 +49,15 @@ function ReminderPill({ reminderAt, reminderSent }: { reminderAt: string; remind
   )
 }
 
-function EntryCard({ entry }: { entry: Entry }) {
+function EntryCard({
+  entry,
+  userId,
+  onDeleted,
+}: {
+  entry: Entry
+  userId: string
+  onDeleted: (id: string) => void
+}) {
   const preview = entry.content ? stripHtml(entry.content).slice(0, 140) : null
   const displayDate = entry.reminder_at ? new Date(entry.reminder_at) : new Date(entry.created_at)
   return (
@@ -94,14 +96,25 @@ function EntryCard({ entry }: { entry: Entry }) {
       </Link>
 
       <div className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
-        <DeleteDiaryButton id={entry.id} />
+        <DeleteDiaryButton id={entry.id} userId={userId} onDeleted={onDeleted} />
       </div>
     </div>
   )
 }
 
-export function DiaryClient({ entries }: { entries: Entry[] }) {
+export function DiaryClient({ userId }: { userId: string }) {
+  const [entries, setEntries] = useState<Entry[]>([])
+  const [loaded, setLoaded] = useState(false)
   const today = new Date()
+
+  useEffect(() => {
+    setEntries(listLocalDiaryEntries(userId))
+    setLoaded(true)
+  }, [userId])
+
+  const handleEntryDeleted = (deletedId: string) => {
+    setEntries((prev) => prev.filter((e) => e.id !== deletedId))
+  }
   const [viewYear, setViewYear] = useState(today.getFullYear())
   const [viewMonth, setViewMonth] = useState(today.getMonth()) // 0-indexed
   const [selectedDay, setSelectedDay] = useState<number | null>(null)
@@ -229,7 +242,12 @@ export function DiaryClient({ entries }: { entries: Entry[] }) {
         </div>
       </div>
 
-      {entries.length === 0 ? (
+      {/* Privacy Notice */}
+      <PrivateLocalNotice variant="diary" />
+
+      {!loaded ? (
+        <div className="h-40 rounded-2xl border border-border bg-card/60 animate-pulse" />
+      ) : entries.length === 0 ? (
         <EmptyState
           icon={<BookOpen className="h-7 w-7 text-muted-foreground" />}
           title="No diary entries yet"
@@ -376,7 +394,7 @@ export function DiaryClient({ entries }: { entries: Entry[] }) {
               </div>
             ) : (
               <div className="space-y-3">
-                {filteredEntries.map(e => <EntryCard key={e.id} entry={e} />)}
+                {filteredEntries.map(e => <EntryCard key={e.id} entry={e} userId={userId} onDeleted={handleEntryDeleted} />)}
               </div>
             )}
           </div>
@@ -416,7 +434,7 @@ export function DiaryClient({ entries }: { entries: Entry[] }) {
             </div>
           ) : (
             <div className="space-y-3">
-              {filteredEntries.map(e => <EntryCard key={e.id} entry={e} />)}
+              {filteredEntries.map(e => <EntryCard key={e.id} entry={e} userId={userId} onDeleted={handleEntryDeleted} />)}
             </div>
           )}
         </div>

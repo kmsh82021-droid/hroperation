@@ -2,7 +2,9 @@
 
 import { useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
-import { logBreathingSession } from '@/lib/actions/wellness'
+import { useAuth } from '@/lib/providers'
+import { logLocalBreathingSession } from '@/lib/local-private-store'
+import { PrivateLocalNotice } from '@/components/shared/private-local-notice'
 import { cn } from '@/lib/utils'
 import { ArrowLeft, Wind, Play, Pause, RotateCcw, CheckCircle2 } from 'lucide-react'
 
@@ -233,13 +235,13 @@ function BreathingExercise({ technique, onComplete, onBack }: {
 // ── Main component ────────────────────────────────────────────
 
 export default function BreathingPage() {
+  const { user } = useAuth()
   const [selected, setSelected] = useState<typeof TECHNIQUES[0] | null>(null)
   const [saved, setSaved] = useState(false)
 
-  async function handleComplete(secs: number) {
+  function handleComplete(secs: number) {
     if (!selected) return
-    const result = await logBreathingSession({ technique: selected.id, duration_secs: secs })
-    if (!result.success) return
+    logLocalBreathingSession(user?.id, { technique: selected.id, duration_secs: secs })
     setSaved(true)
     setSelected(null)
   }
@@ -265,7 +267,7 @@ export default function BreathingPage() {
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
 
         {/* Header */}
-        <div className="flex items-center gap-3 mb-8">
+        <div className="flex items-center gap-3 mb-6">
           <Link href="/wellness" className="h-8 w-8 flex items-center justify-center rounded-xl hover:bg-muted transition-colors text-muted-foreground">
             <ArrowLeft className="h-4 w-4" />
           </Link>
@@ -277,6 +279,8 @@ export default function BreathingPage() {
             <p className="text-sm text-muted-foreground">Guided techniques for focus, calm, and energy</p>
           </div>
         </div>
+
+        <PrivateLocalNotice variant="wellness" className="mb-6" />
 
         {saved && (
           <div className="mb-6 flex items-center gap-2 bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800/40 text-green-700 dark:text-green-400 px-4 py-3 rounded-xl text-sm font-medium">

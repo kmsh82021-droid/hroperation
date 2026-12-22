@@ -111,15 +111,8 @@ export default async function DashboardPage() {
     isAdmin || isReception
       ? supabaseAdmin.from("visitors").select("*", { count: "exact", head: true }).eq("visit_date", today)
       : Promise.resolve({ count: 0, data: null, error: null }),
-    supabase
-      .from("diary_entries")
-      .select("id, title, reminder_at, tags")
-      .eq("user_id", userId)
-      .not("reminder_at", "is", null)
-      .gte("reminder_at", new Date().toISOString())
-      .lte("reminder_at", sevenDaysFromNowStr)
-      .order("reminder_at", { ascending: true })
-      .limit(5),
+    // Diary entries are strictly stored in browser localStorage (never in company databases)
+    Promise.resolve({ data: [] as any[], error: null }),
     Promise.race([
       getNotifications().catch(() => ({ notifications: [], badgeCount: 0 })),
       new Promise<{ notifications: any[]; badgeCount: number }>((resolve) =>
