@@ -118,6 +118,7 @@ interface OpenRole {
   onboarding_meet_link?: string
   exam_interview_date?: string
   exam_interview_method?: string
+  exam_syllabus?: string
   r2_exam_date?: string
   r2_exam_time?: string
   r3_interview_date?: string
@@ -273,6 +274,7 @@ export default function AdminApplicantsPage() {
   const [newHraPct, setNewHraPct] = useState("25")
   const [newExamDate, setNewExamDate] = useState("")
   const [newExamMethod, setNewExamMethod] = useState("")
+  const [newExamSyllabus, setNewExamSyllabus] = useState("")
   const [newR2ExamDate, setNewR2ExamDate] = useState("")
   const [newR2ExamTime, setNewR2ExamTime] = useState("")
   const [newR3InterviewDate, setNewR3InterviewDate] = useState("")
@@ -815,6 +817,7 @@ export default function AdminApplicantsPage() {
     setNewHraPct(String((role as any).hra_pct ?? 25))
     setNewExamDate((role as any).exam_interview_date || "")
     setNewExamMethod((role as any).exam_interview_method || "")
+    setNewExamSyllabus((role as any).exam_syllabus || "")
     setNewR2ExamDate(role.r2_exam_date || "")
     setNewR2ExamTime(role.r2_exam_time || "")
     setNewR3InterviewDate(role.r3_interview_date || "")
@@ -871,6 +874,7 @@ export default function AdminApplicantsPage() {
     setNewHraPct("25")
     setNewExamDate("")
     setNewExamMethod("")
+    setNewExamSyllabus("")
     setNewR2ExamDate("")
     setNewR2ExamTime("")
     setNewR3InterviewDate("")
@@ -952,6 +956,7 @@ export default function AdminApplicantsPage() {
         special_allowance_pct: Math.max(0, 100 - Math.max(50, Number(newBasicPct) || 50) - Math.max(0, Number(newHraPct) || 25)),
         exam_interview_date: newExamDate.trim(),
         exam_interview_method: newExamMethod.trim(),
+        exam_syllabus: newExamSyllabus.trim(),
         r2_exam_date: newR2ExamDate.trim(),
         r2_exam_time: newR2ExamTime.trim(),
         r3_interview_date: newR3InterviewDate.trim(),
@@ -2308,6 +2313,16 @@ export default function AdminApplicantsPage() {
                     onChange={(e) => setNewExamMethod(e.target.value)}
                     placeholder="e.g. Online Coding Test / MCQ Assessment + AI & HR Interview"
                     className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1 sm:col-span-2">
+                  Syllabus (Comma-Separated Subjects / Topics — shown on assessment.zivicnexus.com)
+                  <textarea
+                    rows={2}
+                    value={newExamSyllabus}
+                    onChange={(e) => setNewExamSyllabus(e.target.value)}
+                    placeholder="subject1, subject2, subject3 (e.g. Next.js App Router, React Hooks, TypeScript, Node.js & REST APIs, PostgreSQL, MongoDB)"
+                    className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-sky-500 focus:outline-none"
                   />
                 </label>
                 <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">

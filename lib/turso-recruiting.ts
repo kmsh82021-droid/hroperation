@@ -254,6 +254,7 @@ const CANDIDATE_MIGRATIONS = [
   `ALTER TABLE hiring_roles_sync ADD COLUMN location_state TEXT`,
   `ALTER TABLE hiring_roles_sync ADD COLUMN location_country TEXT`,
   `ALTER TABLE hiring_roles_sync ADD COLUMN exam_interview_method TEXT`,
+  `ALTER TABLE hiring_roles_sync ADD COLUMN exam_syllabus TEXT`,
   `ALTER TABLE hiring_roles_sync ADD COLUMN r2_exam_date TEXT`,
   `ALTER TABLE hiring_roles_sync ADD COLUMN r2_exam_time TEXT`,
   `ALTER TABLE hiring_roles_sync ADD COLUMN r3_interview_date TEXT`,
@@ -582,6 +583,7 @@ export async function upsertHiringRoleInTurso(input: {
   locationState?: string | null
   locationCountry?: string | null
   examInterviewMethod?: string | null
+  examSyllabus?: string | null
   r2ExamDate?: string | null
   r2ExamTime?: string | null
   r3InterviewDate?: string | null
@@ -609,11 +611,11 @@ export async function upsertHiringRoleInTurso(input: {
               location, duration, compensation, work_timings, highlights, terms_conditions,
               notice_period_days, monthly_salary, casual_leaves, holiday_leaves, medical_leaves,
               leaves_total, leave_clauses, workplace_type, location_city, location_state, location_country,
-              exam_interview_method, r2_exam_date, r2_exam_time, r3_interview_date, r3_interview_time,
+              exam_interview_method, exam_syllabus, r2_exam_date, r2_exam_time, r3_interview_date, r3_interview_time,
               r4_hr_date, r4_hr_time, r2_meet_link, r3_meet_link, r4_meet_link,
               onboarding_date, onboarding_time, it_asset_collection_date, it_asset_collection_time,
               published_on_careers, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(role_id) DO UPDATE SET
               title = excluded.title,
               track = excluded.track,
@@ -649,6 +651,7 @@ export async function upsertHiringRoleInTurso(input: {
               location_state = COALESCE(excluded.location_state, hiring_roles_sync.location_state),
               location_country = COALESCE(excluded.location_country, hiring_roles_sync.location_country),
               exam_interview_method = COALESCE(excluded.exam_interview_method, hiring_roles_sync.exam_interview_method),
+              exam_syllabus = COALESCE(excluded.exam_syllabus, hiring_roles_sync.exam_syllabus),
               r2_exam_date = COALESCE(excluded.r2_exam_date, hiring_roles_sync.r2_exam_date),
               r2_exam_time = COALESCE(excluded.r2_exam_time, hiring_roles_sync.r2_exam_time),
               r3_interview_date = COALESCE(excluded.r3_interview_date, hiring_roles_sync.r3_interview_date),
@@ -696,6 +699,7 @@ export async function upsertHiringRoleInTurso(input: {
         input.locationState ?? null,
         input.locationCountry ?? null,
         input.examInterviewMethod ?? null,
+        input.examSyllabus ?? null,
         input.r2ExamDate ?? null,
         input.r2ExamTime ?? null,
         input.r3InterviewDate ?? null,

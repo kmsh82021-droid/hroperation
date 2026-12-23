@@ -155,6 +155,7 @@ export async function GET() {
       special_allowance_pct: sched?.special_allowance_pct != null ? Number(sched.special_allowance_pct) : 25,
       exam_interview_date: sched?.exam_interview_date || '',
       exam_interview_method: sched?.exam_interview_method || '',
+      exam_syllabus: sched?.exam_syllabus || '',
       r2_exam_date: sched?.r2_exam_date || '',
       r2_exam_time: sched?.r2_exam_time || '',
       r3_interview_date: sched?.r3_interview_date || '',
@@ -252,6 +253,7 @@ export async function GET() {
         special_allowance_pct: 25,
         exam_interview_date: '',
         exam_interview_method: '',
+        exam_syllabus: '',
         r2_exam_date: '',
         r2_exam_time: '',
         r3_interview_date: '',
@@ -408,6 +410,7 @@ export async function POST(request: NextRequest) {
       specialAllowancePct: toNumOrNull(body.special_allowance_pct) ?? 25,
       examInterviewDate: body.exam_interview_date,
       examInterviewMethod: body.exam_interview_method,
+      examSyllabus: body.exam_syllabus,
       r2ExamDate: body.r2_exam_date,
       r2ExamTime: body.r2_exam_time,
       r3InterviewDate: body.r3_interview_date,
@@ -573,6 +576,7 @@ export async function POST(request: NextRequest) {
       locationState,
       locationCountry,
       examInterviewMethod: body.exam_interview_method?.trim() || '',
+      examSyllabus: body.exam_syllabus?.trim() || '',
       r2ExamDate: body.r2_exam_date?.trim() || '',
       r2ExamTime: body.r2_exam_time?.trim() || '',
       r3InterviewDate: body.r3_interview_date?.trim() || '',
@@ -690,6 +694,7 @@ export async function PATCH(request: NextRequest) {
     body.special_allowance_pct !== undefined ||
     body.exam_interview_date !== undefined ||
     body.exam_interview_method !== undefined ||
+    body.exam_syllabus !== undefined ||
     body.r2_exam_date !== undefined ||
     body.r2_exam_time !== undefined ||
     body.r3_interview_date !== undefined ||
@@ -776,6 +781,10 @@ export async function PATCH(request: NextRequest) {
         body.exam_interview_method !== undefined
           ? body.exam_interview_method
           : existingSched?.exam_interview_method,
+      examSyllabus:
+        body.exam_syllabus !== undefined
+          ? body.exam_syllabus
+          : existingSched?.exam_syllabus,
       r2ExamDate:
         body.r2_exam_date !== undefined ? body.r2_exam_date : existingSched?.r2_exam_date,
       r2ExamTime:
@@ -1024,6 +1033,7 @@ export async function PATCH(request: NextRequest) {
         locationState: latestSchedForTurso?.location_state || 'Uttar Pradesh',
         locationCountry: latestSchedForTurso?.location_country || 'India',
         examInterviewMethod: latestSchedForTurso?.exam_interview_method || '',
+        examSyllabus: latestSchedForTurso?.exam_syllabus || '',
         r2ExamDate: latestSchedForTurso?.r2_exam_date || '',
         r2ExamTime: latestSchedForTurso?.r2_exam_time || '',
         r3InterviewDate: latestSchedForTurso?.r3_interview_date || '',

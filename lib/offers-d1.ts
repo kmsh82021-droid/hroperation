@@ -199,6 +199,7 @@ export async function ensureOfferAcceptancesTable(): Promise<void> {
     `ALTER TABLE career_role_schedules ADD COLUMN special_allowance_pct REAL DEFAULT 25`,
     `ALTER TABLE career_role_schedules ADD COLUMN exam_interview_date TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN exam_interview_method TEXT`,
+    `ALTER TABLE career_role_schedules ADD COLUMN exam_syllabus TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN r2_exam_date TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN r2_exam_time TEXT`,
     `ALTER TABLE career_role_schedules ADD COLUMN r3_interview_date TEXT`,
@@ -262,6 +263,7 @@ export interface RoleScheduleRecord {
   special_allowance_pct?: number
   exam_interview_date?: string
   exam_interview_method?: string
+  exam_syllabus?: string
   r2_exam_date?: string
   r2_exam_time?: string
   r3_interview_date?: string
@@ -305,6 +307,7 @@ export async function upsertRoleScheduleInD1(params: {
   specialAllowancePct?: number | null
   examInterviewDate?: string | null
   examInterviewMethod?: string | null
+  examSyllabus?: string | null
   r2ExamDate?: string | null
   r2ExamTime?: string | null
   r3InterviewDate?: string | null
@@ -349,14 +352,14 @@ export async function upsertRoleScheduleInD1(params: {
   await d1Query(
     `INSERT OR REPLACE INTO career_role_schedules
       (role_id, default_joining_date, default_last_working_date, onboarding_date, onboarding_time, onboarding_meet_link,
-       basic_pct, hra_pct, special_allowance_pct, exam_interview_date, exam_interview_method,
+       basic_pct, hra_pct, special_allowance_pct, exam_interview_date, exam_interview_method, exam_syllabus,
        r2_exam_date, r2_exam_time, r3_interview_date, r3_interview_time, r4_hr_date, r4_hr_time,
        r2_meet_link, r3_meet_link, r4_meet_link,
        requirements, prerequisites,
        probation_period_days, probation_notice_days, joining_location, monthly_regularizations,
        workplace_type, employment_type, location_city, location_state, location_country, salary_min, salary_max, salary_currency,
        flowmingo_project_id, flowmingo_job_post_id, flowmingo_apply_url, flowmingo_sync_status, flowmingo_sync_error, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       params.roleId,
       (params.defaultJoiningDate ?? existing?.default_joining_date ?? '').trim(),
@@ -369,6 +372,7 @@ export async function upsertRoleScheduleInD1(params: {
       specialAllowancePct,
       (params.examInterviewDate ?? existing?.exam_interview_date ?? '').trim(),
       (params.examInterviewMethod ?? existing?.exam_interview_method ?? '').trim(),
+      (params.examSyllabus ?? existing?.exam_syllabus ?? '').trim(),
       (params.r2ExamDate ?? existing?.r2_exam_date ?? '').trim(),
       (params.r2ExamTime ?? existing?.r2_exam_time ?? '').trim(),
       (params.r3InterviewDate ?? existing?.r3_interview_date ?? '').trim(),
