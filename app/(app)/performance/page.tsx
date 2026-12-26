@@ -63,6 +63,7 @@ export default function PerformanceBoardPage() {
   const now = new Date()
   const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
   const [month, setMonth] = useState(defaultMonth)
+  const [selfOnly, setSelfOnly] = useState(false)
   const [leaderboard, setLeaderboard] = useState<LeaderboardRow[]>([])
   const [dailySeries, setDailySeries] = useState<DailyPoint[]>([])
   const [summary, setSummary] = useState({
@@ -87,6 +88,7 @@ export default function PerformanceBoardPage() {
       if (!res.ok) {
         setError(data.error || "Could not load performance board.")
       } else {
+        setSelfOnly(Boolean(data.selfOnly))
         setLeaderboard(data.leaderboard || [])
         setDailySeries(data.dailySeries || [])
         setSummary(
@@ -120,7 +122,7 @@ export default function PerformanceBoardPage() {
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight flex items-center gap-2.5">
             <Trophy className="h-7 w-7 text-orange-500" />
-            Live Monthly Performance Board
+            {selfOnly ? "My Monthly Performance" : "Live Monthly Performance Board"}
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
             Attendance-gated efficiency (requires Clock-In &amp; Clock-Out):{" "}
@@ -158,7 +160,7 @@ export default function PerformanceBoardPage() {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-2xl border border-border bg-card p-4">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Team Efficiency (E)</span>
+            <span>{selfOnly ? "My Efficiency (E)" : "Team Efficiency (E)"}</span>
             <TrendingUp className="h-4 w-4 text-orange-500" />
           </div>
           <p className="mt-2 text-2xl font-extrabold text-orange-500">{summary.teamEfficiency}%</p>
@@ -186,8 +188,8 @@ export default function PerformanceBoardPage() {
         </div>
       </div>
 
-      {/* Top 3 Podium */}
-      {topThree.length > 0 && (
+      {/* Top 3 Podium (hidden in intern self-only mode) */}
+      {!selfOnly && topThree.length > 0 && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           {topThree.map((person, idx) => {
             const medals = ["🥇 #1 Top Performer", "🥈 #2 Runner-Up", "🥉 #3 Performer"]
@@ -226,7 +228,9 @@ export default function PerformanceBoardPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Team Efficiency Bar Chart */}
         <div className="rounded-2xl border border-border bg-card p-5">
-          <h2 className="text-sm font-bold mb-4">Employee Monthly Efficiency (%)</h2>
+          <h2 className="text-sm font-bold mb-4">
+            {selfOnly ? "My Monthly Efficiency (%)" : "Employee Monthly Efficiency (%)"}
+          </h2>
           <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={leaderboard} margin={{ top: 10, right: 16, left: -10, bottom: 20 }}>
@@ -270,8 +274,12 @@ export default function PerformanceBoardPage() {
       {/* Full Live Ranked Table */}
       <div className="overflow-hidden rounded-2xl border border-border bg-card">
         <div className="border-b border-border px-5 py-3.5 flex items-center justify-between">
-          <h2 className="text-sm font-bold">All Team Members — {month}</h2>
-          <span className="text-xs text-muted-foreground">Visible to all active staff</span>
+          <h2 className="text-sm font-bold">
+            {selfOnly ? `My Performance Breakdown — ${month}` : `All Team Members — ${month}`}
+          </h2>
+          <span className="text-xs text-muted-foreground">
+            {selfOnly ? "Private — visible only to you & management" : "Visible to all active staff"}
+          </span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">

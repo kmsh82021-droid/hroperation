@@ -1,9 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { getSupabase2Admin } from '@/lib/supabase/admin2'
 import { getMongoDb } from '@/lib/mongodb'
-import { listAllStaffAccessMap } from '@/lib/rbac-server'
+import { getServerAccessContext, listAllStaffAccessMap } from '@/lib/rbac-server'
 import { isFounderEmail } from '@/lib/rbac'
 import { loadAllHierarchyNodes } from '@/lib/hierarchy-server'
 import {
@@ -13,15 +12,13 @@ import {
 } from '@/lib/efficiency-engine'
 import { formatHierarchyShortBadge } from '@/lib/hierarchy-engine'
 import type { SubTaskDoc } from '@/app/api/subtasks/route'
-import { listAttendanceDaysForUsers } from '@/lib/attendance-monthly-mongo'
+import { listAttendanceDaysForUser, listAttendanceDaysForUsers } from '@/lib/attendance-monthly-mongo'
 
 export async function GET(request: NextRequest) {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const caller = await getServerAccessContext()
+  if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = caller.user
+  const selfOnly = caller.access.accessLevel === 'intern'
 
   const sb2 = getSupabase2Admin()
   if (!sb2) {
@@ -42,6 +39,16 @@ export async function GET(request: NextRequest) {
 
   const db = await getMongoDb()
 
+  const profilesQuery = supabaseAdmin
+    .from('user_profiles')
+    .select('id, email, full_name, display_name, is_active')
+    .eq('is_active', true)
+  const tasksQuery = sb2
+    .from('employee_tasks')
+    .select('*')
+    .lte('start_date', monthEnd)
+    .gte('due_date', monthStart)
+
   const [
     { data: profiles },
     { data: tasks, error: tasksErr },
@@ -50,20 +57,18 @@ export async function GET(request: NextRequest) {
     hierarchyState,
     staffAccess,
   ] = await Promise.all([
-    supabaseAdmin
-      .from('user_profiles')
-      .select('id, email, full_name, display_name, is_active')
-      .eq('is_active', true),
-    sb2
-      .from('employee_tasks')
-      .select('*')
-      .lte('start_date', monthEnd)
-      .gte('due_date', monthStart),
-    listAttendanceDaysForUsers({ startDate: monthStart, endDate: monthEnd, order: 'asc' }).then((data) => ({ data })),
+    selfOnly ? profilesQuery.eq('id', user.id) : profilesQuery,
+    selfOnly ? tasksQuery.eq('assigned_to', user.id) : tasksQuery,
+    (selfOnly
+      ? listAttendanceDaysForUser(user.id, { startDate: monthStart, endDate: monthEnd, order: 'asc' })
+      : listAttendanceDaysForUsers({ startDate: monthStart, endDate: monthEnd, order: 'asc' })
+    ).then((data) => ({ data })),
     db
       .collection<SubTaskDoc>('hr_sub_tasks')
       .find(
-        { target_date: { $gte: monthStart, $lte: monthEnd } },
+        selfOnly
+          ? { user_id: user.id, target_date: { $gte: monthStart, $lte: monthEnd } }
+          : { target_date: { $gte: monthStart, $lte: monthEnd } },
         { projection: { _id: 0 } }
       )
       .toArray()
@@ -236,6 +241,7 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json({
     month: `${year}-${String(month).padStart(2, '0')}`,
+    selfOnly,
     summary: {
       totalAssigned: allTasks.length,
       totalCompleted: allTasks.filter((t) => t.status === 'completed').length,
