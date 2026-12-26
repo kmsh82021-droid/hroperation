@@ -14,38 +14,26 @@ const CFW = 16, CFH = 32, CS = 2
 
 const CDN = 'https://raw.githubusercontent.com/pablodelucca/pixel-agents/main/webview-ui/public/assets/characters'
 
-// Named seat assignment — first name (lowercase) → seat index
-const NAMED_SEATS: Record<string, number> = {
-  'wendy': 0, 'liz': 1, 'erin': 2, 'cat': 3,
-  'caroline': 4, 'anuja': 5, 'ushmi': 6, 'athene': 7,
-  'michelle': 8, 'varsha': 9,
-  'sonal': 10, 'prakash': 11,
-  'aziz': 12, 'semih': 13, 'sai': 14, 'jai': 15,
-  'prateek': 16,
-}
-
-// 20 fixed seats matching actual office floor plan layout
+// 17 fixed desk positions across the office floor plan — dynamically assigned to real active staff
 const DIR_DOWN = 0
 
-const SEATS: { x: number; y: number; dir: number; name: string }[] = [
+const SEATS: { x: number; y: number; dir: number }[] = [
   // Zone A — top-left cluster
-  { x: 82,  y: 100, dir: DIR_DOWN, name: 'Wendy'    }, { x: 82,  y: 196, dir: DIR_DOWN, name: 'Liz'      },
-  { x: 210, y: 100, dir: DIR_DOWN, name: 'Erin'     }, { x: 210, y: 196, dir: DIR_DOWN, name: 'Cat'      },
-  { x: 338, y: 100, dir: DIR_DOWN, name: 'Caroline' }, { x: 338, y: 196, dir: DIR_DOWN, name: 'Anuja'    },
-  { x: 466, y: 100, dir: DIR_DOWN, name: 'Ushmi'    }, { x: 466, y: 196, dir: DIR_DOWN, name: 'Athene'   },
+  { x: 82,  y: 100, dir: DIR_DOWN }, { x: 82,  y: 196, dir: DIR_DOWN },
+  { x: 210, y: 100, dir: DIR_DOWN }, { x: 210, y: 196, dir: DIR_DOWN },
+  { x: 338, y: 100, dir: DIR_DOWN }, { x: 338, y: 196, dir: DIR_DOWN },
+  { x: 466, y: 100, dir: DIR_DOWN }, { x: 466, y: 196, dir: DIR_DOWN },
   // Zone B — top-right open desks
-  { x: 626, y: 126, dir: DIR_DOWN, name: 'Michelle' }, { x: 718, y: 126, dir: DIR_DOWN, name: 'Varsha'   },
+  { x: 626, y: 126, dir: DIR_DOWN }, { x: 718, y: 126, dir: DIR_DOWN },
   // Zone C — right-column rooms
-  { x: 876, y: 158, dir: DIR_DOWN, name: 'Sonal'    },
-  { x: 876, y: 478, dir: DIR_DOWN, name: 'Prakash'  },
+  { x: 876, y: 158, dir: DIR_DOWN },
+  { x: 876, y: 478, dir: DIR_DOWN },
   // Zone D — bottom-left cluster
-  { x: 82,  y: 442, dir: DIR_DOWN, name: 'Aziz'     }, { x: 82,  y: 538, dir: DIR_DOWN, name: 'Semih'    },
-  { x: 246, y: 490, dir: DIR_DOWN, name: 'the admin'      }, { x: 388, y: 490, dir: DIR_DOWN, name: 'Jai'      },
+  { x: 82,  y: 442, dir: DIR_DOWN }, { x: 82,  y: 538, dir: DIR_DOWN },
+  { x: 246, y: 490, dir: DIR_DOWN }, { x: 388, y: 490, dir: DIR_DOWN },
   // Zone E — bottom-middle room
-  { x: 572, y: 480, dir: DIR_DOWN, name: 'Prateek'  },
+  { x: 572, y: 480, dir: DIR_DOWN },
 ]
-
-const OVERFLOW_SEAT_INDICES: number[] = []
 
 // ═══════════════════════════════════════════════════════════════
 //  ANIMATION
@@ -261,7 +249,7 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 // ═══════════════════════════════════════════════════════════════
 //  DRAW SCENE
 // ═══════════════════════════════════════════════════════════════
-function drawScene(ctx: CanvasRenderingContext2D, chars: Char[], now: number) {
+function drawScene(ctx: CanvasRenderingContext2D, chars: Char[], seatLabels: (string | null)[], now: number) {
   drawFloor(ctx)
   drawWalls(ctx)
   drawZones(ctx)
@@ -278,19 +266,20 @@ function drawScene(ctx: CanvasRenderingContext2D, chars: Char[], now: number) {
 
   drawClock(ctx)
 
-  // All desks always visible; name label only on empty seats
+  // All desks always visible; show real staff name only on assigned empty desks (never fake placeholder names)
   const occupiedPositions = new Set(chars.map(c => `${c.x},${c.y}`))
-  SEATS.forEach(s => {
+  SEATS.forEach((s, idx) => {
     drawDesk(ctx, s.x, s.y)
-    if (!occupiedPositions.has(`${s.x},${s.y}`)) {
+    const label = seatLabels[idx]
+    if (label && !occupiedPositions.has(`${s.x},${s.y}`)) {
       ctx.font = 'bold 7px monospace'
       ctx.textAlign = 'center'
-      const tw = ctx.measureText(s.name).width
+      const tw = ctx.measureText(label).width
       ctx.fillStyle = 'rgba(10,8,20,0.55)'
       roundRect(ctx, s.x - tw / 2 - 4, s.y + 2, tw + 8, 10, 2)
       ctx.fill()
       ctx.fillStyle = 'rgba(255,255,255,0.75)'
-      ctx.fillText(s.name, s.x, s.y + 10)
+      ctx.fillText(label, s.x, s.y + 10)
     }
   })
 
@@ -335,10 +324,18 @@ function drawScene(ctx: CanvasRenderingContext2D, chars: Char[], now: number) {
 //  COMPONENT
 // ═══════════════════════════════════════════════════════════════
 export interface OfficePerson { id: string; name: string; sprite: number; gender: string }
+export interface OfficeRosterSeat { id: string; name: string }
 
-export default function OfficeCanvas({ persons }: { persons: OfficePerson[] }) {
+export default function OfficeCanvas({
+  persons,
+  roster = [],
+}: {
+  persons: OfficePerson[]
+  roster?: OfficeRosterSeat[]
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const charsRef  = useRef<Char[]>([])
+  const seatLabelsRef = useRef<(string | null)[]>(Array(SEATS.length).fill(null))
   const rafRef    = useRef(0)
   const [clock, setClock]   = useState('')
   const [date, setDate]     = useState('')
@@ -351,19 +348,26 @@ export default function OfficeCanvas({ persons }: { persons: OfficePerson[] }) {
     return () => clearInterval(t)
   }, [router])
 
-  // Build characters from persons — named staff go to their fixed seat
+  // Dynamically map real active staff to desks — zero hardcoded dummy names
   useEffect(() => {
+    const seatByUserId = new Map<string, number>()
+    const labels: (string | null)[] = Array(SEATS.length).fill(null)
+
+    roster.slice(0, SEATS.length).forEach((member, idx) => {
+      seatByUserId.set(member.id, idx)
+      labels[idx] = member.name
+    })
+
     const usedSeats = new Set<number>()
-    let overflowIdx = 0
     charsRef.current = persons.slice(0, SEATS.length).map((p) => {
-      const key = p.name.toLowerCase()
-      let seatIdx = NAMED_SEATS[key]
+      let seatIdx = seatByUserId.get(p.id)
       if (seatIdx === undefined || usedSeats.has(seatIdx)) {
-        while (overflowIdx < OVERFLOW_SEAT_INDICES.length && usedSeats.has(OVERFLOW_SEAT_INDICES[overflowIdx])) overflowIdx++
-        seatIdx = OVERFLOW_SEAT_INDICES[overflowIdx] ?? 0
-        overflowIdx++
+        seatIdx = 0
+        while (seatIdx < SEATS.length && usedSeats.has(seatIdx)) seatIdx++
+        if (seatIdx >= SEATS.length) seatIdx = 0
       }
       usedSeats.add(seatIdx)
+      if (!labels[seatIdx]) labels[seatIdx] = p.name
       return {
         p,
         x: SEATS[seatIdx].x,
@@ -374,8 +378,9 @@ export default function OfficeCanvas({ persons }: { persons: OfficePerson[] }) {
         lastTick: 0,
       }
     })
+    seatLabelsRef.current = labels
     ensureSprites(() => setLoaded(true))
-  }, [persons])
+  }, [persons, roster])
 
   // Clock
   useEffect(() => {
@@ -412,7 +417,7 @@ export default function OfficeCanvas({ persons }: { persons: OfficePerson[] }) {
     const loop = (now: number) => {
       rafRef.current = requestAnimationFrame(loop)
       ctx.clearRect(0, 0, CW, CH)
-      drawScene(ctx, charsRef.current, now)
+      drawScene(ctx, charsRef.current, seatLabelsRef.current, now)
     }
     rafRef.current = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(rafRef.current)

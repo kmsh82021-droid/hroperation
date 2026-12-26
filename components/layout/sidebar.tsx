@@ -105,9 +105,9 @@ const navGroups: NavGroup[] = [
     label: "TEAM",
     items: [
       { href: "/calendar", label: "Calendar", icon: CalendarDays, tiers: ALL_TIERS },
-      { href: "/office", label: "Office Today", icon: Building2, tiers: ALL_TIERS },
+      { href: "/office", label: "Office Today", icon: Building2, tiers: NON_INTERN_TIERS },
       { href: "/polls", label: "Polls", icon: BarChart3, tiers: ALL_TIERS },
-      { href: "/notice-board", label: "Notice Board", icon: Pin, tiers: ALL_TIERS },
+      { href: "/notice-board", label: "Notice Board", icon: Pin, tiers: NON_INTERN_TIERS },
       { href: "/directory", label: "Directory", icon: Users, tiers: NON_INTERN_TIERS },
       { href: "/hierarchy", label: "Org Hierarchy", icon: Network, tiers: NON_INTERN_TIERS },
       {
