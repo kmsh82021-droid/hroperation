@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
-import { getCurrentUser } from '@/lib/actions/auth'
+import { getServerAccessContext } from '@/lib/rbac-server'
 import { createClient } from '@/lib/supabase/server'
 import { createClient as admin } from '@supabase/supabase-js'
 import ExpensesClient from './expenses-client'
@@ -16,8 +16,10 @@ export default async function ExpensesPage({
 }: {
   searchParams: Promise<{ tab?: string }>
 }) {
-  const user = await getCurrentUser()
-  if (!user) redirect('/login')
+  const caller = await getServerAccessContext()
+  if (!caller) redirect('/login')
+  if (caller.access.accessLevel === 'intern') redirect('/')
+  const user = caller.user
 
   const supabase = await createClient()
   const { data: rolesData } = await supabase.from('user_roles').select('role').eq('user_id', user.id)

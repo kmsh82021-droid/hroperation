@@ -1,12 +1,14 @@
 import { redirect } from 'next/navigation'
-import { getCurrentUser } from '@/lib/actions/auth'
+import { getServerAccessContext } from '@/lib/rbac-server'
 import { createClient } from '@/lib/supabase/server'
 import { getITTickets } from '@/lib/actions/it-tickets'
 import ITTicketsClient from './it-tickets-client'
 
 export default async function ITTicketsPage() {
-  const user = await getCurrentUser()
-  if (!user) redirect('/login')
+  const caller = await getServerAccessContext()
+  if (!caller) redirect('/login')
+  if (caller.access.accessLevel === 'intern') redirect('/')
+  const user = caller.user
 
   const supabase = await createClient()
   const { data: rolesData } = await supabase.from('user_roles').select('role').eq('user_id', user.id)

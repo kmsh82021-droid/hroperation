@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
+import { getServerAccessContext } from '@/lib/rbac-server'
 import { sendStaffAnnouncement } from '@/lib/email'
 import { revalidatePath } from 'next/cache'
 import { ANNOUNCEMENT_CATEGORIES, type AnnouncementCategory } from '@/lib/announcement-categories'
@@ -20,9 +21,13 @@ export interface AnnouncementFormData {
 }
 
 export async function submitAnnouncement(data: AnnouncementFormData) {
+  const caller = await getServerAccessContext()
+  if (!caller) return { success: false, error: 'Not authenticated' }
+  if (caller.access.accessLevel === 'intern') {
+    return { success: false, error: 'Intern accounts are not permitted to send staff-wide announcements.' }
+  }
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { success: false, error: 'Not authenticated' }
+  const user = caller.user
 
   const { data: profile } = await supabase
     .from('user_profiles')
