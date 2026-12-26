@@ -261,7 +261,7 @@ export async function generateOfferLetterPdf(
     !rawTimings || /10:00\s*AM\s*[-–—]\s*6:30\s*PM/i.test(rawTimings)
   const workTimings = sanitizePdfText(
     isLegacyDefaultTimings
-      ? 'Mon-Sat, 9:00 AM - 6:00 PM IST (Flexible - 9 Hours Daily)'
+      ? 'Mon-Sat, 9:00 AM - 6:00 PM IST (incl. 45m + 30m breaks; Flex Hours post-probation >90% eff.)'
       : rawTimings
   )
   const leaveClauses = sanitizePdfText(offer.leave_clauses)
@@ -1134,17 +1134,17 @@ export async function generateOfferLetterPdf(
     }
     y = doc.y + 10
 
-    // 03. WORK TIMINGS, LEAVES & NOTICE PERIOD
-    y = drawSectionStrip(y, '03. FLEXIBLE WORK TIMINGS, FESTIVE HOLIDAYS, LEAVES & NOTICE PERIOD')
+    // 03. WORK TIMINGS, BREAKS, FLEXIBLE HOURS, LEAVES & NOTICE PERIOD
+    y = drawSectionStrip(y, '03. CORE WORK SCHEDULE, 45m + 30m BREAKS, FLEXIBLE HOURS & LEAVES')
     doc
       .font('Helvetica')
-      .fontSize(8.9)
+      .fontSize(8.5)
       .fillColor(SLATE_TEXT)
       .text(
-        `Flexible Work Timings & 9-Hour Cap / 8.5-Hour Full-Day Rule: Work timings are flexible around a ${dailyHours}-hour daily duration — Recommended Schedule: ${workTimings} across ${workingDays} working days/month (for example, clocking in at 3:00 PM IST and clocking out at 12:00 AM midnight IST completes your ${dailyHours} hours). Attendance exceeding ${dailyHours} hours on any day is capped and counted strictly at ${dailyHours}.0 hours; a minimum of 8.5 verified hours between Clock-In and Clock-Out is mandatory for a Full Day (less than 8.5 hours does NOT count as a Full Day).`,
+        `Core Schedule, 45m + 30m Breaks & Flex Gate: Mon-Sat, 9:00 AM - 6:00 PM IST (Sunday off; ${workingDays} days/mo) - ${workTimings}. Includes Break 1 (45m) + Break 2 (30m) = 75m/day (7h 45m active/day, 46.5h/week; no clock-out needed). Flexible hours are NOT allowed in probation and require post-probation >90% efficiency, long-term autonomous work, written Manager approval & 100% deadline adherence (auto-revoked <90%). Max ${dailyHours}.0h span/day; >= 8.5h span mandatory for a Full Day.`,
         M_L,
         y,
-        { width: CONTENT_W, lineGap: 2.3 }
+        { width: CONTENT_W, lineGap: 1.9 }
       )
     y = doc.y + 3.5
     doc
@@ -1478,7 +1478,7 @@ export async function generateOfferLetterPdf(
     doc.font('Helvetica-Bold').fontSize(9.5).fillColor(NAVY).text('ATTENDANCE & PAYROLL COMPUTATION RULES:', M_L, y)
     y += 14
     const notes = [
-      `1. Flexible Timings & Verified Attendance: Work timings are flexible (Recommended: 9:00 AM - 6:00 PM IST, ${dailyHours} hours/day, Mon-Sat; e.g., 3:00 PM - 12:00 AM midnight IST also completes ${dailyHours} hours). Daily clock-in and clock-out are logged on the Zivic Nexus Staff Portal (${PORTAL_URL}) using Face ID and verified GPS location.`,
+      `1. Core Hours, 45m + 30m Breaks & Flex Gate: Mon-Sat, 9:00 AM - 6:00 PM IST (Sunday off), incl. 45m + 30m daily wellness/stretch breaks (7h 45m active/day, 46.5h/week; no clock-out needed). Flex hours require post-probation >90% eff., long-term autonomous work, written Manager approval & 100% deadline adherence (auto-revoked <90%). Logged on Staff Portal (${PORTAL_URL}) via Face ID + GPS.`,
       `2. 9-Hour Daily Cap & 8.5-Hour Full-Day Minimum: If attendance marked on any day exceeds ${dailyHours} hours, at most ${dailyHours}.0 hours are counted. At least 8.5 verified work hours are required for a Full Day (100% daily pay grade); attendance under 8.5 hours does NOT count as a Full Day and is pro-rated strictly to hours worked.`,
       '3. Approved Leave Pay & Festive Holidays: Only leaves formally approved by your Direct Reporting Manager qualify for paid leave credit within your allowed quota. Company Festive & National Holidays (Holi, Diwali, Republic Day, Independence Day, etc.) are observed separately and are NOT deducted from your leave quota.',
       '4. Monthly Payday Buffer & Statutory Disbursement (Code on Wages, 2019 §17(1)(iii)): Monthly salary/stipend is disbursed between the 5th and 7th of the following calendar month via bank transfer. Payout is automatically placed on temporary HR hold if an employee has 3 or more consecutive unapproved absences at month-end until attendance/asset status is verified.',
@@ -1487,11 +1487,11 @@ export async function generateOfferLetterPdf(
         : `5. Joining Location (${location}), Probation & Statutory Taxes: Full-time appointments carry a ${probationDays}-day probation period (${probationNoticeDays}-day notice during probation; ${noticeDays}-day notice post-confirmation). Basic Wage + DA is >= 50% (Code on Wages §2(y)). EPF applies automatically once company headcount reaches 20+ (ceiling Rs. 25,000/mo); ESIC applies if Contracted Gross <= Rs. 21,000/mo; Tax Regime (New default / Old optional) is declared on /payroll under Income-tax Act, 2025 §392.`,
     ]
     for (const note of notes) {
-      doc.font('Helvetica').fontSize(8.5).fillColor(SLATE_TEXT).text(note, M_L, y, {
+      doc.font('Helvetica').fontSize(8.3).fillColor(SLATE_TEXT).text(note, M_L, y, {
         width: CONTENT_W,
-        lineGap: 2.5,
+        lineGap: 1.9,
       })
-      y = doc.y + 6
+      y = doc.y + 4
     }
 
     // =====================================================================
@@ -1620,9 +1620,10 @@ export async function generateOfferLetterPdf(
       },
       {
         num: '6.',
-        title: 'FLEXIBLE WORK HOURS, 9H CAP / 8.5H FULL-DAY RULE, FESTIVE HOLIDAYS, TASK GATES & EFFICIENCY',
+        title: 'CORE SCHEDULE, 45m + 30m BREAKS, PERFORMANCE-GATED FLEXIBLE HOURS, TASK GATES & EFFICIENCY',
         paragraphs: [
-          `Flexible Work Timings, 9-Hour Cap & 8.5-Hour Full-Day Threshold: Work timings at Zivic Nexus are flexible around a ${dailyHours}-hour daily requirement, with recommended standard timings of 9:00 AM - 6:00 PM IST, Monday to Saturday (${workTimings}). For example, an employee clocking in at 3:00 PM IST and clocking out at 12:00 AM midnight IST completes their ${dailyHours}-hour daily shift. If an employee marks attendance for more than ${dailyHours} hours on any day, credited attendance is strictly capped at ${dailyHours}.0 hours. Completing at least 8.5 verified work hours between Clock-In and Clock-Out is mandatory to qualify as a Full Day; if attendance is less than 8.5 hours, it shall NOT be counted as a Full Day (and is treated strictly as partial/pro-rated attendance unless covered by approved leave). Apart from your personal leave allowance, Company Festive & National Holidays (such as Republic Day, Holi, Independence Day, Gandhi Jayanti, Dussehra, Diwali, etc.) are paid holidays and are NOT counted in or deducted from your leaves. Monthly performance efficiency is calculated strictly on completed attendance days (where both Clock-In and Clock-Out are recorded; absent days, leave days, or incomplete clock-outs are excluded).`,
+          `Core Schedule & Performance-Gated Flexible Hours: Standard hours are Mon-Sat, 9:00 AM - 6:00 PM IST (Sunday off; ${workingDays} days/mo; ${workTimings}). Flexible working hours are an earned privilege - NOT permitted during the Probation Period or for roles requiring live calls, field visits, or active sync - and unlock ONLY when ALL conditions are met: (i) Probation cleared with average verified efficiency strictly above 90% (>90%); (ii) assignment to independent long-term work needing minimal interference; and (iii) written Direct Manager approval. Approved flex staff must still log a full ${dailyHours}-hour daily span, submit daily plans & EOD verification, attend required meetings, and maintain 100% on-time deadline adherence; missing any deadline or dropping below 90% (<90%) efficiency automatically revokes flexible working hours back to fixed 9:00 AM - 6:00 PM IST.`,
+          `Wellness & Stretch Breaks (45m + 30m | 46.5 Active Hrs/Week) & Full-Day Cap: Every ${dailyHours}-hour daily span includes two breaks - Break 1 of forty-five (45) minutes and Break 2 of thirty (30) minutes (75 min total -> 7h 45m active/day, 46.5 active working hours per week; UP Shops Act 1962 8h/48h ceiling & AICTE Policy §2.1 40-45h floor compliant; no clock-out required). Core-hours staff follow the two daily stretch notifications (adjustable around calls/meetings); approved flex staff self-pace both breaks within their ${dailyHours}-hour shift (max 5 continuous hrs without a break; core-hour broadcast pings confer no extra break/overtime rights). Credited daily span is capped at ${dailyHours}.0h; >= 8.5h verified span is mandatory for a Full Day (<8.5h is pro-rated). Company Festive & National Holidays (Republic Day, Holi, Diwali, etc.) are separate paid holidays and NOT deducted from leaves. Monthly efficiency uses only completed Clock-In/Clock-Out days.`,
           'Daily Task & Clock-Out/Clock-In Governance: All operational staff (IC, L1, and L2 levels) must log daily work subtasks for end-of-day True/False verification by their Reporting Manager, and must submit between one (1) and five (5) next-working-day daily tasks and obtain Manager approval prior to clocking out (any rejected task must be redefined and resubmitted for approval before Clock-Out unlocks). Reporting Managers must approve or reject their team’s planned daily tasks and verify completions before their own next Clock-In. L3+ and executive/HR leadership tiers are evaluated solely on duration-weighted Assigned Tasks (100% weight).',
           'Monthly Efficiency Formula & Example (100 Marks Scale): For IC/L1/L2 staff and interns, Overall Monthly Efficiency = 70% Duration-Weighted Assigned Tasks + 30% Manager-Verified Daily Subtasks (for L3+ tiers, 100% Assigned Tasks). Example: If you complete 80% of your duration-weighted Assigned Tasks (80% of 70 marks = 56 marks) and your Manager approves 100% of your Daily Subtasks (100% of 30 marks = 30 marks), your Monthly Efficiency = 56 + 30 = 86%. Conversely, if Assigned Tasks are 0% done and Daily Subtasks are 100% done, Monthly Efficiency = 0 + 30 = 30%. Interns sustaining above 80% verified efficiency earn a Certificate of Distinction & Excellence.',
           `Attendance Regularization (${monthlyRegularizations}/Month), Missed Clock-Out & PIP Governance: If you are genuinely unable to clock out on a working day, your attendance row remains open (0 credited hours, temporarily excluded from full-day pay and efficiency) and an automated 8:15 PM IST reminder/Admin flag is triggered. You may still Clock In normally the next working day and submit an Attendance Regularization request (Full Day or Half Day) within your monthly quota of ${monthlyRegularizations} regularization(s) per calendar month; upon Direct Reporting Manager approval, your work hours, pay, and efficiency for that day are restored. Misusing regularizations as unapproved leave is strictly prohibited, shall be recorded as formal misconduct, may be reported to National Employment Verification Registries, and constitutes grounds for termination. Sustaining below 60% monthly efficiency for three (3) consecutive months qualifies an employee for a formal Performance Improvement Plan (PIP).`,
@@ -1692,17 +1693,17 @@ export async function generateOfferLetterPdf(
       for (const para of clause.paragraphs) {
         const ph = doc
           .font('Helvetica')
-          .fontSize(8.7)
-          .heightOfString(para, { width: CONTENT_W - 18, lineGap: 2.5 })
-        ensureSpace(ph + 8)
+          .fontSize(8.6)
+          .heightOfString(para, { width: CONTENT_W - 18, lineGap: 2.1 })
+        ensureSpace(ph + 6)
         doc
           .font('Helvetica')
-          .fontSize(8.7)
+          .fontSize(8.6)
           .fillColor(SLATE_TEXT)
-          .text(para, M_L + 18, y, { width: CONTENT_W - 18, lineGap: 2.5 })
-        y = doc.y + 5
+          .text(para, M_L + 18, y, { width: CONTENT_W - 18, lineGap: 2.1 })
+        y = doc.y + 4
       }
-      y += 6
+      y += 5
     }
 
     // =====================================================================

@@ -340,7 +340,7 @@ export async function POST(request: NextRequest) {
         Math.round(toNumOrNull(body.notice_period_days) ?? (track === 'Full-Time' ? 30 : 15))
       ),
       work_timings:
-        body.work_timings?.trim() || 'Mon–Sat, 9:00 AM – 6:00 PM IST (Flexible — 9 Hours Daily)',
+        body.work_timings?.trim() || 'Mon–Sat, 9:00 AM – 6:00 PM IST (incl. 45m + 30m breaks; Flex Hours post-probation >90% eff.)',
       highlights: body.highlights?.trim() || '',
       terms_conditions: body.terms_conditions?.trim() || '',
       leaves_per_week: toNumOrNull(body.leaves_per_week),
@@ -492,7 +492,7 @@ export async function POST(request: NextRequest) {
       dailyTargetHours: toNumOrNull(body.daily_target_hours) ?? 9,
       workingDaysPerMonth: Math.max(1, Math.round(toNumOrNull(body.working_days_per_month) ?? 26)),
       workTimings:
-        body.work_timings?.trim() || 'Mon–Sat, 9:00 AM – 6:00 PM IST (Flexible — 9 Hours Daily)',
+        body.work_timings?.trim() || 'Mon–Sat, 9:00 AM – 6:00 PM IST (incl. 45m + 30m breaks; Flex Hours post-probation >90% eff.)',
       noticePeriodDays: Math.max(
         0,
         Math.round(toNumOrNull(body.notice_period_days) ?? (track === 'Full-Time' ? 30 : 15))
@@ -558,7 +558,7 @@ export async function POST(request: NextRequest) {
       duration: body.duration?.trim() || (track === 'Full-Time' ? 'Full-Time' : '3 – 6 Months'),
       compensation: body.compensation?.trim() || '',
       workTimings:
-        body.work_timings?.trim() || 'Mon–Sat, 9:00 AM – 6:00 PM IST (Flexible — 9 Hours Daily)',
+        body.work_timings?.trim() || 'Mon–Sat, 9:00 AM – 6:00 PM IST (incl. 45m + 30m breaks; Flex Hours post-probation >90% eff.)',
       highlights: body.highlights?.trim() || '',
       termsConditions: body.terms_conditions?.trim() || '',
       noticePeriodDays: Math.max(

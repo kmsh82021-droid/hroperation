@@ -328,3 +328,24 @@ test('last_working_date is included in Offer PDF, emails, credentials email, and
     assert.ok(src.includes('Last Date of Work'), `${rel} must include Last Date of Work`)
   }
 })
+
+test('permanent company-wide policy (45m + 30m breaks, 46.5h/wk, probation-gated >90% flexible hours) is embedded in EVERY Offer PDF even with blank role terms', async () => {
+  const bareRolePdf = await generateOfferLetterPdf(
+    makeSampleOffer({
+      role_title: 'Brand New Future Role',
+      work_timings: '',
+      terms_conditions: '',
+    })
+  )
+  const { pages } = extractPdfPagesText(bareRolePdf)
+  const allText = pages.join(' ')
+
+  assert.ok(allText.includes('forty-five (45) minutes'), 'Permanent Offer PDF must include 45-minute Break 1')
+  assert.ok(allText.includes('thirty (30) minutes'), 'Permanent Offer PDF must include 30-minute Break 2')
+  assert.ok(allText.includes('46.5 active working hours per week'), 'Permanent Offer PDF must specify 46.5 active hrs/week')
+  assert.ok(allText.includes('NOT permitted during the Probation Period'), 'Permanent Offer PDF must prohibit flex hours during probation')
+  assert.ok(allText.includes('strictly above 90% (>90%)'), 'Permanent Offer PDF must enforce >90% probation efficiency gate')
+  assert.ok(allText.includes('100% on-time deadline adherence'), 'Permanent Offer PDF must require 100% deadline adherence')
+  assert.ok(allText.includes('automatically revokes flexible working hours'), 'Permanent Offer PDF must auto-revoke flex hours <90%')
+  assert.ok(!allText.includes('3:00 PM IST and clocking out at 12:00 AM'), 'Legacy unconditional flex example must be removed')
+})

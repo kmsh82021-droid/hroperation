@@ -252,7 +252,7 @@ export async function POST(request: NextRequest) {
     work_timings:
       role.work_timings && !/10:00\s*AM\s*[-–—]\s*6:30\s*PM/i.test(role.work_timings)
         ? role.work_timings
-        : 'Mon–Sat, 9:00 AM – 6:00 PM IST (Flexible — 9 Hours Daily)',
+        : 'Mon–Sat, 9:00 AM – 6:00 PM IST (incl. 45m + 30m breaks; Flex Hours post-probation >90% eff.)',
     notice_period_days:
       role.notice_period_days != null
         ? Number(role.notice_period_days)
@@ -411,7 +411,7 @@ export async function POST(request: NextRequest) {
           <div><strong>Work Timings:</strong> ${safeWorkTimings} (${offer.daily_target_hours} hrs/day · ${offer.working_days_per_month} working days/mo)</div>
           <div><strong>Location:</strong> ${safeLocation}</div>
           <div><strong>Leave Allowance:</strong> ${totalLeaves} Total (${offer.casual_leaves} Casual · ${offer.holiday_leaves} Holiday · ${offer.medical_leaves} Medical) + Company Festive Holidays (Holi, Diwali, Republic Day, etc. — not counted in leaves)</div>
-          <div><strong>Attendance Rules:</strong> Flexible 9h shift (Recommended 9:00 AM – 6:00 PM IST; max 9.0h counted/day; &lt; 8.5h does not count as Full Day)</div>
+          <div><strong>Attendance &amp; Break Rules:</strong> Fixed Core Hours Mon–Sat, 9:00 AM – 6:00 PM IST (Sunday off) including two daily wellness/stretch breaks (45 min + 30 min = 7h 45m active/day, 46.5h/week; max 9.0h span counted/day; &lt; 8.5h does not count as Full Day). Flexible hours unlock only post-probation with &gt;90% verified efficiency, long-term autonomous work, written Manager approval &amp; 100% deadline adherence.</div>
           <div><strong>Mandatory Notice Period:</strong> ${offer.notice_period_days} Days</div>
           <div><strong>Tentative Joining Date:</strong> ${safeJoinedDate}</div>
           ${safeLastWorkingDate ? `<div><strong>Last Date of Work:</strong> ${safeLastWorkingDate}</div>` : ''}

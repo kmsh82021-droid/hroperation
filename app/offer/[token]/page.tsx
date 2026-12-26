@@ -254,12 +254,12 @@ export default function PublicOfferAcceptancePage() {
               </p>
               <p className="font-semibold mt-0.5">
                 {/10:00\s*AM\s*[-–—]\s*6:30\s*PM/i.test(offer.work_timings || "")
-                  ? "Mon–Sat, 9:00 AM – 6:00 PM IST (Flexible — 9 Hours Daily)"
+                  ? "Mon–Sat, 9:00 AM – 6:00 PM IST (incl. 45m + 30m breaks)"
                   : offer.work_timings}{" "}
-                ({offer.daily_target_hours}h/day)
+                ({offer.daily_target_hours}h span/day)
               </p>
               <p className="text-[11px] text-zinc-400 mt-1 leading-relaxed">
-                Flexible timings (e.g. 3:00 PM – 12:00 AM completes 9h; Recommended 9:00 AM – 6:00 PM IST). Max 9.0h counted/day; minimum 8.5h required for a Full Day.
+                Fixed Core Hours (Mon–Sat, 9:00 AM – 6:00 PM IST, Sunday off) during probation &amp; by default, including two daily wellness/stretch breaks (45 min + 30 min = 7h 45m active/day, 46.5h/week). Flexible hours unlock only post-probation with &gt;90% verified efficiency, long-term autonomous work, written Manager approval &amp; 100% deadline adherence (auto-revoked &lt;90%). Max 9.0h span counted/day; min 8.5h required for a Full Day.
               </p>
             </div>
             <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5">
