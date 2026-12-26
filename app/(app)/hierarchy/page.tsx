@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useMemo, useCallback } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
+import { useAuth } from "@/lib/providers"
 import {
   Building2,
   Crown,
@@ -510,6 +512,8 @@ function DepartmentBranch({
 }
 
 export default function HierarchyPage() {
+  const router = useRouter()
+  const { accessLevel } = useAuth()
   const [data, setData] = useState<HierarchyPayload | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -533,8 +537,12 @@ export default function HierarchyPage() {
   }, [statusFilter])
 
   useEffect(() => {
+    if (accessLevel === "intern") {
+      router.replace("/")
+      return
+    }
     loadHierarchy(statusFilter)
-  }, [statusFilter, loadHierarchy])
+  }, [accessLevel, router, statusFilter, loadHierarchy])
 
   const openPerson = (p: OrgPerson) => {
     setInspectTarget({

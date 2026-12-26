@@ -71,6 +71,8 @@ const ALL_TIERS: AccessLevel[] = [
   "intern",
 ]
 
+const NON_INTERN_TIERS: AccessLevel[] = ALL_TIERS.filter((t) => t !== "intern")
+
 const navGroups: NavGroup[] = [
   {
     label: "OVERVIEW",
@@ -106,8 +108,8 @@ const navGroups: NavGroup[] = [
       { href: "/office", label: "Office Today", icon: Building2, tiers: ALL_TIERS },
       { href: "/polls", label: "Polls", icon: BarChart3, tiers: ALL_TIERS },
       { href: "/notice-board", label: "Notice Board", icon: Pin, tiers: ALL_TIERS },
-      { href: "/directory", label: "Directory", icon: Users, tiers: ALL_TIERS },
-      { href: "/hierarchy", label: "Org Hierarchy", icon: Network, tiers: ALL_TIERS },
+      { href: "/directory", label: "Directory", icon: Users, tiers: NON_INTERN_TIERS },
+      { href: "/hierarchy", label: "Org Hierarchy", icon: Network, tiers: NON_INTERN_TIERS },
       {
         href: "/manager/approvals",
         label: "Approvals",
@@ -131,7 +133,7 @@ const navGroups: NavGroup[] = [
   {
     label: "OFFICE & DESK",
     items: [
-      { href: "/visitors", label: "Visitors", icon: UserPlus, tiers: ALL_TIERS },
+      { href: "/visitors", label: "Visitors", icon: UserPlus, tiers: NON_INTERN_TIERS },
       { href: "/reception", label: "Reception", icon: Monitor, tiers: ["founder", "admin", "reception"] },
       { href: "/admin/kiosk-settings", label: "Kiosk Settings", icon: Tablet, tiers: ["founder", "admin", "reception"] },
     ],

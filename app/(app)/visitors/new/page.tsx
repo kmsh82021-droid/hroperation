@@ -1,7 +1,10 @@
 import NewVisitorForm from "./new-visitor-form"
-import { getCurrentUser } from "@/lib/actions/auth"
+import { redirect } from "next/navigation"
+import { getServerAccessContext } from "@/lib/rbac-server"
 
 export default async function NewVisitorBookingPage() {
-  await getCurrentUser()
+  const caller = await getServerAccessContext()
+  if (!caller) redirect("/login")
+  if (caller.access.accessLevel === "intern") redirect("/")
   return <NewVisitorForm />
 }

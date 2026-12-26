@@ -190,6 +190,9 @@ export async function GET(request: NextRequest) {
   if (!caller) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
+  if (caller.access.accessLevel === 'intern') {
+    return NextResponse.json({ error: 'Organization hierarchy is not available for intern accounts.' }, { status: 403 })
+  }
 
   const canSeeInactive = isPrivilegedDirectoryViewer(caller.access.accessLevel)
   const statusParam = new URL(request.url).searchParams.get('status')?.trim().toLowerCase() || (canSeeInactive ? 'all' : 'active')

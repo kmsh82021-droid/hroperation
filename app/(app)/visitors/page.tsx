@@ -3,14 +3,14 @@ import { redirect } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { UserPlus } from "lucide-react"
 import Link from "next/link"
-import { getCurrentUser } from "@/lib/actions/auth"
+import { getServerAccessContext } from "@/lib/rbac-server"
 import { VisitorsClient } from "./visitors-client"
 
 export default async function VisitorsPage() {
   const supabase = await createClient()
-  const _authCtx = await getCurrentUser()
-  if (!_authCtx) redirect('/login')
-  const user = _authCtx
+  const caller = await getServerAccessContext()
+  if (!caller) redirect('/login')
+  if (caller.access.accessLevel === 'intern') redirect('/')
 
   const { data: visitors } = await supabase
     .from("visitors")

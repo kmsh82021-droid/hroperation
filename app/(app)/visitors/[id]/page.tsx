@@ -6,15 +6,15 @@ import { Button } from "@/components/ui/button"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { ArrowLeft, User, Building2, Calendar, Clock, Users, BadgeCheck, Accessibility } from "lucide-react"
 import Link from "next/link"
-import { getCurrentUser } from "@/lib/actions/auth"
+import { getServerAccessContext } from "@/lib/rbac-server"
 import { VisitorQr } from "@/components/shared/visitor-qr"
 
 export default async function VisitorDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const supabase = await createClient()
-  const _authCtx = await getCurrentUser()
-
-  const user = _authCtx!
+  const caller = await getServerAccessContext()
+  if (!caller) redirect("/login")
+  if (caller.access.accessLevel === "intern") redirect("/")
 
 
   const { data: visitor } = await supabase

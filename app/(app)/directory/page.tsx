@@ -17,6 +17,7 @@ export default async function DirectoryPage({
 }) {
   const caller = await getServerAccessContext()
   if (!caller) redirect("/login")
+  if (caller.access.accessLevel === "intern") redirect("/")
 
   const { q, tab, status } = await searchParams
   const canSeeInactive = isPrivilegedDirectoryViewer(caller.access.accessLevel)
