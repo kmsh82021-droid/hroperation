@@ -23,6 +23,15 @@
 // ============================================================
 
 const DAY_CODES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const
+const FULL_DAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const
 
 function addUtcDays(isoDate: string, deltaDays: number): string {
   const [y, m, d] = isoDate.split('-').map(Number)
@@ -30,10 +39,66 @@ function addUtcDays(isoDate: string, deltaDays: number): string {
   return dt.toISOString().slice(0, 10)
 }
 
-function getWeekdayCode(isoDate: string): string {
+function getWeekdayIndex(isoDate: string): number {
   const [y, m, d] = isoDate.split('-').map(Number)
   const dt = new Date(Date.UTC(y, m - 1, d))
-  return DAY_CODES[dt.getUTCDay()]
+  return dt.getUTCDay()
+}
+
+function getWeekdayCode(isoDate: string): string {
+  return DAY_CODES[getWeekdayIndex(isoDate)]
+}
+
+export function formatNextWorkDayLabel(
+  targetIsoDate: string,
+  fromIsoDate?: string
+): {
+  weekdayName: string
+  isWeekendSkip: boolean
+  heading: string
+  shortBadge: string
+  gatePhrase: string
+} {
+  if (!targetIsoDate || !/^\d{4}-\d{2}-\d{2}$/.test(targetIsoDate)) {
+    return {
+      weekdayName: 'Next Working Day',
+      isWeekendSkip: false,
+      heading: "Tomorrow's Daily Plan",
+      shortBadge: 'Tomorrow Plan',
+      gatePhrase: 'tomorrow',
+    }
+  }
+
+  const weekdayName = FULL_DAY_NAMES[getWeekdayIndex(targetIsoDate)] || 'Next Working Day'
+  let diffDays = 1
+  if (fromIsoDate && /^\d{4}-\d{2}-\d{2}$/.test(fromIsoDate)) {
+    const [fy, fm, fd] = fromIsoDate.split('-').map(Number)
+    const [ty, tm, td] = targetIsoDate.split('-').map(Number)
+    diffDays = Math.round(
+      (Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000
+    )
+  } else if (weekdayName === 'Monday') {
+    diffDays = 2
+  }
+
+  const isWeekendSkip = diffDays >= 2
+  if (isWeekendSkip) {
+    return {
+      weekdayName,
+      isWeekendSkip: true,
+      heading: `Task for ${weekdayName} Approval`,
+      shortBadge: `${weekdayName} Plan`,
+      gatePhrase: `${weekdayName} approval`,
+    }
+  }
+
+  return {
+    weekdayName,
+    isWeekendSkip: false,
+    heading: "Tomorrow's Daily Plan",
+    shortBadge: 'Tomorrow Plan',
+    gatePhrase: 'tomorrow',
+  }
 }
 
 export interface EfficiencyAttendanceRow {
@@ -78,11 +143,15 @@ export function getNextScheduledWorkDate(
   fromIsoDate: string,
   workDays?: string[] | null
 ): string {
+  const normalized = (workDays && workDays.length > 0
+    ? workDays
+    : ['mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+  )
+    .map((d) => d.trim().toLowerCase().slice(0, 3))
+    .filter((d) => d !== 'sun' && DAY_CODES.includes(d as (typeof DAY_CODES)[number]))
+
   const active = new Set(
-    (workDays && workDays.length > 0
-      ? workDays
-      : ['mon', 'tue', 'wed', 'thu', 'fri', 'sat']
-    ).map((d) => d.toLowerCase())
+    normalized.length > 0 ? normalized : ['mon', 'tue', 'wed', 'thu', 'fri', 'sat']
   )
   let cursor = addUtcDays(fromIsoDate, 1)
   for (let i = 0; i < 14; i++) {
@@ -238,6 +307,7 @@ export function evaluateEmployeeClockOutGate(params: {
   accessLevel: string
   isFounder?: boolean
   hasManager: boolean
+  todayWorkDate?: string
   tomorrowWorkDate: string
   tomorrowTasks: Array<{
     title: string
@@ -256,6 +326,7 @@ export function evaluateEmployeeClockOutGate(params: {
     return { allowed: true }
   }
 
+  const nextDay = formatNextWorkDayLabel(params.tomorrowWorkDate, params.todayWorkDate)
   const approvedCount = params.tomorrowTasks.filter((t) => t.plan_approval_status === 'approved').length
 
   if (params.tomorrowTasks.length === 0) {
@@ -263,7 +334,7 @@ export function evaluateEmployeeClockOutGate(params: {
       allowed: false,
       approvedCount: 0,
       requiredCount: MIN_TOMORROW_APPROVED_TASKS,
-      reason: `Cannot clock out yet: you must submit at least ${MIN_TOMORROW_APPROVED_TASKS} (and at most ${MAX_TOMORROW_DAILY_TASKS}) daily task(s) for tomorrow (${params.tomorrowWorkDate}) and get them approved by your Reporting Manager first.`,
+      reason: `Cannot clock out yet: you must submit at least ${MIN_TOMORROW_APPROVED_TASKS} (and at most ${MAX_TOMORROW_DAILY_TASKS}) daily task(s) for ${nextDay.gatePhrase} (${params.tomorrowWorkDate}) and get them approved by your Reporting Manager first.`,
     }
   }
 
@@ -272,7 +343,7 @@ export function evaluateEmployeeClockOutGate(params: {
       allowed: false,
       approvedCount,
       requiredCount: MIN_TOMORROW_APPROVED_TASKS,
-      reason: `Cannot clock out yet: you can submit a maximum of ${MAX_TOMORROW_DAILY_TASKS} daily tasks for tomorrow (${params.tomorrowWorkDate}). Currently ${params.tomorrowTasks.length} submitted — please keep at most ${MAX_TOMORROW_DAILY_TASKS}.`,
+      reason: `Cannot clock out yet: you can submit a maximum of ${MAX_TOMORROW_DAILY_TASKS} daily tasks for ${nextDay.gatePhrase} (${params.tomorrowWorkDate}). Currently ${params.tomorrowTasks.length} submitted — please keep at most ${MAX_TOMORROW_DAILY_TASKS}.`,
     }
   }
 
@@ -294,7 +365,7 @@ export function evaluateEmployeeClockOutGate(params: {
       allowed: false,
       approvedCount,
       requiredCount: MIN_TOMORROW_APPROVED_TASKS,
-      reason: `Cannot clock out yet: ${pending.length} daily task(s) for ${params.tomorrowWorkDate} are still awaiting your Reporting Manager's approval (${approvedCount} / ${MIN_TOMORROW_APPROVED_TASKS} approved).`,
+      reason: `Cannot clock out yet: ${pending.length} daily task(s) for ${nextDay.gatePhrase} (${params.tomorrowWorkDate}) are still awaiting your Reporting Manager's approval (${approvedCount} / ${MIN_TOMORROW_APPROVED_TASKS} approved).`,
     }
   }
 
@@ -303,7 +374,7 @@ export function evaluateEmployeeClockOutGate(params: {
       allowed: false,
       approvedCount,
       requiredCount: MIN_TOMORROW_APPROVED_TASKS,
-      reason: `Cannot clock out yet: at least ${MIN_TOMORROW_APPROVED_TASKS} manager-approved daily tasks are required for tomorrow (${params.tomorrowWorkDate}). Currently ${approvedCount} / ${MIN_TOMORROW_APPROVED_TASKS} approved.`,
+      reason: `Cannot clock out yet: at least ${MIN_TOMORROW_APPROVED_TASKS} manager-approved daily tasks are required for ${nextDay.gatePhrase} (${params.tomorrowWorkDate}). Currently ${approvedCount} / ${MIN_TOMORROW_APPROVED_TASKS} approved.`,
     }
   }
 

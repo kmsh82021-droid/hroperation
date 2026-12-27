@@ -4,6 +4,8 @@ import {
   computeUserEfficiency,
   evaluateEmployeeClockOutGate,
   evaluateManagerClockInGate,
+  formatNextWorkDayLabel,
+  getNextScheduledWorkDate,
   isSubjectToDailyTaskRules,
 } from '../lib/efficiency-engine.ts'
 import { computeStatutoryCompensation } from '../lib/statutory-india.ts'
@@ -119,6 +121,37 @@ test('clock-out and clock-in gates enforce tomorrow daily task approval and mana
     ],
   })
   assert.equal(mgrBlocked.allowed, false)
+})
+
+test('Saturday clock-out gate skips Sunday weekend and asks for Task for Monday Approval', () => {
+  // 2026-12-26 is Saturday; 2026-12-27 is Sunday (weekly off); next working day is Monday 2026-12-28
+  assert.equal(getNextScheduledWorkDate('2026-12-26'), '2026-12-28')
+  assert.equal(
+    getNextScheduledWorkDate('2026-12-26', ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']),
+    '2026-12-28'
+  )
+
+  const satLabel = formatNextWorkDayLabel('2026-12-28', '2026-12-26')
+  assert.equal(satLabel.isWeekendSkip, true)
+  assert.equal(satLabel.heading, 'Task for Monday Approval')
+  assert.equal(satLabel.shortBadge, 'Monday Plan')
+
+  const satGate = evaluateEmployeeClockOutGate({
+    hierarchyLevel: 0,
+    accessLevel: 'intern',
+    hasManager: true,
+    todayWorkDate: '2026-12-26',
+    tomorrowWorkDate: '2026-12-28',
+    tomorrowTasks: [],
+  })
+  assert.equal(satGate.allowed, false)
+  assert.match(satGate.reason || '', /Monday approval \(2026-12-28\)/)
+  assert.doesNotMatch(satGate.reason || '', /tomorrow/i)
+
+  // Normal weekday (Monday -> Tuesday) still says Tomorrow
+  const monLabel = formatNextWorkDayLabel('2026-12-29', '2026-12-28')
+  assert.equal(monLabel.isWeekendSkip, false)
+  assert.equal(monLabel.heading, "Tomorrow's Daily Plan")
 })
 
 test('2026 Indian statutory calculator enforces 50% Basic, ₹25k EPF ceiling, contracted-gross ESIC, UP PT=0, and §392 TDS', () => {

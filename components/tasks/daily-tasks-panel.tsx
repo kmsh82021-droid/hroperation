@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
+import { formatNextWorkDayLabel } from "@/lib/efficiency-engine"
 import {
   CalendarCheck2,
   Check,
@@ -235,6 +236,7 @@ export function DailyTasksPanel({ refreshSignal }: { refreshSignal?: number }) {
 
   const todayTasks = mySubtasks.filter((t) => t.target_date === todayDate)
   const tomorrowTasks = mySubtasks.filter((t) => t.target_date === tomorrowWorkDate)
+  const nextWorkDay = formatNextWorkDayLabel(tomorrowWorkDate, todayDate)
 
   const hasRejectedTomorrow = tomorrowTasks.some((t) => t.plan_approval_status === "rejected")
   const hasPendingTomorrow = tomorrowTasks.some((t) => t.plan_approval_status === "pending")
@@ -276,7 +278,7 @@ export function DailyTasksPanel({ refreshSignal }: { refreshSignal?: number }) {
                 }`}
               >
                 {isTomorrowPlan
-                  ? `Tomorrow Plan (${t.target_date})`
+                  ? `${formatNextWorkDayLabel(t.target_date, todayDate).shortBadge} (${t.target_date})`
                   : `Work Date: ${t.target_date}`}
               </span>
               {t.plan_approval_status === "approved" && (
@@ -424,7 +426,7 @@ export function DailyTasksPanel({ refreshSignal }: { refreshSignal?: number }) {
                 Manager Daily Task Approvals & EOD Verification ({pendingManagerTasks.length} Pending)
               </h2>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Approve or reject your reportees&apos; tomorrow plans (mandatory for their clock-out) and mark today&apos;s work{" "}
+                Approve or reject your reportees&apos; next working day plans (mandatory for their clock-out) and mark today&apos;s work{" "}
                 <strong>Completed (True / False)</strong> before your next clock-in.
               </p>
             </div>
@@ -563,10 +565,12 @@ export function DailyTasksPanel({ refreshSignal }: { refreshSignal?: number }) {
               <div>
                 <h2 className="text-sm font-extrabold flex items-center gap-2 text-violet-400">
                   <CalendarCheck2 className="h-4 w-4" />
-                  Tomorrow&apos;s Daily Plan ({tomorrowWorkDate})
+                  {nextWorkDay.heading} ({tomorrowWorkDate})
                 </h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Mandatory before Clock-Out: submit your next working day&apos;s tasks and get Manager approval.
+                  {nextWorkDay.isWeekendSkip
+                    ? `Sunday is a weekly off. Mandatory before Clock-Out: submit your ${nextWorkDay.weekdayName} tasks (1–5) and get Manager approval.`
+                    : "Mandatory before Clock-Out: submit your next working day's tasks (1–5) and get Manager approval."}
                 </p>
               </div>
               {clockOutReady ? (
@@ -595,7 +599,11 @@ export function DailyTasksPanel({ refreshSignal }: { refreshSignal?: number }) {
                     )
                   }
                 }}
-                placeholder={`Plan task for ${tomorrowWorkDate}...`}
+                placeholder={
+                  nextWorkDay.isWeekendSkip
+                    ? `Plan task for ${nextWorkDay.weekdayName} (${tomorrowWorkDate})...`
+                    : `Plan task for ${tomorrowWorkDate}...`
+                }
                 className="flex-1 rounded-xl border border-border bg-card px-3 py-2 text-xs"
               />
               <button
@@ -616,7 +624,11 @@ export function DailyTasksPanel({ refreshSignal }: { refreshSignal?: number }) {
             <div className="space-y-2">
               {tomorrowTasks.length === 0 ? (
                 <p className="text-xs text-muted-foreground italic py-2">
-                  No tasks submitted for {tomorrowWorkDate} yet. Submit at least 1 task for Manager approval before clocking out.
+                  No tasks submitted for{" "}
+                  {nextWorkDay.isWeekendSkip
+                    ? `${nextWorkDay.weekdayName} (${tomorrowWorkDate})`
+                    : tomorrowWorkDate}{" "}
+                  yet. Submit at least 1 task for Manager approval before clocking out.
                 </p>
               ) : (
                 tomorrowTasks.map((t) => {

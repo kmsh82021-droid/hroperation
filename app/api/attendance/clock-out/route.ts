@@ -90,6 +90,7 @@ export async function POST() {
     accessLevel: caller.access.accessLevel,
     isFounder: isFounderEmail(caller.email),
     hasManager: Boolean((approverRow as { approver_id?: string } | null)?.approver_id),
+    todayWorkDate: activeRec.work_date || todayIst,
     tomorrowWorkDate,
     tomorrowTasks: tomorrowTasks.map((t) => ({
       title: t.title,
