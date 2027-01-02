@@ -44,6 +44,34 @@ import {
   Video,
 } from "lucide-react"
 
+function parseDurationMonths(duration?: string | null, track?: string | null): number | null {
+  const raw = String(duration || "").trim().toLowerCase()
+  const isIntern = String(track || "").toLowerCase().includes("intern")
+  if (!isIntern && (/permanent|full[\s-]*time/.test(raw) || !raw)) return null
+  const mMatch = raw.match(/(\d+)\s*(?:–|-|to\s*\d+\s*)?\s*month/)
+  if (mMatch) {
+    const n = Number(mMatch[1])
+    if (Number.isFinite(n) && n >= 1 && n <= 36) return n
+  }
+  const dMatch = raw.match(/(\d+)\s*day/)
+  if (dMatch) {
+    const days = Number(dMatch[1])
+    if (Number.isFinite(days) && days >= 28) return Math.max(1, Math.round(days / 30))
+  }
+  return isIntern ? 3 : null
+}
+
+function addMonthsToIsoDate(ymd: string, months: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd) || !Number.isFinite(months) || months <= 0) return ""
+  const [y, m, d] = ymd.split("-").map(Number)
+  const targetZeroMonth = m - 1 + months
+  const targetYear = y + Math.floor(targetZeroMonth / 12)
+  const targetMonth = ((targetZeroMonth % 12) + 12) % 12
+  const lastDayOfTargetMonth = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate()
+  const clampedDay = Math.min(d, lastDayOfTargetMonth)
+  return `${targetYear}-${String(targetMonth + 1).padStart(2, "0")}-${String(clampedDay).padStart(2, "0")}`
+}
+
 interface ResumeItem {
   file_token: string
   name: string
@@ -515,10 +543,17 @@ export default function AdminApplicantsPage() {
     setOverrideWorkDays(
       String(existing?.working_days_per_month ?? matchedRole?.working_days_per_month ?? 26)
     )
-    setOverrideJoinedDate(
+    const initialJoined =
       existing?.joined_date || matchedRole?.default_joining_date || getIstDateString()
+    setOverrideJoinedDate(initialJoined)
+    const months = parseDurationMonths(matchedRole?.duration, matchedRole?.track)
+    const computedEnd =
+      months && initialJoined ? addMonthsToIsoDate(initialJoined, months) : ""
+    setOverrideLastWorkingDate(
+      existing?.joined_date && months
+        ? computedEnd
+        : matchedRole?.default_last_working_date || computedEnd
     )
-    setOverrideLastWorkingDate(matchedRole?.default_last_working_date || "")
     setOverrideOnboardingDate(matchedRole?.onboarding_date || "")
     setOverrideOnboardingTime(matchedRole?.onboarding_time || "")
     setOverrideOnboardingMeetLink(matchedRole?.onboarding_meet_link || "")
@@ -531,8 +566,13 @@ export default function AdminApplicantsPage() {
       setOverrideSalary(r.monthly_salary ? String(r.monthly_salary) : "")
       setOverrideHours(String(r.daily_target_hours || 9))
       setOverrideWorkDays(String(r.working_days_per_month || 26))
+      const nextJoined = r.default_joining_date || overrideJoinedDate || getIstDateString()
       if (r.default_joining_date) setOverrideJoinedDate(r.default_joining_date)
-      setOverrideLastWorkingDate(r.default_last_working_date || "")
+      const months = parseDurationMonths(r.duration, r.track)
+      setOverrideLastWorkingDate(
+        r.default_last_working_date ||
+          (months && nextJoined ? addMonthsToIsoDate(nextJoined, months) : "")
+      )
       setOverrideOnboardingDate(r.onboarding_date || "")
       setOverrideOnboardingTime(r.onboarding_time || "")
       setOverrideOnboardingMeetLink(r.onboarding_meet_link || "")
@@ -2899,7 +2939,15 @@ export default function AdminApplicantsPage() {
                   <input
                     type="date"
                     value={overrideJoinedDate}
-                    onChange={(e) => setOverrideJoinedDate(e.target.value)}
+                    onChange={(e) => {
+                      const nextJoined = e.target.value
+                      setOverrideJoinedDate(nextJoined)
+                      const chosenRole = assignableRoles.find((r) => r.id === selectedRoleId)
+                      const months = parseDurationMonths(chosenRole?.duration, chosenRole?.track)
+                      if (months && /^\d{4}-\d{2}-\d{2}$/.test(nextJoined)) {
+                        setOverrideLastWorkingDate(addMonthsToIsoDate(nextJoined, months))
+                      }
+                    }}
                     className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
                   />
                 </label>
@@ -2927,7 +2975,7 @@ export default function AdminApplicantsPage() {
                     Tenure &amp; Onboarding Session Schedule (Sent in Offer &amp; Acceptance Emails)
                   </p>
                   <label className="flex flex-col text-[11px] font-semibold text-muted-foreground gap-1">
-                    Last Date of Work (Internships / Fixed-Term)
+                    Last Date of Work (Auto-shifts with Joining Date · Editable)
                     <input
                       type="date"
                       value={overrideLastWorkingDate}

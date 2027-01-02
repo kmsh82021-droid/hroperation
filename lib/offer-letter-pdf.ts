@@ -1585,12 +1585,15 @@ export async function generateOfferLetterPdf(
       {
         num: '2.',
         title: isInternship
-          ? 'STRUCTURED LEARNING, MENTORSHIP, DUTIES & CONFLICT OF INTEREST'
-          : 'PROBATION, DUTIES, EXCLUSIVITY & CONFLICT OF INTEREST',
+          ? 'STRUCTURED LEARNING, TENURE SHIFT ON DEFERRED JOINING & CONFLICT OF INTEREST'
+          : 'PROBATION, DEFERRED JOINING, EXCLUSIVITY & CONFLICT OF INTEREST',
         paragraphs: [
           isInternship
             ? 'Structured Educational & Skill-Development Objective: This internship engagement is primarily designed to provide structured hands-on industry training, live project exposure, and supervised mentorship under your assigned Reporting Manager, culminating in a formal Internship Completion Certificate upon satisfactory completion.'
             : `Initial Probation Period (${probationDays} Days): Full-time employees serve an initial ${probationDays}-day probation period from the Date of Joining at ${location}, during which performance, conduct, and attendance are evaluated prior to confirmation. During probation, Zivic Nexus reserves the right to terminate employment with ${probationNoticeDays} days' written notice or pay in lieu thereof if performance, conduct, or role fit is found unsatisfactory.`,
+          isInternship
+            ? `Joining Date Deferral & Automatic Tenure Shift: Your engagement tenure (${duration || '3 Months'}) is calculated strictly from your actual Date of Joining. If your Date of Joining is mutually deferred or rescheduled in writing by Zivic Nexus (including for college examinations or academic schedules), your scheduled Last Date of Work and internship end date shall automatically shift forward by the corresponding number of calendar days from your actual Date of Joining - without requiring re-issuance of this Offer Letter - so that the complete stipulated tenure is duly served prior to Internship Completion Certificate eligibility.`
+            : `Joining Date Deferral & Probation Shift: If your Date of Joining is mutually deferred or rescheduled in writing by Zivic Nexus, your ${probationDays}-day probation period and all tenure-linked milestones shall automatically commence and shift forward from your actual Date of Joining without requiring re-issuance of this Offer Letter.`,
           'You agree to perform all assigned duties, responsibilities, and deliverables efficiently, diligently, and to the best of your ability, in full compliance with Zivic Nexus policies and directives from your Reporting Manager and the Proprietor. During your working hours and active tenure with Zivic Nexus, you shall not take up any competing employment, freelance contract, or business activity that conflicts with the interests of Zivic Nexus, its clients, or its marketplace vendors without prior written approval from the Proprietor.',
         ],
       },

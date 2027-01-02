@@ -349,3 +349,27 @@ test('permanent company-wide policy (45m + 30m breaks, 46.5h/wk, probation-gated
   assert.ok(allText.includes('automatically revokes flexible working hours'), 'Permanent Offer PDF must auto-revoke flex hours <90%')
   assert.ok(!allText.includes('3:00 PM IST and clocking out at 12:00 AM'), 'Legacy unconditional flex example must be removed')
 })
+
+test('Joining Date Deferral & Automatic Tenure Shift clause is embedded in both Internship and Full-Time Offer PDFs', async () => {
+  const internPdf = await generateOfferLetterPdf(
+    makeSampleOffer({ track: 'Internship', duration: '3 Months' })
+  )
+  const internText = extractPdfPagesText(internPdf).pages.join(' ')
+  assert.ok(
+    internText.includes('Joining Date Deferral & Automatic Tenure Shift'),
+    'Internship PDF must include Joining Date Deferral & Automatic Tenure Shift clause'
+  )
+  assert.ok(
+    internText.includes('automatically shift forward by the corresponding number of calendar days'),
+    'Internship PDF must state automatic forward shift of Last Date of Work'
+  )
+
+  const ftPdf = await generateOfferLetterPdf(
+    makeSampleOffer({ track: 'Full-Time', duration: 'Full-Time', probation_period_days: 90 })
+  )
+  const ftText = extractPdfPagesText(ftPdf).pages.join(' ')
+  assert.ok(
+    ftText.includes('Joining Date Deferral & Probation Shift'),
+    'Full-Time PDF must include Joining Date Deferral & Probation Shift clause'
+  )
+})
